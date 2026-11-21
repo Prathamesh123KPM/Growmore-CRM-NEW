@@ -60,16 +60,17 @@ const listeners: Record<string, Function[]> = {};
 test('Pipeline Stages Service: returns default canonical stages when storage is empty', () => {
   mockLocalStorage.clear();
   const stages = getStoredPipelineStages();
-  assert.equal(stages.length, 9);
+  assert.equal(stages.length, 10);
   assert.equal(stages[0].name, 'New Lead');
   assert.equal(stages[1].name, 'Attempted');
   assert.equal(stages[2].name, 'Details Sent');
   assert.equal(stages[3].name, 'Interested');
-  assert.equal(stages[4].name, 'Visit Scheduled');
-  assert.equal(stages[5].name, 'Post Visit');
-  assert.equal(stages[6].name, 'Documentation');
-  assert.equal(stages[7].name, 'Deal Closed');
-  assert.equal(stages[8].name, 'Not Interested');
+  assert.equal(stages[4].name, 'Follow-up');
+  assert.equal(stages[5].name, 'Visit Scheduled');
+  assert.equal(stages[6].name, 'Post Visit');
+  assert.equal(stages[7].name, 'Documentation');
+  assert.equal(stages[8].name, 'Deal Closed');
+  assert.equal(stages[9].name, 'Not Interested');
 });
 
 test('Pipeline Stages Service: saveStoredPipelineStages updates positions and triggers subscriber', () => {
