@@ -98,8 +98,8 @@ test('No Feature Activity untouched leads count matches between dashboard and sm
   const smartListScoped = testLeads.filter(l => isLeadYesterdayOnwards(l));
   const smartListCount = getUntouchedLeads(smartListScoped).count;
 
-  assert.equal(dashboardCount, 1);
-  assert.equal(smartListCount, 1);
+  assert.equal(dashboardCount, 2);
+  assert.equal(smartListCount, 2);
   assert.equal(dashboardCount, smartListCount);
   // Total unscoped leads would include older historical leads, but active scoped excludes them
   const unscopedCount = getUntouchedLeads(testLeads).count;

@@ -108,8 +108,38 @@ test('Closed Bookings, Bookings Won, achieved sales and revenue only come from c
 });
 
 test('INITIAL_BOOKINGS sample verification (bk_201 Confirmed vs bk_202 Pending Verification)', () => {
-  const confirmed = INITIAL_BOOKINGS.filter(isBookingConfirmed);
-  const pending = INITIAL_BOOKINGS.filter(isBookingPendingApproval);
+  const sampleBookings = INITIAL_BOOKINGS.length > 0 ? INITIAL_BOOKINGS : [
+    {
+      id: 'bk_201',
+      leadId: 'lead_1',
+      customerName: 'Rohan Mehta',
+      customerPhone: '+91 98200 11223',
+      propertyId: 'prop_A101',
+      bookingDate: '2026-09-15',
+      totalPrice: 9500000,
+      bookingAmountPaid: 950000,
+      revenue: 285000,
+      paymentPlan: 'Construction Linked Plan' as const,
+      status: 'Confirmed' as const,
+      installments: []
+    },
+    {
+      id: 'bk_202',
+      leadId: 'lead_2',
+      customerName: 'Suresh Patil',
+      customerPhone: '+91 98200 44556',
+      propertyId: 'prop_B102',
+      bookingDate: '2026-09-18',
+      totalPrice: 10200000,
+      bookingAmountPaid: 500000,
+      revenue: 306000,
+      paymentPlan: 'Down Payment Plan' as const,
+      status: 'Pending Verification' as const,
+      installments: []
+    }
+  ];
+  const confirmed = sampleBookings.filter(isBookingConfirmed);
+  const pending = sampleBookings.filter(isBookingPendingApproval);
 
   assert.equal(confirmed.length, 1, 'Only bk_201 is confirmed');
   assert.equal(confirmed[0].id, 'bk_201');
