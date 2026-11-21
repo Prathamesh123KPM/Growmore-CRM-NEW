@@ -1862,6 +1862,7 @@ export default function LeadsView({
     if (rawLower.includes('revisit')) {
       const rv = stages.find(s => s.name.toLowerCase().includes('revisit'));
       if (rv) return rv.name;
+      return 'Revisit';
     }
 
     return stages[0]?.name || rawStatus;
@@ -5979,6 +5980,11 @@ export default function LeadsView({
                               Follow-up
                             </option>
                           )}
+                          {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                            <option value="Revisit" className="text-slate-900 bg-white font-bold">
+                              Revisit
+                            </option>
+                          )}
                         </select>
                       );
                     })()}
@@ -10053,6 +10059,11 @@ export default function LeadsView({
                                     Follow-up
                                   </option>
                                 )}
+                                {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                                  <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                    Revisit
+                                  </option>
+                                )}
                                 <option value="Schedule Follow-up" className="bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 font-bold">
                                   ⏰ Record / Schedule Follow-up...
                                 </option>
@@ -11986,6 +11997,11 @@ export default function LeadsView({
                     {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
                       <option value="Follow-up">
                         Follow-up
+                      </option>
+                    )}
+                    {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                      <option value="Revisit">
+                        Revisit
                       </option>
                     )}
                   </select>

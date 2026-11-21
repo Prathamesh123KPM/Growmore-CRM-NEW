@@ -63,6 +63,20 @@ export function matchesReportSource(leadSource?: string, filterSource?: string):
   return l.includes(f) || f.includes(l);
 }
 
+export function normalizeReportSource(source?: string): string {
+  const s = (source || '').trim();
+  const lower = s.toLowerCase();
+  if (!s) return 'Organic / Direct';
+  if (lower.includes('facebook') || lower.includes('meta') || lower === 'fb' || lower.includes('instagram')) return 'Meta Ads';
+  if (lower.includes('google')) return 'Google Ads';
+  if (lower.includes('99acres')) return '99acres';
+  if (lower.includes('magicbricks')) return 'MagicBricks';
+  if (lower.includes('housing')) return 'Housing.com';
+  if (lower.includes('walk-in') || lower.includes('walkin')) return 'Walk-in';
+  if (lower.includes('referral') || lower.includes('reference')) return 'Referral';
+  return s;
+}
+
 export function getReportUserBranch(currentUser?: any): string {
   const activeUser = currentUser || getActiveCRMStaff();
   if (!activeUser) return 'All';
@@ -8278,6 +8292,40 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
     });
     return Object.values(map).sort((a, b) => b.totalBookings - a.totalBookings);
   }, [processedStaff]);
+
+  const filteredReportBookingLeads = React.useMemo(() => {
+    return realLeads.filter(l => {
+      const matchStaff = filteredStaffList.some(st => {
+        const assigned = (l.assignedTo || '').toLowerCase();
+        const sName = st.name.toLowerCase();
+        return l.assignedStaffId === st.id || (assigned && (assigned.includes(sName) || sName.includes(assigned)));
+      });
+      if (!matchStaff) return false;
+      const matchProject = selectedProjectFilter === 'All' ||
+        (l.projectInterested || l.project || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) ||
+        selectedProjectFilter.toLowerCase().includes((l.projectInterested || l.project || '').toLowerCase());
+      if (!matchProject) return false;
+      const matchSource = matchesReportSource(l.source || l.leadSource, selectedSourceFilter);
+      if (!matchSource) return false;
+      return isLeadMatchingReportDateFilter(l, dateFilterOption, customStartDate, customEndDate);
+    });
+  }, [realLeads, filteredStaffList, selectedProjectFilter, selectedSourceFilter, dateFilterOption, customStartDate, customEndDate]);
+
+  const systemBookedLeads = React.useMemo(() => {
+    return filteredReportBookingLeads.filter(l =>
+      (l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won' || isLeadBookingConfirmed(l)) &&
+      l.bookingApprovalStatus !== 'Cancelled'
+    );
+  }, [filteredReportBookingLeads]);
+
+  const cancelledBookingsList = React.useMemo(() => {
+    return filteredReportBookingLeads.filter(l =>
+      l.status === ('Booking Cancelled' as any) ||
+      l.status === 'Cancelled' ||
+      l.bookingApprovalStatus === 'Cancelled' ||
+      Boolean(l.cancellationReason)
+    );
+  }, [filteredReportBookingLeads]);
 
   const masterProjectBookingsSummary = React.useMemo(() => {
     const projectMap: Record<string, {

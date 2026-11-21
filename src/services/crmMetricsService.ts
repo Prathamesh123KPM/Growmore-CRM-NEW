@@ -953,7 +953,8 @@ export function getDuplicatesMetric(leads: any[], options?: MetricScopeOptions) 
 // ── 4. UNTOUCHED LEADS METRIC FUNCTION (NO FUTURE ACTIVITY / 24H INACTIVE) ──
 export function getUntouchedLeadsMetric(leads: any[], options?: MetricScopeOptions) {
   const scoped = scopeLeadsByRoleAndBranch(leads, options);
-  const untouched = scoped.filter(isLeadUntouched);
+  const now = options?.now || new Date();
+  const untouched = scoped.filter(l => isLeadUntouched(l, now));
   return {
     count: untouched.length,
     leads: untouched,

@@ -45,9 +45,13 @@ export function getStoredPipelineStages(): PipelineStageConfig[] {
           .filter(p => p && typeof p.name === 'string' && p.name.trim() !== '')
           .sort((a, b) => (a.position || 0) - (b.position || 0));
 
-        // Auto-heal / Ensure "Follow-up" stage is present for CRM workflow consistency
+        // Auto-heal legacy 9-stage default lists to include "Follow-up" while preserving custom stage lists
         const hasFollowUp = stages.some(p => p.name.toLowerCase().includes('follow'));
-        if (!hasFollowUp) {
+        const isLegacyDefaultNine =
+          stages.length === 9 &&
+          stages.some(p => p.name.toLowerCase() === 'interested') &&
+          stages.some(p => p.name.toLowerCase() === 'visit scheduled');
+        if (!hasFollowUp && isLegacyDefaultNine) {
           const interestedIdx = stages.findIndex(p => p.name.toLowerCase() === 'interested');
           const insertIdx = interestedIdx >= 0 ? interestedIdx + 1 : Math.min(4, stages.length);
           stages.splice(insertIdx, 0, {

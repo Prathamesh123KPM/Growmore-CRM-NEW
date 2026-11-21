@@ -4034,7 +4034,7 @@ export function LeadAssignmentPage({
                   }
                 }}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                  activeTab === 'route-transfer' ? 'bg-indigo-900 text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  (activeTab as string) === 'route-transfer' ? 'bg-indigo-900 text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 <Sliders className="w-3.5 h-3.5 text-indigo-400" />
@@ -6222,9 +6222,9 @@ export function SmartListLeadsPage({
             </thead>
             <tbody className="divide-y divide-slate-100 font-sans">
               {filteredLeads.length > 0 ? (
-                paginatedLeads.map((row) => (
+                paginatedLeads.map((row, rowIdx) => (
                   <tr
-                    key={row.id}
+                    key={row.rawId ? `${row.rawId}_${rowIdx}` : `${row.id}_${rowIdx}`}
                     onClick={() => handleOpenLeadDetails(row.rawId || row.id)}
                     className="hover:bg-indigo-50/30 transition-colors cursor-pointer group"
                     title={`Click to open lead details for ${row.name} (${row.id})`}
@@ -6492,8 +6492,8 @@ export function PipelineStageLeadsPage({ stageName }: { stageName: string; descr
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-sans">
-              {currentLeads.map((row) => (
-                <tr key={row.leadId} className="hover:bg-slate-50/70 transition-colors">
+              {currentLeads.map((row, rowIdx) => (
+                <tr key={`${row.leadId}_${rowIdx}`} className="hover:bg-slate-50/70 transition-colors">
                   <td className="p-3.5 text-center">
                     <input
                       type="checkbox"

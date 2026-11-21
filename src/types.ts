@@ -126,6 +126,9 @@ export interface Lead {
   displayIdCompact?: string;
   seqNumber?: number;
   seqStr?: string;
+  externalQueryId?: string;
+  entryDate?: string;
+  date?: string;
   name: string;
   email: string;
   phone: string;
