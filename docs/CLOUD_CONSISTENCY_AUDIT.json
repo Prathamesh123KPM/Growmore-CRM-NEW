@@ -1,0 +1,1415 @@
+{
+  "checkedAt": "2026-10-31T11:25:53.133Z",
+  "project": "growmore-6e6b7",
+  "cloudCount": 3104,
+  "staticCount": 3040,
+  "onlyInCloud": [
+    "fb_1793263712114",
+    "lead_live_1061777073550266",
+    "lead_live_1084720467931226",
+    "lead_live_1103275132676206",
+    "lead_live_1105252422371316",
+    "lead_live_1120058507557870",
+    "lead_live_1123323940430958",
+    "lead_live_1124180260165581",
+    "lead_live_1140195208455082",
+    "lead_live_1145860728040681",
+    "lead_live_1157219433660910",
+    "lead_live_1163571772831549",
+    "lead_live_1277190341230014",
+    "lead_live_1360726805974095",
+    "lead_live_1372088748336906",
+    "lead_live_1384517880158382",
+    "lead_live_1408369318023266",
+    "lead_live_1415171804099159",
+    "lead_live_1422991520022844",
+    "lead_live_1426211053025570",
+    "lead_live_1434192084889915",
+    "lead_live_1453043823646619",
+    "lead_live_1477995954218108",
+    "lead_live_1482719270638475",
+    "lead_live_1489922239657914",
+    "lead_live_1583692950469745",
+    "lead_live_1598874331361395",
+    "lead_live_1604471728031127",
+    "lead_live_1621197882197987",
+    "lead_live_1627484392206437",
+    "lead_live_1638713057722774",
+    "lead_live_1650908333299122",
+    "lead_live_1678651673873310",
+    "lead_live_1759502891932965",
+    "lead_live_1762539889215775",
+    "lead_live_1785492772717628",
+    "lead_live_1799841804631302",
+    "lead_live_1803085550907878",
+    "lead_live_1805708123908826",
+    "lead_live_1823255288919623",
+    "lead_live_1825442271829415",
+    "lead_live_1846296116821390",
+    "lead_live_1852560692768111",
+    "lead_live_1990786771598043",
+    "lead_live_2015993425709293",
+    "lead_live_2039126656796751",
+    "lead_live_2093965494556289",
+    "lead_live_2094159544559757",
+    "lead_live_2165113214080556",
+    "lead_live_2182288722663493",
+    "lead_live_2255419305023704",
+    "lead_live_2278067926308215",
+    "lead_live_29060213023609189",
+    "lead_live_2914362905610284",
+    "lead_live_29170244245946044",
+    "lead_live_2945776392440989",
+    "lead_live_3197316263794702",
+    "lead_live_3361946027527013",
+    "lead_live_4061895354116810",
+    "lead_live_4240075712957195",
+    "lead_live_4452195355001724",
+    "lead_live_4665673850369436",
+    "lead_live_4672508472982722",
+    "lead_live_939690102319451"
+  ],
+  "onlyInStatic": [],
+  "differing": [
+    {
+      "id": "fb_1791612669552",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_1000734936352106",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1015908021486919",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1044580225321901",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1049707504522443",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1051475857764701",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1052118377864813",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1052331611117972",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1053304720929581",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1057396353866376",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1058562226964206",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1058578073468997",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1060552706897035",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1061143783637480",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1061335056678845",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1064651512842737",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1070400712400170",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1070715029083199",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1074304098894781",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1074870818796691",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1084168011010633",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1090036086888528",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1094283323094986",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_1097743669602342",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1100722845726199",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1106193535425757",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1108448984865698",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1109938505300374",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1112477477983115",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1114137707617528",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1117230794587960",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1120469013882940",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1124323700103803",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1127853046304002",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1128618099539453",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1135561638861552",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1146651454550837",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1150893110709921",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1225434439773430",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1261035819481462",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1261196962761837",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1287983781065072",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1330572699152238",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1357073356415800",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1357146389740566",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1361430509306199",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1381642937388545",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1385151303799972",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1388966786717964",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1390516312624693",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1396323506031065",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_1396701382415892",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1397932685817966",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1408672048090168",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_1410939757029284",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1412389854183082",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1418322130445047",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1418372287148149",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1420376896723724",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1427755932560929",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1435054625354002",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1437631388335754",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1439309684228771",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1445375874103491",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1453423093428861",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1456321956349961",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1474089914559600",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1475024378009976",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1475448001302398",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1502278778327864",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1529139952318382",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1554022906021433",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_1557256359504676",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1567264858398584",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1569235957732352",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1570496864812571",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1583698899905876",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1592454992892816",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1592565975855390",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1594472505753235",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1596643848539239",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1600062761703903",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1601545835099969",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1602932557939009",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1604189544603488",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1604989337882526",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1611471990686349",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1613004253958676",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1622222925443299",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1622348519554755",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1623758799115277",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1624375709330953",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1626262258948796",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1627184355789931",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1627285218994089",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1627668858871812",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1633193901638152",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1634531541426163",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1635641498279288",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1648132696842530",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1655157242794001",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1656877879495195",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1663559745387769",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1706976987473791",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1712895673130755",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1717503349514246",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1725236681870317",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1728580654897852",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1730933102368918",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1735958230993819",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1739940690392666",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1741101753786372",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1763980431917596",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1766714247973948",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1771293744187788",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1771375560643669",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1773211030383448",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1778263343624903",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1779812936607183",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1784051575936751",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1790319189053401",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1794727305283608",
+      "fields": [
+        "nextFollowUpDate",
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1801294737808594",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1801841547652854",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1806763820446948",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1810623360279584",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1812932443395581",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1820213949134565",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1824800655538401",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1852709405713057",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1863668701662617",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1863881647929963",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1866566721264592",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1868374994320137",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_1880611359584687",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1924034351890104",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1970644876960661",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1973328529995559",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1984259735865644",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_1985258172185085",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2012325942803474",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2017676885855112",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2017844258932575",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2023904838312276",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_2029495184403924",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_2052170518998772",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2061361424744521",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2109557839649044",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2112236599373837",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2112903145967573",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2144218116527636",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2152652751980520",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2167672683817229",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2175406109683308",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2187461745165226",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2198740961038589",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2211926786257227",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2270824610397444",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2289102281628368",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2302642176807021",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2344656496298564",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_2347636575990602",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2350616655768844",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2384335575730389",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_2437176733778834",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2505443143297994",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2518127998677221",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_2545995472549030",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2560564897717629",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2712456685817872",
+      "fields": [
+        "nextFollowUpDate"
+      ]
+    },
+    {
+      "id": "lead_live_27781147798253444",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2783030015414013",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28188928890799810",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28247315151602414",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28266356389682415",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28267681226176019",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28315599341413063",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28390828897267612",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28650109504594382",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_28807614008930874",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_28896919579966249",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_29094144266855230",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2911813082516601",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_2991892267812817",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3083979868603975",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3222700864583120",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3222835901251387",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3253588351503982",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3494067670761295",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3526453287522736",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3530662077089066",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_3546672822180522",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3573827462779907",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_3622233217951874",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4106991102769687",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4212535245862543",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4224716257659230",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4369076846692838",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4407221906199202",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4448737512065296",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4491411674449761",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4584902091745905",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_4620297464961140",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_781761511698963",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_866814283155763",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_914894921348233",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_918948634625655",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_924503937398642",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_952440167644765",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_970872606042974",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_971970582618034",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_979252371902047",
+      "fields": [
+        "assignedStaffId",
+        "assignedTo"
+      ]
+    },
+    {
+      "id": "lead_live_981837448299140",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    },
+    {
+      "id": "lead_live_dup_2847447045622078",
+      "fields": [
+        "bookingApprovalStatus"
+      ]
+    }
+  ],
+  "cloudStatusCounts": {
+    "New": 14,
+    "Untouched": 924,
+    "Visit done": 6,
+    "New Lead": 2117,
+    "Deal Closed": 2,
+    "Opportunity": 12,
+    "Unqualified": 6,
+    "Prospect": 15,
+    "Ringing": 2,
+    "Booked": 1,
+    "Visit Scheduled": 4,
+    "Post Visit": 1
+  },
+  "staticStatusCounts": {
+    "Untouched": 924,
+    "Ringing": 2,
+    "Visit Scheduled": 4,
+    "Prospect": 15,
+    "New Lead": 2054,
+    "Visit done": 6,
+    "New": 13,
+    "Opportunity": 12,
+    "Unqualified": 6,
+    "Post Visit": 1,
+    "Booked": 1,
+    "Deal Closed": 2
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "checkedAt": "2026-10-31T11:36:50.262Z",
+  "project": "growmore-6e6b7",
+  "mode": "READ ONLY; two independent SDK clients, not physical-device/browser testing",
+  "counts": [
+    3104,
+    3104
+  ],
+  "signatures": [
+    "2f64b9af8319c4a83f4d14f0f3e6a63b1d91845bd373acb9cc07e06c4fe1c311",
+    "2f64b9af8319c4a83f4d14f0f3e6a63b1d91845bd373acb9cc07e06c4fe1c311"
+  ],
+  "sameAccount": "emp_1",
+  "metrics": [
+    {
+      "totalLeads": 3104,
+      "noFutureActivity": 3100,
+      "newEnquiries": 33,
+      "statusWise": {
+        "New": 14,
+        "Untouched": 920,
+        "Visit done": 6,
+        "New Lead": 2121,
+        "Deal Closed": 2,
+        "Opportunity": 12,
+        "Unqualified": 6,
+        "Prospect": 15,
+        "Ringing": 2,
+        "Booked": 1,
+        "Visit Scheduled": 4,
+        "Post Visit": 1
+      }
+    },
+    {
+      "totalLeads": 3104,
+      "noFutureActivity": 3100,
+      "newEnquiries": 33,
+      "statusWise": {
+        "New": 14,
+        "Untouched": 920,
+        "Visit done": 6,
+        "New Lead": 2121,
+        "Deal Closed": 2,
+        "Opportunity": 12,
+        "Unqualified": 6,
+        "Prospect": 15,
+        "Ringing": 2,
+        "Booked": 1,
+        "Visit Scheduled": 4,
+        "Post Visit": 1
+      }
+    }
+  ],
+  "writesPerformed": 0
+}

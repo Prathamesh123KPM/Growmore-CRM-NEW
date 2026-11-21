@@ -1,0 +1,25 @@
+{
+  "environment": {
+    "node": "v24.14.1",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "workload": {
+    "leads": 20000,
+    "updates": 500,
+    "samples": 15,
+    "statistic": "median milliseconds"
+  },
+  "deltaMerge": {
+    "before": 77.834167,
+    "after": 0.894833
+  },
+  "unchangedDelta": {
+    "before": 8.209959,
+    "after": 0.493709
+  },
+  "repeatedServerSort": {
+    "before": 0.855709,
+    "after": 0.000167
+  }
+}

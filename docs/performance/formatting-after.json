@@ -1,0 +1,7 @@
+{
+  "node": "v24.14.1",
+  "workload": "2000 distinct dates, median of 5 runs (ms)",
+  "istDay": 3.112,
+  "istFull": 11.097,
+  "displayDate": 4.235
+}

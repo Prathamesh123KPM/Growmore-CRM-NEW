@@ -1,8 +1,80 @@
+# ----------------------------------------------------------------------
+# Apache .htaccess configuration for React / Single Page Application (SPA)
+# ----------------------------------------------------------------------
+
+# 1. SPA URL Rewriting (React Router support)
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # Redirect HTTP to HTTPS (uncomment lines below if SSL is active on your server)
+  # RewriteCond %{HTTPS} off
+  # RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
   RewriteRule ^index\.html$ - [L]
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{REQUEST_FILENAME} !-d
+
+  # 99acres Webhook - Route directly to PHP script (with or without trailing slash) to avoid 301 POST-to-GET downgrade
+  RewriteRule ^api/webhooks/99acres/?$ api/webhooks/99acres/index.php [L,QSA]
+
+  # Allow direct execution of API and Webhook endpoints without rewriting to index.html
+  RewriteCond %{REQUEST_URI} ^/api/ [OR]
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
   RewriteRule . /index.html [L]
+</IfModule>
+
+# 2. Gzip / Deflate Compression
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/x-javascript application/json application/xml image/svg+xml font/woff2
+</IfModule>
+
+# 3. Cache Control & Expiration
+<IfModule mod_expires.c>
+  ExpiresActive On
+  # HTML & JSON - Always fetch fresh version
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType application/json "access plus 0 seconds"
+  
+  # Media & Static Assets - Long term cache (Vite fingerprints built assets with content hashes)
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType image/jpeg "access plus 1 year"
+  ExpiresByType image/png "access plus 1 year"
+  ExpiresByType image/gif "access plus 1 year"
+  ExpiresByType image/webp "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType image/x-icon "access plus 1 year"
+  ExpiresByType font/woff2 "access plus 1 year"
+</IfModule>
+
+# 4. Security Headers & Strict Cache Busting for HTML / JSON
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  Header set X-Frame-Options "SAMEORIGIN"
+  Header set X-XSS-Protection "1; mode=block"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+
+  # Immutable caching for fingerprinted Vite assets (lightning-fast 0ms repeat loads)
+  <FilesMatch "\.(js|css|webp|png|jpg|jpeg|svg|woff2)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+    Header append Vary "Accept-Encoding"
+  </FilesMatch>
+
+  # Strict no-cache headers for index.html and JSON files to prevent mobile browser cache divergence
+  <FilesMatch "\.(html|json)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate, max-age=0"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+</IfModule>
+
+# 5. Correct MIME Types
+<IfModule mod_mime.c>
+  AddType application/javascript js mjs
+  AddType text/css css
+  AddType image/svg+xml svg svgz
+  AddType image/webp webp
+  AddType font/woff2 woff2
 </IfModule>

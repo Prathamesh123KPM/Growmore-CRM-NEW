@@ -1,5 +1,6 @@
 {
-  "name": "Growmore India Housing",
-  "description": "Premium real estate consultancy in Palghar, Maharashtra. Find your dream home with Growmore India Housing Pvt. Ltd.",
-  "requestFramePermissions": []
+  "name": "Real Estate CRM",
+  "description": "A high-fidelity full-stack Real Estate CRM featuring role-based portals, dynamic lead scoring, interactive property map inventory, Kanban pipeline, and AI-powered follow-up recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

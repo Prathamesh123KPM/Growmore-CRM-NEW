@@ -1,0 +1,4124 @@
+[
+  {
+    "id": "route_transfer_1795086654421_9_8",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Channel Partner)",
+    "updatedAt": 1795086654519,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_7",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Walk-in Form)",
+    "updatedAt": 1795086654518,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_6",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Website Organic)",
+    "updatedAt": 1795086654517,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_5",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (WhatsApp Campaign)",
+    "updatedAt": 1795086654516,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_4",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Google Ads)",
+    "updatedAt": 1795086654515,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_3",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (MagicBricks)",
+    "updatedAt": 1795086654514,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_2",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Housing.com)",
+    "updatedAt": 1795086654513,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_1",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (Meta Ads)",
+    "updatedAt": 1795086654512,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — VBHC Springwater",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_9_0",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] VBHC Springwater (99acres)",
+    "updatedAt": 1795086654511,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "VBHC Springwater",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_8",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Channel Partner)",
+    "updatedAt": 1795086654509,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_7",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Walk-in Form)",
+    "updatedAt": 1795086654508,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_6",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Website Organic)",
+    "updatedAt": 1795086654507,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_5",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (WhatsApp Campaign)",
+    "updatedAt": 1795086654506,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_4",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Google Ads)",
+    "updatedAt": 1795086654505,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_3",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (MagicBricks)",
+    "updatedAt": 1795086654504,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_2",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Housing.com)",
+    "updatedAt": 1795086654503,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_1",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (Meta Ads)",
+    "updatedAt": 1795086654502,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Agami Sapphire",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_8_0",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Agami Sapphire (99acres)",
+    "updatedAt": 1795086654501,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Agami Sapphire",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_8",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Channel Partner)",
+    "updatedAt": 1795086654499,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_7",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Walk-in Form)",
+    "updatedAt": 1795086654498,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_6",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Website Organic)",
+    "updatedAt": 1795086654497,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_5",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (WhatsApp Campaign)",
+    "updatedAt": 1795086654496,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_4",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Google Ads)",
+    "updatedAt": 1795086654495,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_3",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (MagicBricks)",
+    "updatedAt": 1795086654494,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_2",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Housing.com)",
+    "updatedAt": 1795086654493,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_1",
+    "status": "Inactive",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (Meta Ads)",
+    "updatedAt": 1795086654492,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Kinjal Complex II",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_7_0",
+    "status": "Active",
+    "location": "Boisar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Kinjal Complex II (99acres)",
+    "updatedAt": 1795086654491,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Kinjal Complex II",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_8",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Channel Partner)",
+    "updatedAt": 1795086654489,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_7",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Walk-in Form)",
+    "updatedAt": 1795086654488,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_6",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Website Organic)",
+    "updatedAt": 1795086654487,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_5",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (WhatsApp Campaign)",
+    "updatedAt": 1795086654486,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_4",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Google Ads)",
+    "updatedAt": 1795086654485,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_3",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (MagicBricks)",
+    "updatedAt": 1795086654484,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_2",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Housing.com)",
+    "updatedAt": 1795086654483,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_1",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (Meta Ads)",
+    "updatedAt": 1795086654482,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Shree Balaji Paradise",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_6_0",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Shree Balaji Paradise (99acres)",
+    "updatedAt": 1795086654481,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Shree Balaji Paradise",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_8",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Channel Partner)",
+    "updatedAt": 1795086654479,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_7",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Walk-in Form)",
+    "updatedAt": 1795086654478,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_6",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Website Organic)",
+    "updatedAt": 1795086654477,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_5",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (WhatsApp Campaign)",
+    "updatedAt": 1795086654476,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_4",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Google Ads)",
+    "updatedAt": 1795086654475,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_3",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (MagicBricks)",
+    "updatedAt": 1795086654474,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_2",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Housing.com)",
+    "updatedAt": 1795086654473,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_1",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (Meta Ads)",
+    "updatedAt": 1795086654472,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Nirvana Eco Homes",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_5_0",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Nirvana Eco Homes (99acres)",
+    "updatedAt": 1795086654471,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Nirvana Eco Homes",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_8",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Channel Partner)",
+    "updatedAt": 1795086654469,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_7",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Walk-in Form)",
+    "updatedAt": 1795086654468,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_6",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Website Organic)",
+    "updatedAt": 1795086654467,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_5",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (WhatsApp Campaign)",
+    "updatedAt": 1795086654466,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_4",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Google Ads)",
+    "updatedAt": 1795086654465,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_3",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (MagicBricks)",
+    "updatedAt": 1795086654464,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_2",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Housing.com)",
+    "updatedAt": 1795086654463,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_1",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (Meta Ads)",
+    "updatedAt": 1795086654462,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Joyville virar",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_4_0",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Joyville virar (99acres)",
+    "updatedAt": 1795086654461,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Joyville virar",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_8",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Channel Partner)",
+    "updatedAt": 1795086654459,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_7",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Walk-in Form)",
+    "updatedAt": 1795086654458,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_6",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Website Organic)",
+    "updatedAt": 1795086654457,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_5",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (WhatsApp Campaign)",
+    "updatedAt": 1795086654456,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_4",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Google Ads)",
+    "updatedAt": 1795086654455,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_3",
+    "status": "Active",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (MagicBricks)",
+    "updatedAt": 1795086654454,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_2",
+    "status": "Active",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Housing.com)",
+    "updatedAt": 1795086654453,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_1",
+    "status": "Inactive",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (Meta Ads)",
+    "updatedAt": 1795086654452,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Trinity villa",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_3_0",
+    "status": "Active",
+    "location": "Saphale",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Trinity villa (99acres)",
+    "updatedAt": 1795086654451,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Trinity villa",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_8",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Channel Partner)",
+    "updatedAt": 1795086654449,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_7",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Walk-in Form)",
+    "updatedAt": 1795086654448,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_6",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Website Organic)",
+    "updatedAt": 1795086654447,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_5",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (WhatsApp Campaign)",
+    "updatedAt": 1795086654446,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_4",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Google Ads)",
+    "updatedAt": 1795086654445,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_3",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (MagicBricks)",
+    "updatedAt": 1795086654444,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_2",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Housing.com)",
+    "updatedAt": 1795086654443,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_1",
+    "status": "Inactive",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (Meta Ads)",
+    "updatedAt": 1795086654442,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Jsb sai Nakshatra trrident",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_2_0",
+    "status": "Active",
+    "location": "Virar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Jsb sai Nakshatra trrident (99acres)",
+    "updatedAt": 1795086654441,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Jsb sai Nakshatra trrident",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_8",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Channel Partner)",
+    "updatedAt": 1795086654439,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_7",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Walk-in Form)",
+    "updatedAt": 1795086654438,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_6",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Website Organic)",
+    "updatedAt": 1795086654437,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_5",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (WhatsApp Campaign)",
+    "updatedAt": 1795086654436,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_4",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Google Ads)",
+    "updatedAt": 1795086654435,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_3",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (MagicBricks)",
+    "updatedAt": 1795086654434,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_2",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Housing.com)",
+    "updatedAt": 1795086654433,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_1",
+    "status": "Inactive",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (Meta Ads)",
+    "updatedAt": 1795086654432,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Bafna Bungalows",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_1_0",
+    "status": "Active",
+    "location": "Palghar",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Bafna Bungalows (99acres)",
+    "updatedAt": 1795086654431,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Bafna Bungalows",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_8",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Channel Partner)",
+    "updatedAt": 1795086654429,
+    "leadSource": "Channel Partner",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Channel Partner — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_7",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Walk-in Form)",
+    "updatedAt": 1795086654428,
+    "leadSource": "Walk-in Form",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Walk-in Form — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_6",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Website Organic)",
+    "updatedAt": 1795086654427,
+    "leadSource": "Website Organic",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Website Organic — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_5",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (WhatsApp Campaign)",
+    "updatedAt": 1795086654426,
+    "leadSource": "WhatsApp Campaign",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "WhatsApp Campaign — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_4",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Google Ads)",
+    "updatedAt": 1795086654425,
+    "leadSource": "Google Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Google Ads — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_3",
+    "status": "Active",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (MagicBricks)",
+    "updatedAt": 1795086654424,
+    "leadSource": "MagicBricks",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "MagicBricks — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_2",
+    "status": "Active",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Housing.com)",
+    "updatedAt": 1795086654423,
+    "leadSource": "Housing.com",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Housing.com — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_1",
+    "status": "Inactive",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (Meta Ads)",
+    "updatedAt": 1795086654422,
+    "leadSource": "Meta Ads",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Meta Ads — Mahavir Kalp",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_transfer_1795086654421_0_0",
+    "status": "Active",
+    "location": "Naigaon",
+    "createdAt": "19 Nov 2026, 4:40 PM",
+    "routeName": "[Route Transfer] Mahavir Kalp (99acres)",
+    "updatedAt": 1795086654421,
+    "leadSource": "99acres",
+    "leadSources": [
+      "99acres",
+      "Meta Ads",
+      "Housing.com",
+      "MagicBricks",
+      "Google Ads",
+      "WhatsApp Campaign",
+      "Website Organic",
+      "Walk-in Form",
+      "Channel Partner"
+    ],
+    "projectName": "Mahavir Kalp",
+    "projectNames": [
+      "Mahavir Kalp",
+      "Bafna Bungalows",
+      "Jsb sai Nakshatra trrident",
+      "Trinity villa",
+      "Joyville virar",
+      "Nirvana Eco Homes",
+      "Shree Balaji Paradise",
+      "Kinjal Complex II",
+      "Agami Sapphire",
+      "VBHC Springwater"
+    ],
+    "assignedStaffId": "emp_5",
+    "intervalMinutes": 1,
+    "assignedStaffIds": [
+      "emp_5"
+    ],
+    "assignedStaffName": "Shubham Pandey",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Shubham Pandey"
+    ]
+  },
+  {
+    "id": "route_1794811196153",
+    "status": "Inactive",
+    "createdAt": "2026-11-16",
+    "routeName": "Shree Super Homez – 99acres Leads",
+    "updatedAt": 1794811196153,
+    "leadSource": "99acres",
+    "projectName": "Shree Super Homez",
+    "assignedStaffId": "emp_2",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_2"
+    ],
+    "assignedStaffName": "Hemlata Sharma",
+    "campaignOrProject": "Direct 99acres Webhook",
+    "assignedStaffNames": [
+      "Hemlata Sharma"
+    ]
+  },
+  {
+    "id": "route_1794747408919",
+    "status": "Active",
+    "createdAt": "2026-11-15",
+    "routeName": "Shripal Shanti",
+    "updatedAt": 1794747408919,
+    "leadSource": "99 Acer",
+    "projectName": "Shripal Shanti",
+    "assignedStaffId": "emp_4",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_4",
+      "emp_10"
+    ],
+    "assignedStaffName": "Arvind Sharma, Nilesh Bhagat",
+    "campaignOrProject": "All Active Facebook Campaigns (Wildcard)",
+    "assignedStaffNames": [
+      "Arvind Sharma",
+      "Nilesh Bhagat"
+    ]
+  },
+  {
+    "id": "route_1790592168582",
+    "status": "Active",
+    "createdAt": "2026-09-28",
+    "routeName": "Casa City",
+    "updatedAt": 1794741667407,
+    "leadSource": "Meta Ads",
+    "projectName": "Ganpati Offer Viswanath Casa City",
+    "assignedStaffId": "emp_3",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_3",
+      "emp_7"
+    ],
+    "assignedStaffName": "Pooja Pandey, Yogesh Sharma",
+    "campaignOrProject": "Casa City New",
+    "assignedStaffNames": [
+      "Pooja Pandey",
+      "Yogesh Sharma"
+    ]
+  },
+  {
+    "id": "route_1794479577746",
+    "status": "Active",
+    "createdAt": "2026-11-12",
+    "routeName": "fia luxury",
+    "updatedAt": 1794741608558,
+    "leadSource": "Meta Ads",
+    "projectName": "fia Luxury Project Boisar",
+    "assignedStaffId": "emp_3",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_3",
+      "emp_7"
+    ],
+    "assignedStaffName": "Pooja Pandey, Yogesh Sharma",
+    "campaignOrProject": "Boisar Luxury",
+    "assignedStaffNames": [
+      "Pooja Pandey",
+      "Yogesh Sharma"
+    ]
+  },
+  {
+    "id": "route_1794377530167",
+    "status": "Active",
+    "createdAt": "2026-11-11",
+    "routeName": "virar lead",
+    "updatedAt": 1794378001273,
+    "leadSource": "Facebook",
+    "projectName": "Mayfair Virar Gardens",
+    "assignedStaffId": "emp_4",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_4",
+      "emp_19"
+    ],
+    "assignedStaffName": "Arvind Sharma, Sonal Rana",
+    "campaignOrProject": "Growmore India Housing – Virar Project",
+    "assignedStaffNames": [
+      "Arvind Sharma",
+      "Sonal Rana"
+    ]
+  },
+  {
+    "id": "route_1794377124409",
+    "status": "Active",
+    "createdAt": "2026-11-11",
+    "routeName": "Virar lead",
+    "updatedAt": 1794377958670,
+    "leadSource": "Facebook",
+    "projectName": "Mayfair Virar Gardens",
+    "assignedStaffId": "emp_4",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_4",
+      "emp_19"
+    ],
+    "assignedStaffName": "Arvind Sharma, Sonal Rana",
+    "campaignOrProject": "Growmore India Housing – Virar Project",
+    "assignedStaffNames": [
+      "Arvind Sharma",
+      "Sonal Rana"
+    ]
+  },
+  {
+    "id": "route_1794376814039",
+    "status": "Inactive",
+    "createdAt": "2026-11-11",
+    "routeName": "Shripal suprime virar",
+    "updatedAt": 1794377706256,
+    "leadSource": "Meta Ads",
+    "projectName": "Shripal Suprime",
+    "assignedStaffId": "emp_4",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_4",
+      "emp_19"
+    ],
+    "assignedStaffName": "Arvind Sharma, Sonal Rana",
+    "campaignOrProject": "Shripal Suprime",
+    "assignedStaffNames": [
+      "Arvind Sharma",
+      "Sonal Rana"
+    ]
+  },
+  {
+    "id": "route_1794377630189",
+    "status": "Inactive",
+    "createdAt": "2026-11-11",
+    "routeName": "shripal Suprime",
+    "updatedAt": 1794377630189,
+    "leadSource": "Meta Ads",
+    "projectName": "Shripal Suprime",
+    "assignedStaffId": "emp_4",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_4",
+      "emp_19"
+    ],
+    "assignedStaffName": "Arvind Sharma, Sonal Rana",
+    "campaignOrProject": "Shripal Suprime",
+    "assignedStaffNames": [
+      "Arvind Sharma",
+      "Sonal Rana"
+    ]
+  },
+  {
+    "id": "route_1790305818945",
+    "status": "Inactive",
+    "createdAt": "2026-09-25",
+    "routeName": "decent Palghar",
+    "updatedAt": 1794377213485,
+    "leadSource": "Facebook",
+    "projectName": "Decent Skyrise",
+    "assignedStaffId": "emp_9",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_9",
+      "emp_6"
+    ],
+    "assignedStaffName": "Nitu Rajbhar, Nandani Yadav",
+    "campaignOrProject": "Cello Palghar",
+    "assignedStaffNames": [
+      "Nitu Rajbhar",
+      "Nandani Yadav"
+    ]
+  },
+  {
+    "id": "route_1790305939028",
+    "status": "Active",
+    "createdAt": "2026-09-25",
+    "routeName": "Jeevika Hight",
+    "updatedAt": 1794376661065,
+    "leadSource": "Facebook",
+    "projectName": "Fia Jeevika Heights",
+    "assignedStaffId": "emp_9",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_9",
+      "emp_6",
+      "emp_12"
+    ],
+    "assignedStaffName": "Nitu Rajbhar, Nandani Yadav, Tanvi Jadhav",
+    "campaignOrProject": "Palghar Jeevika Heights Leads campaign",
+    "assignedStaffNames": [
+      "Nitu Rajbhar",
+      "Nandani Yadav",
+      "Tanvi Jadhav"
+    ]
+  },
+  {
+    "id": "route_1790423473600",
+    "status": "Active",
+    "createdAt": "2026-09-26",
+    "routeName": "Casa city",
+    "updatedAt": 1794293332122,
+    "leadSource": "Facebook",
+    "projectName": "Viswanath Casa City",
+    "assignedStaffId": "emp_3",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_3",
+      "emp_7"
+    ],
+    "assignedStaffName": "Pooja Pandey, Yogesh Sharma",
+    "campaignOrProject": "New Awareness campaign",
+    "assignedStaffNames": [
+      "Pooja Pandey",
+      "Yogesh Sharma"
+    ]
+  },
+  {
+    "id": "route_1790305872453",
+    "status": "Active",
+    "createdAt": "2026-09-25",
+    "routeName": "Rajlaxmi park",
+    "updatedAt": 1792345991879,
+    "leadSource": "Facebook",
+    "projectName": "Rajlaxmi park saphale -2",
+    "assignedStaffId": "emp_6",
+    "intervalMinutes": 60,
+    "assignedStaffIds": [
+      "emp_6",
+      "emp_9"
+    ],
+    "assignedStaffName": "Nandani Yadav, Nitu Rajbhar",
+    "campaignOrProject": "2 Rajlaxmi Park Leads campaign",
+    "assignedStaffNames": [
+      "Nandani Yadav",
+      "Nitu Rajbhar"
+    ]
+  }
+]

@@ -1,60 +1,2195 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import MainLayout from "./layouts/MainLayout";
-import Home from "./pages/Home";
-import PropertiesPage from "./pages/PropertiesPage";
-import PropertyDetail from "./pages/PropertyDetail";
-import AboutPage from "./pages/AboutPage";
-import ServicesPage from "./pages/ServicesPage";
-import ContactPage from "./pages/ContactPage";
-import LeadsPage from "./pages/LeadsPage";
-import User1Page from "./pages/User1Page";
-import User2Page from "./pages/User2Page";
-import User3Page from "./pages/User3Page";
-import User4Page from "./pages/User4Page";
-import User5Page from "./pages/User5Page";
-import BoisarPage from "./pages/BoisarPage";
-import SaphalePage from "./pages/SaphalePage";
-import PalgharPage from "./pages/PalgharPage";
-import VirarPage from "./pages/VirarPage";
-import BossPage from "./pages/BossPage";
-import EmployeePage from "./pages/EmployeePage";
-import LeadToBookingSummaryPage from "./pages/LeadToBookingSummaryPage";
-import CustomDashboardPage from "./pages/CustomDashboardPage";
-import TodaysAgenda from "./pages/TodaysAgenda";
-import BookingsPage from "./pages/BookingsPage";
-import WhatsAppPage from "./pages/WhatsAppPage";
+import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
+import { getCloudLeads } from './services/cloudLeadState';
+import React, { useState, useEffect, useRef } from 'react';
+import { mergeLeadUpdates } from './utils/leadUpdates';
+import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
+import type { LeadSyncStatus } from './services/cloudLeadState';
+import { motion, AnimatePresence } from 'motion/react';
+import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database } from 'lucide-react';
+import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView } from './utils/navigationHistory';
+
+// Models, typings, and seeded databases
+import { Lead, Staff, Property, Booking, ActivityLog, FollowUpSchedule, UserRole, Branch, LeadStatus, LeadPriority } from './types';
+import {
+  INITIAL_STAFF,
+  INITIAL_PROPERTIES,
+  INITIAL_ACTIVITY_LOGS,
+  INITIAL_BRANCHES
+} from './data';
+import { subscribeToFirebaseLeads, fetchFirebaseLeadsDirectly, syncLeadToFirebase, syncAllLeadsToFirebase, deleteLeadFromFirebase, deleteAllLeadsFromFirebase, subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncAllRoutingRulesToFirebase, deleteAllRoutingRulesFromFirebase, subscribeToFirebaseCampaignAssignments, syncStaffToFirebase, subscribeToFirebaseStaff, deleteStaffFromFirebase, syncAutomaticLeadUpdates } from './firebaseSync';
+import { migrateStaffList, migrateStaffMember } from './auth/passwordService';
+import { canAccessRevenueReports, canAccessModule, canAccessView } from './auth/permissionService';
+import { syncClientCredentials } from './auth/clientAuth';
+import { getMetaAccessToken, fetchLiveMetaLeadForms, fetchLiveLeadsFromForm, checkMetaTokenHealth } from './services/metaApiService';
+import { autoLeadFetcher } from './services/autoLeadFetcher';
+import { metaCampaignSyncService } from './services/metaCampaignSyncService';
+import { dispatchMetaLeadCapi } from './services/metaCapiService';
+
+// Module Components
+import Sidebar from './components/Sidebar';
+import { MobileBottomNavBar } from './components/Mobile/MobileBottomNavBar';
+import { debounceSaveLeads, preserveLegacyCrmCache, pruneLegacyStorageKeys, getAdaptiveInterval, loadLeadsFromIdb, saveLeadsToIdb, clearAllStaleLeadsCache, isMobileClient, PRIMARY_LEADS_KEY, getInitialStoredLeads } from './utils/crmStorage';
+import FollowUpReminderToast from './components/FollowUpReminderToast';
+import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets } from './services/targetService';
+import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue } from './leadRouting';
+import { isLeadToday, isLeadTodayOrLast24Hours, isLeadWorkedOnOrContacted, isLeadYesterdayOnwards } from './utils/dateUtils';
+import { sanitizeLeadInsertTimestamps, fixExistingFutureDatedLeads } from './utils/metaTimestampUtils';
+import { deduplicateIncomingLead, processIncomingLeadsBatch } from './utils/leadDedupeAndMergeUtils';
+import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries24h, resolveMissedLeadState, scopeLeadsByRoleAndBranch } from './services/crmMetricsService';
+import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
+import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
+import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
+import { cleanExistingLeadRecords } from './services/formProjectMappingService';
+import { ensureLeadDisplayIds } from './services/displayIdService';
+import { KpmErrorBoundary } from './components/KpmErrorBoundary';
+import { kpmTracker } from './services/kpmErrorTracker';
+import { telemetry } from './services/telemetry';
+import { recalibrateExistingLeadTimestamps } from './services/metaLeadTimestampService';
+import { isLeadAffectedByBatchOrPlaceholderTime } from './utils/metaTimestampUtils';
+
+// Helper for typed lazy named exports
+const lazyNamed = <T extends Record<string, any>, K extends keyof T>(
+  loader: () => Promise<T>,
+  exportName: K
+) => React.lazy(() => loader().then(m => ({ default: m[exportName] })));
+
+// Loading Fallback Skeleton for Lazy-Loaded Routes
+function RouteLoadingFallback() {
+  return (
+    <div className="flex items-center justify-center min-h-[300px] w-full py-16">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-8 h-8 border-3 border-[#00AFD1] border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs font-semibold text-slate-400">Loading module...</span>
+      </div>
+    </div>
+  );
+}
+
+// Lazy-Loaded Views
+const LeadsView = React.lazy(() => import('./components/LeadsView'));
+const DashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'DashboardPage');
+const GlobalCommandSearchModal = lazyNamed(() => import('./components/search/GlobalCommandSearchModal'), 'GlobalCommandSearchModal');
+const KanbanView = React.lazy(() => import('./components/KanbanView'));
+const PropertiesView = React.lazy(() => import('./components/PropertiesView'));
+const BookingsView = React.lazy(() => import('./components/BookingsView'));
+const BookingDetailsView = React.lazy(() => import('./components/BookingDetailsView'));
+const FollowUpCalendarView = React.lazy(() => import('./components/FollowUpCalendarView'));
+const ReportsView = React.lazy(() => import('./components/ReportsView'));
+const StaffView = React.lazy(() => import('./components/StaffView'));
+const BranchesView = React.lazy(() => import('./components/BranchesView'));
+const InboxView = React.lazy(() => import('./components/InboxView'));
+const TasksView = React.lazy(() => import('./components/TasksView'));
+const PostSalesView = React.lazy(() => import('./components/PostSalesView'));
+const AutomationView = React.lazy(() => import('./components/AutomationView'));
+const AssetsView = React.lazy(() => import('./components/AssetsView'));
+const SettingsView = React.lazy(() => import('./components/SettingsView'));
+const LoginPage = React.lazy(() => import('./components/LoginPage'));
+const BulkUploadLeadsModal = lazyNamed(() => import('./components/BulkUploadLeadsModal'), 'BulkUploadLeadsModal');
+const EmployeeTargetsPage = lazyNamed(() => import('./components/EmployeeTargetsPage'), 'EmployeeTargetsPage');
+const WhatsAppSelectionModal = React.lazy(() => import('./components/shared/WhatsAppSelectionModal'));
+const ProfilePictureUploadModal = lazyNamed(() => import('./components/shared/ProfilePictureUploadModal'), 'ProfilePictureUploadModal');
+
+// Lazy-Loaded Subpages
+const CustomDashboardsPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'CustomDashboardsPage');
+const LeadToBookingSummaryPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'LeadToBookingSummaryPage');
+const AnalyticsDashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'AnalyticsDashboardPage');
+const SalesDashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'SalesDashboardPage');
+const MarketingDashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'MarketingDashboardPage');
+const ExecutiveDashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'ExecutiveDashboardPage');
+const AccountsDashboardPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'AccountsDashboardPage');
+
+const AllLeadsPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'AllLeadsPage');
+const NewLeadPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'NewLeadPage');
+const ImportLeadsPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'ImportLeadsPage');
+const DuplicateLeadsPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'DuplicateLeadsPage');
+const LeadAssignmentPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'LeadAssignmentPage');
+const LeadMergePage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'LeadMergePage');
+const SmartListLeadsPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'SmartListLeadsPage');
+const PipelineStageLeadsPage = lazyNamed(() => import('./pages/leads/LeadsPages'), 'PipelineStageLeadsPage');
+
+const SuperAdminActiveCampaignsPage = lazyNamed(() => import('./pages/marketing/SuperAdminActiveCampaignsPage'), 'SuperAdminActiveCampaignsPage');
+
+const CallsPage = lazyNamed(() => import('./pages/conversations/ConversationsPages'), 'CallsPage');
+const EmailsPage = lazyNamed(() => import('./pages/conversations/ConversationsPages'), 'EmailsPage');
+const SiteVisitsPage = lazyNamed(() => import('./pages/conversations/ConversationsPages'), 'SiteVisitsPage');
+const FollowupsPage = lazyNamed(() => import('./pages/conversations/ConversationsPages'), 'FollowupsPage');
+const WhatsappsPage = lazyNamed(() => import('./pages/conversations/ConversationsPages'), 'WhatsappsPage');
+
+const AllTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'AllTasksPage');
+const NewTaskPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'NewTaskPage');
+const OpenTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'OpenTasksPage');
+const CompletedTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'CompletedTasksPage');
+const ArchivedTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'ArchivedTasksPage');
+const MyAssignedTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'MyAssignedTasksPage');
+const BranchHeadTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'BranchHeadTasksPage');
+const MemberTasksPage = lazyNamed(() => import('./pages/tasks/TasksPages'), 'MemberTasksPage');
+
+const AdminBookingsPage = lazyNamed(() => import('./pages/bookings/BookingsPages'), 'AdminBookingsPage');
+const BookingsPage = lazyNamed(() => import('./pages/bookings/BookingsPages'), 'BookingsPage');
+const CustomersPage = lazyNamed(() => import('./pages/bookings/BookingsPages'), 'CustomersPage');
+
+const ReportBuilderPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'ReportBuilderPage');
+const LeadStageAnalysisReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'LeadStageAnalysisReportPage');
+const LeadUnqualifiedReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'LeadUnqualifiedReportPage');
+const LeadLostReasonsReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'LeadLostReasonsReportPage');
+const SalesPerformanceReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'SalesPerformanceReportPage');
+const ExecutiveSummaryReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'ExecutiveSummaryReportPage');
+const EmployeeReportsPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'EmployeeReportsPage');
+const CallActivityReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'CallActivityReportPage');
+const FollowupReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'FollowupReportPage');
+const SiteVisitReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'SiteVisitReportPage');
+const SiteVisitByCampaignReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'SiteVisitByCampaignReportPage');
+const InventoryStatusReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'InventoryStatusReportPage');
+const BookingReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'BookingReportPage');
+const RevenueReportPage = lazyNamed(() => import('./pages/reports/ReportsPages'), 'RevenueReportPage');
+
+const ProjectsPage = lazyNamed(() => import('./pages/projects/ProjectsPages'), 'ProjectsPage');
+const ProjectUnitApprovalPage = lazyNamed(() => import('./pages/projects/ProjectsPages'), 'ProjectUnitApprovalPage');
+const CreditNoteApprovalPage = lazyNamed(() => import('./pages/projects/ProjectsPages'), 'CreditNoteApprovalPage');
+const PriceRevisionPage = lazyNamed(() => import('./pages/projects/ProjectsPages'), 'PriceRevisionPage');
+
+const WorkflowsPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'WorkflowsPage');
+const FacebookAdsPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'FacebookAdsPage');
+const LeadScoringRulesPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'LeadScoringRulesPage');
+const AutoAssignmentPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'AutoAssignmentPage');
+const WhatsAppBroadcastsPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'WhatsAppBroadcastsPage');
+const MetaLeadBackfillAdminPage = lazyNamed(() => import('./pages/automation/AutomationPages'), 'MetaLeadBackfillAdminPage');
+
+const AllAssetsPage = lazyNamed(() => import('./pages/assets/AssetsPages'), 'AllAssetsPage');
+const BrochuresPage = lazyNamed(() => import('./pages/assets/AssetsPages'), 'BrochuresPage');
+const FloorPlansPage = lazyNamed(() => import('./pages/assets/AssetsPages'), 'FloorPlansPage');
+const PriceListsPage = lazyNamed(() => import('./pages/assets/AssetsPages'), 'PriceListsPage');
+const ProjectGalleryPage = lazyNamed(() => import('./pages/assets/AssetsPages'), 'ProjectGalleryPage');
+
+const CompanySettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'CompanySettingsPage');
+const UsersSettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'UsersSettingsPage');
+const RolesSettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'RolesSettingsPage');
+const PipelineStagesSettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'PipelineStagesSettingsPage');
+const IntegrationsSettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'IntegrationsSettingsPage');
+const FormMappingSettingsPage = lazyNamed(() => import('./pages/settings/SettingsPages'), 'FormMappingSettingsPage');
+
+const EmployeeProfilePage = lazyNamed(() => import('./pages/staff/EmployeeProfilePage'), 'EmployeeProfilePage');
+
+const KpmDashboardPage = lazyNamed(() => import('./pages/kpm/KpmDashboardPage'), 'KpmDashboardPage');
+const BugDashboardPage = lazyNamed(() => import('./pages/bugs/BugDashboardPage'), 'BugDashboardPage');
 
 export default function App() {
+  // Mobile drawer and desktop sidebar collapse states
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isTopBarUploadOpen, setIsTopBarUploadOpen] = useState(false);
+  const [isGlobalBulkUploadOpen, setIsGlobalBulkUploadOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isEdgeTabHiddenPreference, setIsEdgeTabHiddenPreference] = useState(() => {
+    try {
+      return localStorage.getItem('growmore_edge_bug_tab_hidden') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInputLike = target && (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable ||
+        target.getAttribute('contenteditable') === 'true' ||
+        Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
+      );
+
+      const isModalOpen = typeof document !== 'undefined' && Boolean(
+        document.querySelector('[role="dialog"]') ||
+        document.querySelector('.fixed.inset-0')
+      );
+
+      if (isInputLike || isModalOpen) {
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsGlobalSearchOpen(prev => !prev);
+      }
+    };
+    const handleOpenBulk = () => setIsGlobalBulkUploadOpen(true);
+    const handleOpenGlobalSearch = () => setIsGlobalSearchOpen(true);
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('crm:open-global-search', handleOpenGlobalSearch);
+    window.addEventListener('crm:open-bulk-upload', handleOpenBulk);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('crm:open-global-search', handleOpenGlobalSearch);
+      window.removeEventListener('crm:open-bulk-upload', handleOpenBulk);
+    };
+  }, []);
+
+  // Helper for safe, non-blocking persistence
+  const safeSetItem = (key: string, data: any) => {
+    if (key.includes('boss_crm_leads') && Array.isArray(data)) {
+      debounceSaveLeads(data);
+    } else {
+      try {
+        localStorage.setItem(key, typeof data === 'string' ? data : JSON.stringify(data));
+      } catch (e) {
+        try {
+          pruneLegacyStorageKeys();
+          localStorage.setItem(key, typeof data === 'string' ? data : JSON.stringify(data));
+        } catch (_) {}
+      }
+    }
+  };
+
+  // Shared records initialized with instant local cache (IndexedDB/localStorage)
+  // to prevent leads dropping to zero for 9-10 seconds on page refresh.
+  const [leads, setLeads] = useState<Lead[]>(() => {
+    const cloud = getCloudLeads();
+    if (cloud && cloud.length > 0) return cloud;
+    const stored = getInitialStoredLeads();
+    if (stored && stored.length > 0) return stored;
+    return [];
+  });
+  const [leadSyncStatus, setLeadSyncStatus] = useState<LeadSyncStatus>('connecting');
+  const [leadSyncError, setLeadSyncError] = useState<string | null>(null);
+  const [hasCloudSnapshot, setHasCloudSnapshot] = useState(false);
+  const [hasCloudRoutingRules, setHasCloudRoutingRules] = useState(false);
+
+  const [staff, setStaff] = useState<Staff[]>(() => {
+    const empTargets = getStoredEmployeeTargets();
+    const now = new Date();
+    const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    let baseStaffList = INITIAL_STAFF;
+    try {
+      const saved = localStorage.getItem('boss_crm_staff_v4');
+      if (saved) {
+        const parsed: Staff[] = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          baseStaffList = migrateStaffList(parsed);
+        }
+      }
+    } catch (e) { }
+
+    return baseStaffList.map(s => {
+      const keyWithMonth = `${curMonthKey}_${s.id}`;
+      const nameLower = (s.name || '').toLowerCase();
+      const targetCfg = empTargets[keyWithMonth] || empTargets[s.id] || empTargets[nameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[s.id];
+      const salesTarget = targetCfg ? (targetCfg.revenueTarget || targetCfg.salesTarget || s.salesTarget || 15000000) : (s.salesTarget || 15000000);
+      const siteVisitsTarget = targetCfg ? (targetCfg.siteVisitsTarget || s.siteVisitsCount || 15) : (s.siteVisitsCount || 15);
+      const targetUnits = targetCfg ? (targetCfg.bookingUnitsTarget || s.targetLeads || 4) : (s.targetLeads || 4);
+
+      return {
+        ...s,
+        salesTarget,
+        siteVisitsCount: siteVisitsTarget,
+        targetLeads: targetUnits,
+      };
+    });
+  });
+
+  // Listen to live target updates across tabs and Cloud Firestore to ensure currentUser and staff reflect targets immediately
+  useEffect(() => {
+    return subscribeToEmployeeTargets((updatedTargets) => {
+      if (!updatedTargets || typeof updatedTargets !== 'object') return;
+      const now = new Date();
+      const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+      setStaff(prevStaff => prevStaff.map(s => {
+        const keyWithMonth = `${curMonthKey}_${s.id}`;
+        const nameLower = (s.name || '').toLowerCase();
+        const targetCfg = updatedTargets[keyWithMonth] || updatedTargets[s.id] || updatedTargets[nameLower];
+        if (targetCfg) {
+          return {
+            ...s,
+            salesTarget: targetCfg.revenueTarget || targetCfg.salesTarget || s.salesTarget,
+            siteVisitsCount: targetCfg.siteVisitsTarget || s.siteVisitsCount,
+            targetLeads: targetCfg.bookingUnitsTarget || s.targetLeads,
+          };
+        }
+        return s;
+      }));
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('boss_crm_staff_v4', JSON.stringify(staff));
+    } catch (e) { }
+  }, [staff]);
+
+  const [branches, setBranches] = useState<Branch[]>(() => {
+    try {
+      const saved = localStorage.getItem('boss_crm_branches_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) { }
+    return INITIAL_BRANCHES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('boss_crm_branches_v1', JSON.stringify(branches));
+    } catch (e) { }
+  }, [branches]);
+
+  const [properties, setProperties] = useState<Property[]>(() => {
+    try {
+      const saved = localStorage.getItem('boss_crm_properties_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) { }
+    return INITIAL_PROPERTIES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('boss_crm_properties_v1', JSON.stringify(properties));
+    } catch (e) { }
+  }, [properties]);
+
+  // User state
+  const [currentUserId, setCurrentUserId] = useState<string>(() => {
+    return localStorage.getItem('boss_crm_user_id') || 'emp_1';
+  });
+
+  // Auto-restore session after laptop screen sleep or tab change (KPM-104 Fix)
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const storedAuth = localStorage.getItem('boss_crm_authenticated');
+        const storedUser = localStorage.getItem('boss_crm_user_id');
+        if (storedAuth === 'true' && storedUser) {
+          setIsAuthenticated(true);
+          setCurrentUserId(storedUser);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  const currentUser = staff.find(s => s.id === currentUserId) || staff[0];
+  const isSandeepAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.role === 'Super Admin' || (currentUser.name || '').toLowerCase().includes('sandeep sharma');
+
+  // Keep client authentication cookies synchronized with active staff member
+  useEffect(() => {
+    syncClientCredentials(currentUser);
+  }, [currentUser]);
+
+  // Booking approvals strictly go to Sandeep Sharma Admin & Hemlata Sharma Director to approve the booking
+  const isOwnerAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (currentUser.name || '').toLowerCase().includes('sandeep') || (currentUser.name || '').toLowerCase().includes('hemlata');
+  const pendingBookingApprovals = React.useMemo(() => {
+    if (!isOwnerAdmin) return [];
+    return (leads || []).filter(l =>
+      l.bookingApprovalStatus === 'Pending Approval' ||
+      (!l.bookingApprovalStatus && (l.status === 'Booked' || (l.status as string) === 'Won' || (l.status as string) === 'Deal Closed'))
+    );
+  }, [leads, isOwnerAdmin]);
+
+  // Scoped leads strictly aligned to user role and branch hierarchy
+  const userScopedLeads = React.useMemo(() => {
+    return scopeLeadsByRoleAndBranch(leads, { currentUser });
+  }, [leads, currentUser]);
+
+  // Unified CRM metrics for badges and headers (scoped strictly to user's role and branch)
+  const crmMissedCallsCount = React.useMemo(() => getMissedCalls(userScopedLeads).count, [userScopedLeads]);
+  const crmMissedFollowupsCount = React.useMemo(() => getMissedFollowups(userScopedLeads).count, [userScopedLeads]);
+  const crmNewEnquiriesCount = React.useMemo(() => getNewEnquiries24h(userScopedLeads).count, [userScopedLeads]);
+  const crmUntouchedCount = React.useMemo(() => {
+    return getUntouchedLeads(userScopedLeads).count;
+  }, [userScopedLeads]);
+
+  // Notification Drawer & Booking Approvals State for Admin
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+
+
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>(() => {
+    try {
+      const saved = localStorage.getItem('boss_crm_activity_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) { }
+    return INITIAL_ACTIVITY_LOGS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('boss_crm_activity_v1', JSON.stringify(activityLogs));
+    } catch (e) { }
+  }, [activityLogs]);
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return localStorage.getItem('boss_crm_authenticated') === 'true';
+  });
+
+  const [impersonatorId, setImpersonatorId] = useState<string | null>(() => {
+    return localStorage.getItem('boss_crm_impersonating_from') || null;
+  });
+
+  const isImpersonating = !!impersonatorId && impersonatorId !== currentUserId;
+
+  const handleUserChange = (newUserId: string) => {
+    if (newUserId === currentUserId) return;
+
+    // Security check: Only Super Admin is authorized to switch accounts / impersonate
+    const originStaff = impersonatorId ? staff.find(s => s.id === impersonatorId) : (staff.find(s => s.id === currentUserId) || staff[0]);
+    const isSuperAdmin = originStaff?.role === 'Super Admin' || originStaff?.role === 'Director' || originStaff?.id === 'emp_1' || originStaff?.id === 'emp_2' || (originStaff?.name || '').toLowerCase().includes('sandeep sharma') || (originStaff?.name || '').toLowerCase().includes('hemlata sharma');
+
+    if (!isSuperAdmin) {
+      alert('Security Restriction: Impersonation is strictly restricted to Super Admin leadership.');
+      return;
+    }
+
+    const targetStaff = staff.find(s => s.id === newUserId);
+    const targetName = targetStaff?.name || newUserId;
+    const adminName = originStaff?.name || 'Sandeep Sharma (Super Admin)';
+
+    // Verify & log impersonation on server
+    fetch('/api/auth/impersonate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adminId: originStaff?.id || 'emp_1',
+        adminName,
+        targetUserId: newUserId,
+        targetUserName: targetName,
+        timestamp: new Date().toISOString()
+      })
+    }).catch(() => {});
+
+    if (!impersonatorId) {
+      setImpersonatorId(currentUserId);
+      localStorage.setItem('boss_crm_impersonating_from', currentUserId);
+    } else if (newUserId === impersonatorId) {
+      setImpersonatorId(null);
+      localStorage.removeItem('boss_crm_impersonating_from');
+    }
+    setCurrentUserId(newUserId);
+    localStorage.setItem('boss_crm_user_id', newUserId);
+  };
+
+  const handleSwitchBackToAdmin = () => {
+    const originalId = impersonatorId || 'emp_1';
+    setCurrentUserId(originalId);
+    localStorage.setItem('boss_crm_user_id', originalId);
+    setImpersonatorId(null);
+    localStorage.removeItem('boss_crm_impersonating_from');
+  };
+
+  const handleLoginSuccess = (user: Staff) => {
+    setCurrentUserId(user.id);
+    localStorage.setItem('boss_crm_user_id', user.id);
+    setIsAuthenticated(true);
+    localStorage.setItem('boss_crm_authenticated', 'true');
+    setImpersonatorId(null);
+    localStorage.removeItem('boss_crm_impersonating_from');
+    changeView('dashboard');
+  };
+
+  const handleLogout = () => {
+    setIsAuthenticated(false);
+    localStorage.removeItem('boss_crm_authenticated');
+    setImpersonatorId(null);
+    localStorage.removeItem('boss_crm_impersonating_from');
+    changeView('login');
+  };
+
+  const [currentView, setCurrentView] = useState<string>('dashboard');
+  const [selectedBranchName, setSelectedBranchName] = useState<string | null>(null);
+  const [appActiveLeadId, setAppActiveLeadId] = useState<string | undefined>(undefined);
+  const [prevNavUrl, setPrevNavUrl] = useState<string | null>(() => getPreviousNavigationUrl());
+
+  useEffect(() => {
+    const handleNavStackChange = () => {
+      setPrevNavUrl(getPreviousNavigationUrl());
+    };
+    window.addEventListener('growmore_nav_history_updated', handleNavStackChange);
+    window.addEventListener('popstate', handleNavStackChange);
+    return () => {
+      window.removeEventListener('growmore_nav_history_updated', handleNavStackChange);
+      window.removeEventListener('popstate', handleNavStackChange);
+    };
+  }, []);
+
+  // Admin Booking Permission Request Modal State
+  const [isApprovalsModalOpen, setIsApprovalsModalOpen] = useState(false);
+
+  // ── 1-CLICK AUTHORITATIVE CLOUD SYNCHRONIZATION (CROSS-DEVICE GUARANTEE) ──
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudSyncToast, setCloudSyncToast] = useState<string | null>(null);
+
+  const handleForceCloudSync = async () => {
+    if (isSyncingCloud) return;
+    setIsSyncingCloud(true);
+    setLeadSyncError(null);
+    try {
+      await refreshCloudLeads();
+      setCloudSyncToast('Connected to the shared cloud database.');
+      setTimeout(() => setCloudSyncToast(null), 3000);
+    } catch (error: any) {
+      setLeadSyncError(`Cloud synchronization failed: ${error.message}`);
+    } finally { setIsSyncingCloud(false); }
+  };
+
+  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('crm_theme_mode');
+      return (saved === 'light' || saved === 'dark') ? saved : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('crm_theme_mode', themeMode);
+    } catch { }
+    if (themeMode === 'dark') {
+      document.documentElement.classList.add('dark');
+      document.documentElement.classList.remove('light');
+    } else {
+      document.documentElement.classList.add('light');
+      document.documentElement.classList.remove('dark');
+    }
+  }, [themeMode]);
+
+  const toggleTheme = () => {
+    setThemeMode(prev => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  // Initialize Global Bug Telemetry Interception
+  useEffect(() => {
+    telemetry.init();
+  }, []);
+
+  // Always scroll main content container to top on view change & track route telemetry
+  useEffect(() => {
+    const mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.scrollTop = 0;
+    }
+    telemetry.recordRoute(`view:${currentView}`);
+  }, [currentView]);
+
+  const handleUpdateStaff = (updatedStaff: Staff) => {
+    const migrated = migrateStaffMember(updatedStaff);
+    setStaff(prev => {
+      const next = prev.map(s => s.id === migrated.id ? migrated : s);
+      try {
+        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+      } catch (e) { }
+      syncStaffToFirebase(next);
+      return next;
+    });
+  };
+
+  const handleAddStaff = (newStaffMember: Staff) => {
+    const member = migrateStaffMember({
+      ...newStaffMember,
+      id: newStaffMember.id || `emp_${Date.now()}`
+    });
+    setStaff(prev => {
+      const next = [member, ...prev];
+      try {
+        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+      } catch (e) { }
+      syncStaffToFirebase(next);
+      return next;
+    });
+  };
+
+  const handleDeleteStaff = (staffId: string) => {
+    deleteStaffFromFirebase(staffId);
+    setStaff(prev => {
+      const next = prev.filter(s => s.id !== staffId);
+      try {
+        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+      } catch (e) { }
+      syncStaffToFirebase(next);
+      return next;
+    });
+  };
+
+  // Initialize KPM Global Error Tracker Listeners on mount
+  useEffect(() => {
+    kpmTracker.initGlobalListeners();
+  }, []);
+
+  // Router sync with URL query & /kpm path
+  useEffect(() => {
+    const handleUrlChange = () => {
+      const pathname = window.location.pathname;
+      const rawSearch = window.location.search || '?view=dashboard';
+
+      if (pathname === '/kpm' || pathname.startsWith('/kpm')) {
+        recordNavigation('/kpm');
+        setCurrentView('kpm');
+        setSelectedBranchName(null);
+        return;
+      }
+
+      recordNavigation(rawSearch);
+
+      const params = new URLSearchParams(window.location.search);
+      const view = params.get('view');
+      const branch = params.get('branch');
+      const staffId = params.get('staffId');
+      const leadId = params.get('leadId');
+
+      if (leadId) {
+        setAppActiveLeadId(leadId);
+      } else {
+        setAppActiveLeadId(undefined);
+      }
+
+      if (view === 'kpm') {
+        setCurrentView('kpm');
+        setSelectedBranchName(null);
+        return;
+      }
+
+      if (view) {
+        if (staffId && !view.includes('staffId=')) {
+          setCurrentView(`${view}&staffId=${staffId}`);
+        } else {
+          setCurrentView(view);
+        }
+      } else {
+        setCurrentView('dashboard');
+      }
+      if (branch) {
+        setSelectedBranchName(branch);
+      } else {
+        setSelectedBranchName(null);
+      }
+    };
+
+    window.addEventListener('popstate', handleUrlChange);
+    handleUrlChange();
+    return () => window.removeEventListener('popstate', handleUrlChange);
+  }, []);
+
+  const changeView = (view: string, extraParam?: string) => {
+    if (view === 'kpm') {
+      setSelectedBranchName(null);
+      window.history.pushState({}, '', '/kpm');
+      setCurrentView('kpm');
+      window.dispatchEvent(new Event('popstate'));
+      return;
+    }
+
+    if (extraParam) {
+      if (view === 'leads' || view.startsWith('leads') || view === 'lead-info') {
+        setAppActiveLeadId(extraParam);
+        setCurrentView('leads');
+        window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(extraParam)}`);
+        window.dispatchEvent(new Event('popstate'));
+        return;
+      }
+      setSelectedBranchName(extraParam);
+      window.history.pushState({}, '', `?view=${view}&branch=${encodeURIComponent(extraParam)}`);
+      window.dispatchEvent(new Event('popstate'));
+    } else if (view.includes('=') || view.includes('?') || view.includes('&')) {
+      setSelectedBranchName(null);
+      let cleanPath = view;
+      let queryPart = '';
+      if (cleanPath.startsWith('?')) {
+        cleanPath = cleanPath.slice(1);
+      }
+      if (cleanPath.includes('?')) {
+        const parts = cleanPath.split('?');
+        cleanPath = parts[0];
+        queryPart = parts.slice(1).join('&');
+      }
+      const searchParams = new URLSearchParams(queryPart);
+      if (!searchParams.has('view')) {
+        if (cleanPath.includes('&')) {
+          const subParts = cleanPath.split('&');
+          cleanPath = subParts[0];
+          subParts.slice(1).forEach(p => {
+            const [k, v] = p.split('=');
+            if (k) searchParams.set(k, v || '');
+          });
+        }
+        searchParams.set('view', cleanPath);
+      }
+      const actualView = searchParams.get('view') || cleanPath;
+      window.history.pushState({}, '', `?${searchParams.toString()}`);
+      setCurrentView(actualView);
+      window.dispatchEvent(new Event('popstate'));
+      return;
+    } else {
+      setSelectedBranchName(null);
+      window.history.pushState({}, '', `?view=${view}`);
+      window.dispatchEvent(new Event('popstate'));
+    }
+    setCurrentView(view);
+  };
+
+  const getInitials = (name: string) => {
+    return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return subscribeToFirebaseStaff(cloudStaff => {
+      if (!cloudStaff.length) return;
+      setStaff(cloudStaff.map(member => migrateStaffMember(member)));
+      if (!cloudStaff.some(member => member.id === currentUserId)) {
+        setIsAuthenticated(false);
+        localStorage.removeItem('boss_crm_authenticated');
+      }
+    }, error => setLeadSyncError(`Employee synchronization failed: ${error.message}`));
+  }, [isAuthenticated, currentUserId]);
+
+  // Cloud database is authoritative; do not resurrect stale IndexedDB cache on empty startup
+
+  useEffect(() => {
+    if (!isAuthenticated) { setLeads([]); setHasCloudSnapshot(false); return; }
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    let stopSettings: (() => void) | undefined;
+
+    // Run cache preservation in background without delaying lead subscription
+    preserveLegacyCrmCache().catch(() => {});
+
+    stopSettings = subscribeCloudPipelineStages();
+    unsubscribe = subscribeToCloudLeads(state => {
+      // Do not overwrite leads with empty array during initial connection
+      if (state.leads.length > 0 || state.status === 'synced') {
+        setLeads(state.leads);
+      }
+      setLeadSyncStatus(state.status);
+      if (state.status === 'synced') {
+        setHasCloudSnapshot(true);
+        if (state.leads.length > 0) {
+          debounceSaveLeads(state.leads);
+        } else {
+          saveLeadsToIdb([]).catch(() => {});
+          clearAllStaleLeadsCache();
+        }
+      }
+      setLeadSyncError(state.error || null);
+    });
+
+    return () => { active = false; unsubscribe?.(); stopSettings?.(); };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const failed = (event: Event) => { setLeads(getCloudLeads()); setLeadSyncError((event as CustomEvent).detail?.message || 'Cloud save failed. Your change was not confirmed.'); };
+    window.addEventListener('crm:sync-error', failed);
+    return () => window.removeEventListener('crm:sync-error', failed);
+  }, []);
+
+  // ── CONTINUOUS AUTOMATED LEAD FETCHING (Meta Facebook Ads & Webhooks) ──
+  const latestLeadsRef = useRef<Lead[]>(leads);
+  useEffect(() => {
+    latestLeadsRef.current = leads;
+  }, [leads]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !hasCloudSnapshot || !hasCloudRoutingRules) return;
+    // Start background auto-fetcher (checks Meta Lead Ads every 30s + on tab return)
+    const stopFetcher = autoLeadFetcher.start(
+      () => latestLeadsRef.current,
+      (newLeads) => {
+        if (!newLeads || newLeads.length === 0) return;
+        setLeads(prev => {
+          const batchResult = processIncomingLeadsBatch(newLeads, prev, { actorName: 'Auto-Fetch Ingestion' });
+          if (batchResult.insertedCount === 0 && batchResult.reEnquiredCount === 0) return prev;
+          debounceSaveLeads(batchResult.allLeads);
+          return batchResult.allLeads;
+        });
+      },
+      30 // 30-second continuous background check
+    );
+
+    // start() schedules the initial fetch after paint; avoid a second startup sweep.
+
+    // Run daily token health check to verify Meta System User token validity, permissions & webhook
+    try {
+      checkMetaTokenHealth(getMetaAccessToken(), false).catch(() => {});
+    } catch (e) {}
+
+    return () => {
+      stopFetcher();
+    };
+  }, [isAuthenticated, hasCloudSnapshot, hasCloudRoutingRules]);
+
+  // Continuous real-time Facebook campaign status synchronizer (polls every 60s + instant check on window focus)
+  useEffect(() => {
+    const stopCampaignSync = metaCampaignSyncService.start(60);
+    return () => {
+      stopCampaignSync();
+    };
+  }, []);
+
+  // Pipeline definitions remain subscribed by the settings service; shared lead
+  // statuses are not rewritten merely because another device opens the CRM.
+
+  // Meta Lead created_time recalibration listener (triggered only upon manual admin action)
+  useEffect(() => {
+    const handleRecalibrated = (e: any) => {
+      if (e?.detail?.updatedLeads && Array.isArray(e.detail.updatedLeads) && e.detail.updatedLeads.length > 0) {
+        setLeads(e.detail.updatedLeads);
+        debounceSaveLeads(e.detail.updatedLeads);
+      }
+    };
+    window.addEventListener('growmore_leads_recalibrated', handleRecalibrated);
+
+    return () => {
+      window.removeEventListener('growmore_leads_recalibrated', handleRecalibrated);
+    };
+  }, []);
+
+  // Real-time Cloud Firestore Routing Rules Sync across all devices
+  useEffect(() => {
+    // 1. Direct immediate fetch on mount to reflect routes instantly across devices
+    fetchFirebaseRoutingRulesDirectly().then(cloudRules => {
+      if (cloudRules && Array.isArray(cloudRules) && cloudRules.length > 0) {
+        const cleaned = cloudRules.filter(r => r && r.id && typeof r.id === 'string');
+        if (cleaned.length > 0) {
+          localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(cleaned));
+          window.dispatchEvent(new Event('storage'));
+        }
+      }
+    }).catch(() => { });
+
+    // 2. Continuous real-time subscription for instant updates
+    const unsub = subscribeToFirebaseRoutingRules((cloudRules) => {
+      setHasCloudRoutingRules(true);
+      if (cloudRules && Array.isArray(cloudRules) && cloudRules.length > 0) {
+        try {
+          const cleaned = cloudRules.filter(r => r && r.id && typeof r.id === 'string');
+          if (cleaned.length > 0) {
+            cleaned.sort((a, b) => getRoutingRuleSortTime(b) - getRoutingRuleSortTime(a));
+            localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(cleaned));
+            window.dispatchEvent(new CustomEvent('growmore_routing_updated', { detail: cleaned }));
+
+            // Shared ownership is read from cloud lead records. Assignment
+            // actions and the SLA worker persist changes through the write path.
+          }
+        } catch (e) { }
+      } else if (Array.isArray(cloudRules)) {
+        localStorage.setItem('boss_crm_lead_routing_rules_v1', '[]');
+        window.dispatchEvent(new Event('growmore_routing_updated'));
+      }
+    });
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
+
+  // Real-time Cloud Firestore Campaign Assignments Sync across all devices
+  useEffect(() => {
+    const unsub = subscribeToFirebaseCampaignAssignments((cloudAssignments) => {
+      if (cloudAssignments && typeof cloudAssignments === 'object') {
+        try {
+          localStorage.setItem('growmore_campaign_assignments_v1', JSON.stringify(cloudAssignments));
+          window.dispatchEvent(new Event('storage'));
+        } catch (e) { }
+      }
+    });
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
+
+  // Automatic routing keeps the existing rules, but commits conditional patches
+  // so another device's newer manual assignment/activity always wins.
+  useEffect(() => {
+    if (!isAuthenticated || !hasCloudSnapshot || !hasCloudRoutingRules) return;
+    const runEscalationCycle = () => {
+      const previous = getCloudLeads();
+      if (!previous.length) return;
+      const sequential = processSequentialLeadEscalations(previous);
+      const result = process15MinuteUnassignedLeads(sequential.updatedLeads);
+      if (sequential.hasChanges || result.assignedCount > 0) {
+        const changed = result.updatedLeads.filter((lead, index) => lead !== previous[index]);
+        syncAutomaticLeadUpdates(changed, previous);
+      }
+    };
+    const initial = setTimeout(runEscalationCycle, 3000);
+    const interval = setInterval(() => {
+      if (!document.hidden) runEscalationCycle();
+    }, getAdaptiveInterval(45000));
+    return () => { clearTimeout(initial); clearInterval(interval); };
+  }, [isAuthenticated, hasCloudSnapshot, hasCloudRoutingRules]);
+
+  const handleRun15MinSlaAssignment = () => {
+    const previous = getCloudLeads();
+    const result = process15MinuteUnassignedLeads(previous);
+    syncAutomaticLeadUpdates(result.updatedLeads.filter(lead => result.assignedLeadIds.includes(lead.id)), previous);
+  };
+
+  const handleUpdateLead = (updatedLead: Lead) => {
+    // Automatically resolve missed state when a lead is moved to a new stage
+    const resolvedLead = resolveMissedLeadState(updatedLead, updatedLead.status);
+
+    let leadToSave: Lead = { ...resolvedLead };
+
+    // Record writes while impersonating as performed by the Super Admin
+    if (isImpersonating) {
+      const originUser = staff.find(s => s.id === impersonatorId) || staff.find(s => s.id === 'emp_1');
+      const adminName = originUser?.name || 'Sandeep Sharma (Super Admin)';
+      const auditLog = {
+        id: `log_imp_${Date.now()}`,
+        timestamp: formatDate(new Date()),
+        user: `${adminName} (Impersonating ${currentUser.name})`,
+        role: 'Super Admin',
+        action: `Lead Updated via Impersonation`,
+        details: `Changes recorded by Super Admin ${adminName} while acting as ${currentUser.name}`
+      };
+      leadToSave.changeLogs = [auditLog, ...(leadToSave.changeLogs || [])];
+    }
+
+    // If assigned to a specific staff member, lock the assignment against automatic resets
+    const isAssigned = Boolean(
+      leadToSave.assignedStaffId && 
+      leadToSave.assignedStaffId !== 'unassigned' && 
+      leadToSave.assignedStaffId !== '' &&
+      leadToSave.assignedTo &&
+      leadToSave.assignedTo !== 'Unassigned'
+    );
+    const sanitizedLead: Lead = {
+      ...leadToSave,
+      ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
+    };
+
+    setLeads(prev => {
+      const exists = prev.some(l => l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId);
+      const updated = exists
+        ? prev.map(l => (l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId) ? { ...l, ...sanitizedLead } : l)
+        : [sanitizedLead, ...prev];
+      debounceSaveLeads(updated);
+      return updated;
+    });
+
+    syncLeadToFirebase(sanitizedLead);
+  };
+
+  const handleBatchUpdateLeads = (updatedLeadsList: Lead[]) => {
+    if (!updatedLeadsList || updatedLeadsList.length === 0) return;
+
+    const updateMap = new Map<string, Lead>();
+    const sanitizedList = updatedLeadsList.map(lead => {
+      const resolved = resolveMissedLeadState(lead, lead.status);
+      const isNeetu = 
+        resolved.assignedStaffId === 'emp_9' || 
+        resolved.telecallerStaffId === 'emp_9' || 
+        isNeetuOrNitu(resolved.assignedTo) || 
+        isNeetuOrNitu(resolved.telecallerName);
+
+      let leadToSave: Lead = { ...resolved };
+      if (isNeetu) {
+        leadToSave.assignedStaffId = 'emp_9';
+        leadToSave.assignedTo = 'Nitu Rajbhar';
+        leadToSave.telecallerStaffId = 'emp_9';
+        leadToSave.telecallerName = 'Nitu Rajbhar';
+      }
+
+      const isAssigned = Boolean(
+        leadToSave.assignedStaffId && 
+        leadToSave.assignedStaffId !== 'unassigned' && 
+        leadToSave.assignedStaffId !== '' &&
+        leadToSave.assignedTo &&
+        leadToSave.assignedTo !== 'Unassigned'
+      );
+      const sanitized: Lead = {
+        ...leadToSave,
+        ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
+      };
+      updateMap.set(sanitized.id, sanitized);
+      if ((sanitized as any).displayId) {
+        updateMap.set((sanitized as any).displayId, sanitized);
+      }
+      return sanitized;
+    });
+
+    setLeads(prev => {
+      const nextList = prev.map(l => {
+        const found = updateMap.get(l.id) || ((l as any).displayId ? updateMap.get((l as any).displayId) : undefined);
+        return found ? { ...l, ...found } : l;
+      });
+
+      debounceSaveLeads(nextList);
+      return nextList;
+    });
+
+    // Asynchronously sync to Firebase in background without blocking the UI
+    setTimeout(() => {
+      syncAllLeadsToFirebase(sanitizedList).catch(console.error);
+    }, 50);
+  };
+
+  const handleBulkAddLeads = (newLeads: Partial<Lead>[]) => {
+    if (!newLeads || newLeads.length === 0) return;
+    const sanitized = newLeads.map(l => sanitizeLeadInsertTimestamps(l));
+    const activeRules = getStoredRoutingRules().filter(r => r.status === 'Active');
+    const routed = sanitized.map(l => {
+      const raw = l as any;
+      const isManual = Boolean(
+        raw.isManuallyAssigned ||
+        raw.transferLocked ||
+        raw.isSelfAssigned ||
+        (raw.assignedStaffId && raw.assignedStaffId !== 'unassigned' && raw.assignedStaffId !== '')
+      );
+      if (isManual) {
+        return {
+          ...l,
+          isManuallyAssigned: true,
+          transferLocked: true
+        } as Lead;
+      }
+      return applyAutomaticLeadRouting(l, activeRules) as Lead;
+    });
+
+    setLeads(prev => {
+      const existingIds = new Set(prev.map(l => l.id));
+      const toAdd = routed.filter(l => !existingIds.has(l.id));
+      const combined = [...toAdd, ...prev];
+      debounceSaveLeads(combined);
+      return combined;
+    });
+
+    syncAllLeadsToFirebase(routed);
+    routed.forEach(l => dispatchMetaLeadCapi(l));
+  };
+
+  const handleClearAllAssignedLeadsAndCampaigns = () => {
+    if (!window.confirm('Are you sure you want to clear ALL lead assignments and active campaign overrides? All leads will be set to Unassigned.')) {
+      return;
+    }
+
+    try {
+      localStorage.removeItem('boss_crm_assigned_leads_map_v1');
+      localStorage.removeItem('boss_crm_lead_overrides_v1');
+      localStorage.removeItem('growmore_campaign_assignments_v1');
+      localStorage.removeItem('boss_crm_lead_routing_rules_v1');
+      localStorage.removeItem('growmore_custom_active_campaigns');
+      localStorage.removeItem('growmore_campaign_statuses_v1');
+      localStorage.removeItem('growmore_live_meta_campaigns');
+      localStorage.removeItem('boss_crm_employee_targets_v1');
+      localStorage.removeItem('boss_crm_employee_targets_map_v1');
+    } catch (err) { }
+
+    deleteAllRoutingRulesFromFirebase();
+
+    setStaff(prev => prev.map(s => ({
+      ...s,
+      targetLeads: 0,
+      completedLeads: 0,
+      salesTarget: 0,
+      salesAchieved: 0
+    })));
+
+    setLeads(prev => {
+      const resetList = prev.map(lead => ({
+        ...lead,
+        assignedStaffId: 'unassigned',
+        assignedTo: 'Unassigned',
+        siteVisitConductedByName: '',
+        siteVisitConductedBy: ''
+      }));
+      syncAllLeadsToFirebase(resetList);
+      debounceSaveLeads(resetList);
+      return resetList;
+    });
+
+    alert('🧹 All lead assignments from all employee accounts and campaign overrides have been cleared successfully!');
+  };
+
+  // Firestore SDK persistence caches the shared dataset. Keep pre-cloud browser
+  // records available for recovery rather than overwriting them on load/logout.
+
+  if (!isAuthenticated || currentView === 'login') {
+    return <LoginPage allStaff={staff} onLoginSuccess={handleLoginSuccess} />;
+  }
+
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<MainLayout />}>
-          <Route index element={<Home />} />
-          <Route path="properties" element={<PropertiesPage />} />
-          <Route path="property/:id" element={<PropertyDetail />} />
-          <Route path="about" element={<AboutPage />} />
-          <Route path="services" element={<ServicesPage />} />
-          <Route path="contact" element={<ContactPage />} />
-          <Route path="leads" element={<LeadsPage />} />
-          <Route path="user1" element={<User1Page />} />
-          <Route path="user2" element={<User2Page />} />
-          <Route path="user3" element={<User3Page />} />
-          <Route path="user4" element={<User4Page />} />
-          <Route path="user5" element={<User5Page />} />
-          <Route path="boisar" element={<BoisarPage />} />
-          <Route path="saphale" element={<SaphalePage />} />
-          <Route path="palghar" element={<PalgharPage />} />
-          <Route path="virar" element={<VirarPage />} />
-          <Route path="boss" element={<BossPage />} />
-          <Route path="employee" element={<EmployeePage />} />
-          <Route path="employee/:employeeId" element={<EmployeePage />} />
-          <Route path="lead-to-booking-summary" element={<LeadToBookingSummaryPage />} />
-          <Route path="custom-dashboard" element={<CustomDashboardPage />} />
-          <Route path="agenda" element={<TodaysAgenda />} />
-          <Route path="bookings" element={<BookingsPage />} />
-          <Route path="whatsapp" element={<WhatsAppPage />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <div className={`h-screen overflow-hidden font-sans flex flex-col md:flex-row antialiased transition-colors duration-200 ${themeMode === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
+      }`}>
+      {(leadSyncStatus !== 'synced' || leadSyncError) && (
+        <div role="status" className="fixed bottom-24 md:bottom-4 left-4 right-4 md:right-auto z-[100] rounded-xl bg-slate-900 px-4 py-2 text-xs text-white shadow-lg">
+          {leadSyncError || (leadSyncStatus === 'offline' ? 'Offline or reconnecting — showing cached cloud data. Changes are not confirmed until connected.' : leadSyncStatus === 'pending' ? 'Saving changes to the shared database…' : 'Connecting to the shared database…')}
+        </div>
+      )}
+      {/* Global Bottom-Left Follow-up Reminder Pop-up Toast */}
+      <FollowUpReminderToast leads={leads} />
+
+      {/* Global Cloud Sync Status Banner */}
+      {cloudSyncToast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white border border-[#00AFD1]/50 shadow-2xl px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 backdrop-blur-md animate-in fade-in slide-in-from-top-4 duration-200">
+          <Database className="w-4 h-4 text-[#00AFD1] animate-pulse" />
+          <span>{cloudSyncToast}</span>
+        </div>
+      )}
+
+      {/* Sell.Do Inspired Animated Sidebar (Hidden on /kpm developer route) */}
+      {currentView !== 'kpm' && (
+        <Sidebar
+          currentView={currentView}
+          onViewChange={changeView}
+          currentUser={currentUser}
+          allStaff={staff}
+          onUserChange={handleUserChange}
+          isSidebarOpen={isSidebarOpen}
+          setIsSidebarOpen={setIsSidebarOpen}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={() => setIsSidebarCollapsed(v => !v)}
+          themeMode={themeMode}
+          onToggleTheme={toggleTheme}
+          isImpersonating={isImpersonating}
+          onSwitchBackToAdmin={handleSwitchBackToAdmin}
+          leads={userScopedLeads}
+          overdueFollowupsCount={crmMissedFollowupsCount}
+        />
+      )}
+
+      {/* Main Content Area */}
+      <div className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-all duration-300 ${currentView === 'kpm' ? 'ml-0' : (isSidebarCollapsed ? 'md:ml-[70px]' : 'md:ml-[310px]')}`}>
+
+        {/* Impersonation Top Banner */}
+        {isImpersonating && (
+          (() => {
+            const originUser = staff.find(s => s.id === impersonatorId) || staff.find(s => s.id === 'emp_1');
+            const isOriginAdmin = !originUser || originUser.id === 'emp_1' || originUser.role === 'Super Admin';
+            const originName = originUser?.name || 'Admin';
+            const originLabel = isOriginAdmin ? 'ADMIN IMPERSONATION MODE' : `${(originUser?.location || 'BRANCH').toUpperCase()} HEAD SWITCH MODE`;
+
+            return (
+              <div className="bg-gradient-to-r from-violet-950 via-indigo-950 to-purple-950 text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-2 text-xs border-b border-indigo-400/40 shadow-lg shrink-0 z-50 animate-in slide-in-from-top duration-200 sticky top-0">
+                <div className="flex items-center gap-2 font-semibold truncate">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_#f59e0b] shrink-0" />
+                  <span className="hidden sm:inline-block bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-md font-mono text-[10px] font-black border border-amber-400/30 uppercase tracking-wider shrink-0">
+                    SUPER ADMIN IMPERSONATION
+                  </span>
+                  <span className="text-slate-200 truncate text-[11px] sm:text-xs">
+                    Viewing as <strong className="text-white font-bold">{currentUser.name}</strong> ({currentUser.designation || currentUser.role}) — Writes attributed to Admin ({originName})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSwitchBackToAdmin}
+                  className="px-3 sm:px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] sm:text-xs rounded-xl transition-all shadow-md hover:shadow-rose-500/30 flex items-center gap-1.5 cursor-pointer active:scale-95 border border-rose-400 shrink-0"
+                  title={`Exit impersonation and return to ${originName}`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-white" />
+                  <span>Exit Impersonation</span>
+                </button>
+              </div>
+            );
+          })()
+        )}
+
+        {/* Top Header */}
+        <header className="h-14 px-3 sm:px-4 md:px-5 flex items-center justify-between sticky top-0 z-30 transition-all duration-200 glass-header text-slate-900 dark:text-slate-100 max-w-full overflow-hidden">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              onClick={() => setIsSidebarOpen(true)}
+              className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              title="Open Navigation Menu"
+            >
+              <Menu className="w-5 h-5 text-slate-700 dark:text-slate-200" />
+            </button>
+
+            {/* Universal Global Back Button */}
+            <button
+              type="button"
+              onClick={() => goBackInCRM()}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 bg-white/70 hover:bg-white/95 dark:bg-slate-800/60 dark:hover:bg-slate-800 backdrop-blur-md text-slate-700 dark:text-slate-200 font-bold text-xs shadow-xs transition-all active:scale-95 cursor-pointer group shrink-0"
+              title="Go back to last page"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#00AFD1] transition-transform group-hover:-translate-x-0.5 shrink-0" />
+              <span className="hidden min-[400px]:inline">Back</span>
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <img src="/gm-logo.png" alt="Growmore Logo" className="w-8 h-8 object-contain rounded-lg bg-white/90 p-0.5 border border-white/60 shadow-xs" />
+              <span className="hidden 2xl:inline-block text-[11px] font-mono font-bold text-[#00AFD1] bg-[#00AFD1]/10 px-2.5 py-1 rounded-md border border-[#00AFD1]/20 shrink-0">
+                DATABASE: GROWMORE_PROD
+              </span>
+            </div>
+          </div>
+
+          {/* Global Search Bar (Ctrl+K / ⌘K) */}
+          <div className="min-w-0 flex-1 max-w-xs md:max-w-sm xl:max-w-md mx-2 sm:mx-3 hidden md:block">
+            <button
+              type="button"
+              onClick={() => setIsGlobalSearchOpen(true)}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all cursor-pointer shadow-2xs group min-w-0 ${
+                themeMode === 'dark'
+                  ? 'bg-slate-900/60 backdrop-blur-md hover:bg-slate-800/80 border-slate-700/60 text-slate-300 hover:text-slate-100'
+                  : 'bg-white/65 backdrop-blur-md hover:bg-white/95 border-slate-200/80 text-slate-600 hover:text-slate-900 shadow-xs'
+              }`}
+              title="Global search leads across all dates or jump to menus (Ctrl+K / ⌘K)"
+            >
+              <span className="flex items-center gap-2 truncate min-w-0">
+                <Search className="w-3.5 h-3.5 text-[#00AFD1] group-hover:scale-110 transition-transform shrink-0" />
+                <span className="truncate font-medium">Search leads by name, phone, ID, or menus...</span>
+              </span>
+              <span className="hidden sm:flex items-center gap-0.5 shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/80 dark:border-slate-700 font-bold group-hover:border-[#00AFD1]/50 transition-colors">
+                <span className="text-[11px]">⌘</span>K
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Mobile Global Search Button */}
+            <button
+              type="button"
+              onClick={() => setIsGlobalSearchOpen(true)}
+              className="md:hidden p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#00AFD1] transition-colors cursor-pointer"
+              title="Search leads & menus (Ctrl+K)"
+            >
+              <Search className="w-4 h-4 text-[#00AFD1]" />
+            </button>
+            {/* Theme Toggle Button */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`flex items-center gap-1.5 p-2 xl:px-2.5 xl:py-1.5 rounded-xl border transition-all text-xs font-bold cursor-pointer shrink-0 ${themeMode === 'dark'
+                  ? 'bg-slate-800/60 border-slate-700/60 text-slate-200 hover:bg-slate-800'
+                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                }`}
+              title={`Switch to ${themeMode === 'dark' ? 'Light' : 'Dark'} Mode`}
+            >
+              {themeMode === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="hidden xl:inline">Light Mode</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" />
+                  <span className="hidden xl:inline">Dark Mode</span>
+                </>
+              )}
+            </button>
+
+            {/* Notification Bell Dropdown (Live Booking Approvals & Alerts) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsNotificationOpen(prev => !prev)}
+                className={`relative p-2 rounded-xl border transition-all cursor-pointer ${pendingBookingApprovals.length > 0
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-100'
+                    : themeMode === 'dark'
+                      ? 'bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800'
+                      : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
+                  }`}
+                title={isSandeepAdmin ? "Notifications & Booking Approvals" : "Notifications & Alerts"}
+              >
+                <Bell className="w-4 h-4" />
+                {pendingBookingApprovals.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-rose-600 text-[9px] font-black text-white shadow-sm animate-pulse">
+                    {pendingBookingApprovals.length}
+                  </span>
+                )}
+              </button>
+
+              {/* Notification Popover Dropdown */}
+              {isNotificationOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setIsNotificationOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-20px)] rounded-2xl glass-modal z-50 overflow-hidden font-sans animate-in fade-in slide-in-from-top-2 duration-150">
+                    <div className="p-3.5 bg-slate-900/90 backdrop-blur-md text-white flex items-center justify-between border-b border-white/10">
+                      <div className="flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-amber-400" />
+                        <span className="text-xs font-black uppercase tracking-wider">
+                          {isSandeepAdmin ? 'Booking Approvals & Alerts' : 'Notifications & Alerts'}
+                        </span>
+                      </div>
+                      {pendingBookingApprovals.length > 0 ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
+                          {pendingBookingApprovals.length} Pending
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
+                          0 Pending
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto p-2 space-y-2 divide-y divide-slate-100 dark:divide-slate-800">
+                      {pendingBookingApprovals.length === 0 ? (
+                        <div className="p-6 text-center text-slate-400">
+                          <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
+                          <p className="text-xs font-bold text-slate-700 dark:text-slate-200">All caught up!</p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {isSandeepAdmin
+                              ? 'No pending booking approvals at this time.'
+                              : 'No pending alerts. Booking approvals are routed directly to Admin Sandeep Sharma.'}
+                          </p>
+                        </div>
+                      ) : (
+                        pendingBookingApprovals.map(lead => (
+                          <div key={lead.id} className="pt-2 first:pt-0 p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <span className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.5 rounded">
+                                  🚨 Pending Admin Approval
+                                </span>
+                                <h4 className="text-xs font-bold text-slate-900 dark:text-white mt-1">
+                                  {lead.bookingCustomerName || lead.name}
+                                </h4>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {lead.projectInterested || 'Growmore Property'} &bull; <strong className="text-slate-800 dark:text-slate-200">{formatINR(lead.bookingValue || lead.budget || 4500000)}</strong>
+                                </p>
+                                <p className="text-[10px] text-slate-400 mt-0.5">
+                                  Requested by: <strong>{lead.bookingApprovalRequestedBy || lead.assignedTo || 'Executive'}</strong>
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 justify-end pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleUpdateLead({
+                                    ...lead,
+                                    status: 'Booked',
+                                    bookingApprovalStatus: 'Approved'
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                              >
+                                <CheckCircle2 className="w-3 h-3" /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsNotificationOpen(false);
+                                  changeView('bookings/admin-approvals');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold text-[11px] cursor-pointer transition-colors"
+                              >
+                                Review Details &rarr;
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {isSandeepAdmin && pendingBookingApprovals.length > 0 && (
+                      <div className="p-2.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNotificationOpen(false);
+                            changeView('bookings/admin-approvals');
+                          }}
+                          className="text-xs font-bold text-[#00AFD1] hover:underline cursor-pointer flex items-center justify-center gap-1 w-full"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" /> Go to Full Admin Approvals Queue &rarr;
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* 1-Click Authoritative Cloud Sync Trigger */}
+            <button
+              type="button"
+              onClick={handleForceCloudSync}
+              disabled={isSyncingCloud}
+              className={`p-2 xl:px-2.5 xl:py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+                themeMode === 'dark'
+                  ? 'bg-slate-800/60 border-slate-700/60 text-slate-300 hover:text-cyan-400 hover:border-cyan-500/40 hover:bg-slate-800'
+                  : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-cyan-700 hover:border-cyan-400 hover:bg-cyan-50'
+              }`}
+              title="Force Sync with Authoritative Cloud Database & Purge Device Cache"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#00AFD1] shrink-0 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <span className="hidden xl:inline text-xs font-semibold">
+                {isSyncingCloud ? 'Syncing...' : 'Sync Cloud'}
+              </span>
+            </button>
+
+            {/* Quick Report Bug Trigger (Hidden) */}
+
+            {/* Profile & Help Dropdown Menu */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsProfileMenuOpen(prev => !prev)}
+                className={`flex items-center gap-1.5 sm:gap-2 p-1 pr-2 sm:pr-2.5 rounded-xl border transition-all cursor-pointer ${
+                  isProfileMenuOpen
+                    ? themeMode === 'dark' ? 'bg-slate-800 border-slate-600' : 'bg-slate-200 border-slate-300'
+                    : themeMode === 'dark' ? 'bg-slate-800/60 border-slate-700/60 hover:bg-slate-800' : 'bg-slate-100 border-slate-200 hover:bg-slate-200/80'
+                }`}
+                title="Profile & Help Menu"
+              >
+                <div className="relative shrink-0">
+                  <img
+                    src={currentUser.avatar}
+                    alt={currentUser.name}
+                    className="w-7 h-7 rounded-lg object-cover border border-slate-300 dark:border-slate-700 shrink-0"
+                  />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 sidebar-status-dot border border-slate-900" />
+                </div>
+                <div className="hidden sm:flex flex-col text-left leading-tight min-w-0 max-w-[90px] md:max-w-[120px] xl:max-w-[150px]">
+                  <span className={`text-xs font-bold truncate ${themeMode === 'light' ? 'text-slate-800' : 'text-slate-200'}`} title={currentUser.name}>
+                    {currentUser.name}
+                  </span>
+                  <span className="text-[10px] text-slate-400 truncate" title={currentUser.role}>
+                    {currentUser.role}
+                  </span>
+                </div>
+                <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform shrink-0 ${isProfileMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {/* Profile & Help Popover Dropdown */}
+              {isProfileMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setIsProfileMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-20px)] rounded-2xl glass-modal z-50 overflow-hidden font-sans animate-in fade-in slide-in-from-top-2 duration-150">
+                    {/* User Identity Header */}
+                    <div className="p-3.5 bg-slate-950/90 backdrop-blur-md text-white flex items-center gap-3 border-b border-white/10">
+                      <img
+                        src={currentUser.avatar}
+                        alt={currentUser.name}
+                        className="w-10 h-10 rounded-xl object-cover border border-slate-700"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-xs font-bold text-white truncate">{currentUser.name}</h4>
+                        <p className="text-[11px] text-slate-400 truncate">{currentUser.email || `${currentUser.id}@growmore.com`}</p>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                            {currentUser.role}
+                          </span>
+                          <span className="text-[9px] text-emerald-400 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" /> Online
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Menu Actions */}
+                    <div className="p-2 space-y-1">
+                      {/* Change Avatar */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProfileMenuOpen(false);
+                          setIsTopBarUploadOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer text-left"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Change Profile Picture</span>
+                      </button>
+
+                      {/* SYNC CLOUD DATA — Force Purge & Reload Authoritative State */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProfileMenuOpen(false);
+                          handleForceCloudSync();
+                        }}
+                        disabled={isSyncingCloud}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-cyan-600 dark:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 rounded-xl transition-colors cursor-pointer text-left group"
+                      >
+                        <div className="p-1.5 rounded-lg bg-cyan-500/10 text-[#00AFD1] group-hover:scale-110 transition-transform">
+                          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between">
+                            <span>Sync Cloud Data</span>
+                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-cyan-500/15 text-cyan-500 font-bold">1-Click</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 font-normal">Purge cache & load authoritative data</p>
+                        </div>
+                      </button>
+
+                      <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+
+
+                      {/* Developer / KPM Bug Dashboard */}
+                      {(currentUser.role === 'Super Admin' || currentUser.role === 'Director' || isSandeepAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsProfileMenuOpen(false);
+                            changeView('kpm');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer text-left"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                          <div className="flex-1 min-w-0">
+                            <span>KPM Bug Dashboard</span>
+                            <p className="text-[10px] text-slate-400">View logged bugs & telemetry</p>
+                          </div>
+                        </button>
+                      )}
+
+                      {/* Toggle Side Edge Tab */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newHidden = !isEdgeTabHiddenPreference;
+                          setIsEdgeTabHiddenPreference(newHidden);
+                          window.dispatchEvent(new CustomEvent('toggle_edge_bug_tab', { detail: { hidden: newHidden } }));
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer text-left"
+                        title="Toggle the docked side edge bug tab"
+                      >
+                        <span className="flex items-center gap-2">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Side Edge Bug Tab</span>
+                        </span>
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                          !isEdgeTabHiddenPreference 
+                            ? 'bg-emerald-500/10 text-emerald-500' 
+                            : 'bg-slate-500/10 text-slate-500'
+                        }`}>
+                          {!isEdgeTabHiddenPreference ? 'Docked' : 'Hidden'}
+                        </span>
+                      </button>
+
+                      <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+
+                      {/* Log Out */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProfileMenuOpen(false);
+                          handleLogout();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-rose-500 hover:bg-rose-500/10 rounded-xl transition-colors cursor-pointer text-left"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Log Out</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 border border-rose-500/30 text-xs font-bold transition-all cursor-pointer shrink-0 hidden sm:inline-flex"
+              title="Log Out of CRM"
+            >
+              Log Out
+            </button>
+          </div>
+        </header>
+
+        {/* Dynamic Route Content Stage */}
+        <main className="flex-1 p-3.5 sm:p-6 overflow-y-auto overflow-x-hidden min-w-0 min-h-0">
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={currentView}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.08, ease: "easeOut" }}
+            >
+              <React.Suspense fallback={<RouteLoadingFallback />}>
+                <KpmErrorBoundary fallbackModuleName={currentView}>
+                {/* ── DASHBOARD PAGES ── */}
+                {(currentView === 'dashboard' || currentView === 'dashboard/accounts') && (
+                  currentUser?.role === 'Accountant' ? (
+                    <AccountsDashboardPage
+                      currentUser={currentUser}
+                      leads={leads}
+                      onViewChange={changeView}
+                    />
+                  ) : (
+                    <DashboardPage
+                      currentUser={currentUser}
+                      leads={leads}
+                      allStaff={staff}
+                      onViewChange={changeView}
+                      onUpdateLead={handleUpdateLead}
+                      onUpdateStaff={handleUpdateStaff}
+                    />
+                  )
+                )}
+                {currentView === 'dashboard/custom' && <CustomDashboardsPage />}
+                {currentView === 'dashboard/lead-to-booking' && <LeadToBookingSummaryPage currentUser={currentUser} leads={leads} allStaff={staff} onViewChange={changeView} />}
+
+                {/* ── LEADS PAGES ── */}
+                {(currentView === 'leads' || currentView === 'leads/all' || currentView === 'leads/my' || currentView === 'leads/my-leads' || currentView === 'leads/branch-staff' || currentView.startsWith('leads/stage-') || currentView === 'prospect' || currentView === 'opportunity' || currentView === 'booking' || currentView === 'closed' || currentView === 'unassigned') && (
+                  <LeadsView
+                    leads={leads}
+                    initialActiveLeadId={appActiveLeadId}
+                    onClearInitialActiveLead={() => setAppActiveLeadId(undefined)}
+                    onAddLead={(newLeadData) => {
+                      const sanitized = sanitizeLeadInsertTimestamps(newLeadData);
+                      const raw = sanitized as any;
+                      const isManual = Boolean(
+                        raw.isManuallyAssigned ||
+                        raw.transferLocked ||
+                        raw.isSelfAssigned ||
+                        (raw.assignedStaffId && raw.assignedStaffId !== 'unassigned' && raw.assignedStaffId !== '')
+                      );
+                      let created: Lead = {
+                        ...sanitized,
+                        id: raw.id || `fb_${Date.now()}`,
+                        createdDate: raw.createdDate || new Date().toISOString().split('T')[0],
+                        isManuallyAssigned: isManual ? true : raw.isManuallyAssigned,
+                        transferLocked: isManual ? true : raw.transferLocked,
+                        isSelfAssigned: raw.isSelfAssigned
+                      };
+                      if (!isManual) {
+                        created = applyAutomaticLeadRouting(created) as Lead;
+                      }
+                      setLeads(prev => {
+                        const updated = [created, ...prev];
+                        debounceSaveLeads(updated);
+                        return updated;
+                      });
+                      syncLeadToFirebase(created);
+                      dispatchMetaLeadCapi(created);
+                    }}
+                    onAddBulkLeads={handleBulkAddLeads}
+                    onUpdateLead={handleUpdateLead}
+                    onDeleteLead={(leadId) => {
+                      setLeads(prev => {
+                        const updated = prev.filter(l => l.id !== leadId);
+                        debounceSaveLeads(updated);
+                        return updated;
+                      });
+                      deleteLeadFromFirebase(leadId);
+                    }}
+                    allStaff={staff}
+                    currentUser={currentUser}
+                    onClearAssignedLeadsAndCampaigns={handleClearAllAssignedLeadsAndCampaigns}
+                  />
+                )}
+                {currentView === 'leads/duplicate' && (
+                  <DuplicateLeadsPage
+                    currentUser={currentUser}
+                    allStaff={staff}
+                    leads={leads}
+                    onUpdateLeads={(updatedLeads) => {
+                      setLeads(updatedLeads);
+                      debounceSaveLeads(updatedLeads);
+                    }}
+                  />
+                )}
+                {currentView === 'leads/merge' && (
+                  <LeadMergePage
+                    currentUser={currentUser}
+                    allStaff={staff}
+                    leads={leads}
+                    onUpdateLeads={(updatedLeads) => {
+                      setLeads(updatedLeads);
+                      debounceSaveLeads(updatedLeads);
+                    }}
+                  />
+                )}
+                {currentView === 'leads/new' && (
+                  <NewLeadPage
+                    onAddLead={(newLead) => {
+                      const sanitized = sanitizeLeadInsertTimestamps(newLead);
+                      const dedupeResult = deduplicateIncomingLead(sanitized, leads, {
+                        actorName: currentUser.name || 'CRM Staff'
+                      });
+
+                      if (dedupeResult.action === 'DUPLICATE_LEADGEN_SKIPPED') {
+                        alert('A lead with this Meta Leadgen ID already exists in the system.');
+                        return;
+                      }
+
+                      if (dedupeResult.action === 'RE_ENQUIRY_ATTACHED') {
+                        // Phone exists: attach enquiry as activity on existing lead, flag re-enquired, do NOT create new row
+                        const updated = dedupeResult.updatedMasterLead || dedupeResult.lead;
+                        setLeads(prev => {
+                          const next = prev.map(l => l.id === updated.id ? updated : l);
+                          debounceSaveLeads(next);
+                          return next;
+                        });
+                        syncLeadToFirebase(updated);
+                        alert(`⚡ Contact number already exists! Added new enquiry as activity on Lead #${updated.displayId || updated.id} (${updated.name}) and flagged as Re-Enquired.`);
+                        return;
+                      }
+
+                      const sanitizedLead = dedupeResult.sanitizedLead || dedupeResult.lead;
+                      const raw = sanitizedLead as any;
+                      const isManual = Boolean(
+                        raw.isManuallyAssigned ||
+                        raw.transferLocked ||
+                        raw.isSelfAssigned ||
+                        (raw.assignedStaffId && raw.assignedStaffId !== 'unassigned' && raw.assignedStaffId !== '')
+                      );
+                      const finalLead: Lead = isManual ? {
+                        ...sanitizedLead,
+                        isManuallyAssigned: true,
+                        transferLocked: true,
+                        isSelfAssigned: raw.isSelfAssigned
+                      } : (applyAutomaticLeadRouting(sanitizedLead) as Lead);
+                      setLeads(prev => [finalLead, ...prev]);
+                      syncLeadToFirebase(finalLead);
+                      dispatchMetaLeadCapi(finalLead);
+                    }}
+                    currentUser={currentUser}
+                    allStaff={staff}
+                  />
+                )}
+                {(currentView === 'leads/import' || currentView === 'leads/bulk') && (
+                  (currentUser.role === 'Super Admin' || currentUser.role === 'Director' || currentUser.role === 'Sales Manager' || currentUser.id === 'emp_1' || currentUser.name.toLowerCase().includes('sandeep sharma') || currentUser.name.toLowerCase().includes('pooja') || currentUser.name.toLowerCase().includes('shubham') || currentUser.name.toLowerCase().includes('nandani') || currentUser.name.toLowerCase().includes('arvind')) ? (
+                    <ImportLeadsPage
+                      leads={leads}
+                      allStaff={staff}
+                      currentUser={currentUser}
+                      onAddLead={(newLead) => {
+                        const sanitized = sanitizeLeadInsertTimestamps(newLead);
+                        const dedupeResult = deduplicateIncomingLead(sanitized as Lead, leads, {
+                          actorName: currentUser.name || 'Import Manager'
+                        });
+
+                        if (dedupeResult.action === 'DUPLICATE_LEADGEN_SKIPPED') {
+                          return;
+                        }
+
+                        if (dedupeResult.action === 'RE_ENQUIRY_ATTACHED') {
+                          const updated = dedupeResult.updatedMasterLead || dedupeResult.lead;
+                          setLeads(prev => {
+                            const next = prev.map(l => l.id === updated.id ? updated : l);
+                            debounceSaveLeads(next);
+                            return next;
+                          });
+                          syncLeadToFirebase(updated);
+                          return;
+                        }
+
+                        const sanitizedLead = dedupeResult.sanitizedLead || dedupeResult.lead;
+                        const raw = sanitizedLead as any;
+                        const isManual = Boolean(
+                          raw.isManuallyAssigned ||
+                          raw.transferLocked ||
+                          raw.isSelfAssigned ||
+                          (raw.assignedStaffId && raw.assignedStaffId !== 'unassigned' && raw.assignedStaffId !== '')
+                        );
+                        const leadObj = sanitizedLead as Lead;
+                        const finalLead: Lead = isManual ? {
+                          ...leadObj,
+                          isManuallyAssigned: true,
+                          transferLocked: true,
+                          isSelfAssigned: raw.isSelfAssigned
+                        } : (applyAutomaticLeadRouting(leadObj) as Lead);
+                        setLeads(prev => [finalLead, ...prev]);
+                        syncLeadToFirebase(finalLead);
+                        dispatchMetaLeadCapi(finalLead);
+                      }}
+                    />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+                      <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
+                      <h3 className="text-base font-black text-slate-900">Access Restricted to Admin & Branch Heads</h3>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+                        The Import Leads section is strictly reserved for Admin Sandeep Sharma and Regional Branch Heads. Please contact your Branch Head or Admin to import bulk lead files.
+                      </p>
+                    </div>
+                  )
+                )}
+                {(currentView === 'leads/assignment' || currentView === 'leads/transfer') && (
+                  <LeadAssignmentPage
+                    currentUser={currentUser}
+                    leads={leads}
+                    allStaff={staff}
+                    currentView={currentView}
+                    onUpdateLead={handleUpdateLead}
+                    onBatchUpdateLeads={handleBatchUpdateLeads}
+                  />
+                )}
+                {(currentView === 'superadmin/active-campaigns' || currentView === 'active-campaigns' || currentView === 'marketing/active-campaigns' || currentView === 'campaigns') && (
+                  <SuperAdminActiveCampaignsPage leads={leads} currentUser={currentUser} onUpdateLead={handleUpdateLead} allStaff={staff} />
+                )}
+                {currentView === 'leads/quick-find' && <SmartListLeadsPage type="quick-find" title="Quick Find Search" description="Global search results across all lead fields" badgeText="Search" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/pending-tasks' && <OpenTasksPage />}
+                {currentView === 'leads/new-enquiries' && <SmartListLeadsPage type="new-enquiries" title="New Enquiries (24h)" description="Enquiries received in the last 24 hours" badgeText={`${crmNewEnquiriesCount} New`} badgeVariant="rose" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/missed-calls' && <SmartListLeadsPage type="missed-calls" title="Missed Call Enquiries" description="Leads with unresolved missed calls requiring callback" badgeText={`${crmMissedCallsCount} Missed`} badgeVariant="rose" currentUser={currentUser} leads={leads} />}
+                {(currentView === 'leads/untouched' || currentView === 'leads/no-future-activity' || currentView === 'leads/no-feature-activity') && <SmartListLeadsPage type="untouched" title="No Feature Activity (24h Inactive)" description="Leads where someone has not changed the state for more than 24 hours" badgeText={`${crmUntouchedCount} Untouched`} badgeVariant="amber" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/missed-followups' && <SmartListLeadsPage type="missed-followups" title="Missed Followups" description="Overdue follow-up reminders requiring immediate callback" badgeText={`${crmMissedFollowupsCount} Overdue`} badgeVariant="rose" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/hot' && <SmartListLeadsPage type="hot" title="Hot Leads (VIP)" description="High purchase intent leads with Gemini AI score > 80" badgeText="VIP 80+" badgeVariant="rose" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/warm' && <SmartListLeadsPage type="warm" title="Warm Nurturing Leads" description="Active leads in site visit stage" badgeText="Warm" badgeVariant="amber" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/won' && <SmartListLeadsPage type="won" title="Won Leads (Closed Deals)" description="Successfully closed deal bookings" badgeText="$$$" badgeVariant="emerald" currentUser={currentUser} leads={leads} />}
+                {currentView === 'leads/whatsapp-contacted' && <SmartListLeadsPage type="whatsapp-contacted" title="WhatsApp Contacted Leads" description="Leads actively contacted via WhatsApp conversations and broadcast templates" badgeText="WhatsApp" badgeVariant="emerald" currentUser={currentUser} leads={leads} />}
+
+                {/* ── CONVERSATIONS PAGES ── */}
+                {currentView === 'conversations/calls' && <CallsPage currentUser={currentUser} leads={leads} />}
+                {currentView === 'conversations/emails' && <EmailsPage />}
+                {(currentView === 'conversations/site-visits' || currentView === 'site-visits' || currentView.startsWith('conversations/site-visits')) && <SiteVisitsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
+                {(currentView === 'conversations/followups' || currentView === 'followups' || currentView.startsWith('conversations/followups')) && <FollowupsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
+                {currentView === 'conversations/whatsapps' && <WhatsappsPage currentUser={currentUser} leads={leads} />}
+                {currentView === 'inbox' && <InboxView />}
+
+                {/* ── TASKS PAGES ── */}
+                {currentView === 'tasks' && <AllTasksPage />}
+                {currentView === 'tasks/my' && <MyAssignedTasksPage />}
+                {currentView === 'tasks/branch-head' && <BranchHeadTasksPage />}
+                {currentView === 'tasks/members' && <MemberTasksPage />}
+                {currentView === 'tasks/new' && <NewTaskPage />}
+                {currentView === 'tasks/open' && <OpenTasksPage />}
+                {currentView === 'tasks/completed' && <CompletedTasksPage />}
+                {currentView === 'tasks/archived' && <ArchivedTasksPage />}
+
+                {/* ── BOOKINGS & POST-SALES PAGES ── */}
+                {currentView === 'bookings/admin-approvals' && (
+                  (currentUser.id === 'emp_1' || currentUser.role === 'Super Admin' || currentUser.name.toLowerCase().includes('sandeep sharma')) ? (
+                    <AdminBookingsPage
+                      leads={leads}
+                      onUpdateLead={handleUpdateLead}
+                      currentUser={currentUser}
+                    />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+                      <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
+                      <h3 className="text-base font-black text-slate-900">Access Restricted to Sandeep Sharma Admin</h3>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+                        The Admin Booking Approvals view is strictly reserved for Admin Sandeep Sharma. Please log in as Sandeep Sharma Admin to access deal approval permissions.
+                      </p>
+                    </div>
+                  )
+                )}
+                {currentView === 'bookings' && <BookingsPage currentUser={currentUser} leads={leads} />}
+                {(currentView === 'bookings/details' || currentView === 'bookings-details') && (
+                  <BookingDetailsView
+                    leads={leads}
+                    allStaff={staff}
+                    currentUser={currentUser}
+                    onUpdateLead={handleUpdateLead}
+                  />
+                )}
+                {currentView === 'bookings/customers' && <CustomersPage />}
+                {currentView === 'post-sales' && <PostSalesView />}
+
+                {/* ── REPORTS PAGES (Enforced by Central Permission Matrix) ── */}
+                {(() => {
+                  const isRevenueRoute = currentView === 'reports/revenue' || currentView === 'reports/revenue-report' || currentView === 'reports/collections';
+                  if (isRevenueRoute) {
+                    const revAccess = canAccessRevenueReports(currentUser);
+                    if (!revAccess.allowed) {
+                      return (
+                        <div className="p-8 bg-white rounded-3xl border border-slate-200 text-center space-y-3 max-w-lg mx-auto my-12 shadow-sm font-sans">
+                          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+                            <Shield className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900">Revenue & Collections Access Restricted</h3>
+                          <p className="text-xs text-slate-500">
+                            {revAccess.reason || 'Reports > Revenue & Collections access is restricted. Only Super Admin, Director, and Branch Heads (own branch only) are authorized.'}
+                          </p>
+                          <button onClick={() => changeView('dashboard')} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-slate-800 transition-colors">
+                            Return to Dashboard
+                          </button>
+                        </div>
+                      );
+                    }
+                    return <RevenueReportPage currentUser={currentUser} />;
+                  }
+
+                  if (currentView.startsWith('reports')) {
+                    const hasReportAccess = canAccessModule(currentUser, 'Reports');
+                    if (!hasReportAccess) {
+                      return (
+                        <div className="p-8 bg-white rounded-3xl border border-slate-200 text-center space-y-3 max-w-lg mx-auto my-12 shadow-sm font-sans">
+                          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+                            <Shield className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900">Reports Access Restricted</h3>
+                          <p className="text-xs text-slate-500">The Reports module is restricted for your user profile under the central enterprise permission matrix.</p>
+                          <button onClick={() => changeView('dashboard')} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-slate-800 transition-colors">
+                            Return to Dashboard
+                          </button>
+                        </div>
+                      );
+                    }
+                  }
+                  return null;
+                })()}
+                {canAccessModule(currentUser, 'Reports') && !(currentView === 'reports/revenue' || currentView === 'reports/revenue-report' || currentView === 'reports/collections') && (
+                  <>
+                    {(currentView === 'reports' || currentView === 'reports/custom') && <LeadStageAnalysisReportPage currentUser={currentUser} leads={leads} />}
+                    {currentView === 'reports/builder' && <ReportBuilderPage currentUser={currentUser} leads={leads} allStaff={staff} />}
+                    {(currentView === 'reports/stage-analysis' || currentView === 'reports/stage-prospect' || currentView === 'reports/stage-qualified' || currentView === 'reports/stage-opportunity' || currentView === 'reports/stage-booking') && <LeadStageAnalysisReportPage currentUser={currentUser} leads={leads} />}
+                    {currentView === 'reports/unqualified' && <LeadUnqualifiedReportPage currentUser={currentUser} leads={leads} />}
+                    {currentView === 'reports/lost-reasons' && <LeadLostReasonsReportPage currentUser={currentUser} leads={leads} />}
+                    {currentView === 'reports/sales-performance' && <SalesPerformanceReportPage currentUser={currentUser} />}
+                    {currentView === 'reports/executive-summary' && <ExecutiveSummaryReportPage currentUser={currentUser} />}
+                    {currentView === 'reports/employee' && <EmployeeReportsPage currentUser={currentUser} />}
+                    {currentView === 'reports/calls' && <CallActivityReportPage currentUser={currentUser} />}
+                    {currentView === 'reports/followups' && <FollowupReportPage currentUser={currentUser} />}
+                    {currentView === 'reports/site-visits' && <SiteVisitReportPage currentUser={currentUser} leads={leads} />}
+                    {(currentView === 'reports/sitevisits_by_campaign' || currentView === 'reports/site-visits-campaign') && <SiteVisitByCampaignReportPage leads={leads} currentUser={currentUser} />}
+                    {currentView === 'reports/inventory-status' && <InventoryStatusReportPage currentUser={currentUser} />}
+                    {(currentView === 'reports/booking' || currentView === 'reports/booking-report' || currentView === 'reports/bookings') && <BookingReportPage currentUser={currentUser} leads={leads} />}
+                  </>
+                )}
+
+                {/* ── PRODUCTS & SERVICES PAGES ── */}
+                {currentView === 'projects' && <ProjectsPage currentUser={currentUser} />}
+                {currentView === 'projects/unit-approval' && <ProjectUnitApprovalPage />}
+                {currentView === 'projects/credit-notes' && <CreditNoteApprovalPage />}
+                {currentView === 'projects/price-revision' && <PriceRevisionPage />}
+
+                {/* ── AUTOMATION PAGES ── */}
+                {currentView === 'automation/workflows' && <WorkflowsPage />}
+                {currentView === 'automation/facebook-ads' && (
+                  <FacebookAdsPage
+                    leads={leads}
+                    onAddLead={(newLead) => { const lead = sanitizeLeadInsertTimestamps(newLead); syncLeadToFirebase(lead); }}
+                    allStaff={staff}
+                  />
+                )}
+                {(currentView === 'automation/facebook-backfill' || currentView === 'marketing/backfill') && (
+                  <MetaLeadBackfillAdminPage />
+                )}
+                {currentView === 'automation/scoring-rules' && <LeadScoringRulesPage />}
+                {currentView === 'automation/auto-assignment' && <AutoAssignmentPage />}
+                {currentView === 'automation/whatsapp-broadcasts' && <WhatsAppBroadcastsPage />}
+                {currentView === 'automation' && <AutomationView />}
+
+                {/* ── ASSETS & DOCUMENTS PAGES ── */}
+                {currentView === 'assets' && <AllAssetsPage />}
+                {currentView === 'assets/brochures' && <BrochuresPage />}
+                {currentView === 'assets/floor-plans' && <FloorPlansPage />}
+                {currentView === 'assets/price-lists' && <PriceListsPage />}
+                {currentView === 'assets/gallery' && <ProjectGalleryPage />}
+
+                {/* ── SETTINGS & STAFF PAGES ── */}
+                {(currentView.startsWith('staff-profile') || currentView.startsWith('employee') || currentView === 'staff/profile') && (
+                  <EmployeeProfilePage
+                    allStaff={staff}
+                    leads={leads}
+                    onViewChange={changeView}
+                    onUpdateStaff={(updatedStaff) => setStaff(prev => prev.map(s => s.id === updatedStaff.id ? updatedStaff : s))}
+                  />
+                )}
+                {(currentView === 'branches' || currentView.startsWith('branches/')) && (
+                  <BranchesView
+                    branches={branches}
+                    allStaff={staff}
+                    leads={leads}
+                    onAddBranch={(newB) => setBranches(prev => [{ ...newB, id: `br_${Date.now()}` }, ...prev])}
+                    onUpdateBranch={(upB) => setBranches(prev => prev.map(b => b.id === upB.id ? upB : b))}
+                    onDeleteBranch={(delId) => setBranches(prev => prev.filter(b => b.id !== delId))}
+                    onUpdateStaff={(upS) => setStaff(prev => prev.map(s => s.id === upS.id ? upS : s))}
+                    currentUser={currentUser}
+                    currentView={currentView}
+                    onViewChange={changeView}
+                    onUserChange={handleUserChange}
+                  />
+                )}
+                {(currentView === 'staff' || currentView === 'settings/users') && (
+                  (() => {
+                    const viewCheck = canAccessView(currentUser, 'settings/users');
+                    if (!viewCheck.allowed) {
+                      return (
+                        <div className="p-8 bg-white dark:bg-slate-900 rounded-3xl border border-rose-200 dark:border-rose-900/50 text-center space-y-3 max-w-lg mx-auto my-12 shadow-sm font-sans">
+                          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950 text-rose-600 rounded-2xl flex items-center justify-center mx-auto border border-rose-100 dark:border-rose-900">
+                            <Lock className="w-6 h-6" />
+                          </div>
+                          <span className="inline-block px-3 py-1 bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-full uppercase tracking-wider">
+                            403 Forbidden
+                          </span>
+                          <h3 className="text-base font-bold text-slate-900 dark:text-white">Access Restricted</h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {viewCheck.reason || 'Users & Staff management (/settings/users) is restricted for your profile under the central enterprise permission matrix.'}
+                          </p>
+                          <button onClick={() => changeView('dashboard')} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-slate-800 transition-colors">
+                            Return to Dashboard
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <StaffView
+                        allStaff={staff}
+                        onAddStaff={handleAddStaff}
+                        onUpdateStaff={handleUpdateStaff}
+                        onDeleteStaff={handleDeleteStaff}
+                        currentUser={currentUser}
+                        leads={leads}
+                        onViewChange={changeView}
+                      />
+                    );
+                  })()
+                )}
+                {(currentView === 'settings/employee-targets' || currentView === 'employee-targets') && (
+                  <EmployeeTargetsPage
+                    allStaff={staff}
+                    leads={leads}
+                    currentUser={currentUser}
+                    onViewChange={changeView}
+                    onUpdateStaff={(upS) => setStaff(prev => prev.map(s => s.id === upS.id ? upS : s))}
+                  />
+                )}
+                {(currentView === 'settings' || (currentView.startsWith('settings/') && currentView !== 'settings/employee-targets' && currentView !== 'settings/users')) && (
+                  currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || currentUser.name.toLowerCase().includes('sandeep sharma') ? (
+                    <SettingsView
+                      currentView={currentView}
+                      onViewChange={changeView}
+                      leads={leads}
+                      allStaff={staff}
+                      onAddStaff={handleAddStaff}
+                      onUpdateStaff={handleUpdateStaff}
+                      onDeleteStaff={handleDeleteStaff}
+                      onUpdateLeads={(updatedLeads) => {
+                        setLeads(updatedLeads);
+                        debounceSaveLeads(updatedLeads);
+                      }}
+                    />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 space-y-4 max-w-lg mx-auto mt-10 shadow-sm">
+                      <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto border border-rose-100">
+                        <Lock className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-800">Access Restricted</h3>
+                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                          Settings & System Management is strictly restricted to Super Admin <strong>Sandeep Sharma</strong> (MD & CEO).
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => changeView('dashboard')}
+                        className="px-5 py-2.5 bg-[#00AFD1] text-white text-xs font-bold rounded-xl hover:bg-[#0098b8] cursor-pointer shadow-sm transition-all"
+                      >
+                        Return to Dashboard
+                      </button>
+                    </div>
+                  )
+                )}
+
+                {/* ── KPM DEVELOPER DASHBOARD ROUTE (/kpm) ── */}
+                {currentView === 'kpm' && (
+                  currentUser.role === 'Super Admin' ||
+                    currentUser.id === 'emp_1' ||
+                    currentUser.name.toLowerCase().includes('sandeep') ||
+                    currentUser.role?.toLowerCase().includes('dev') ||
+                    currentUser.role?.toLowerCase().includes('admin') ? (
+                    <KpmDashboardPage
+                      currentUser={currentUser}
+                      onNavigateToView={changeView}
+                    />
+                  ) : (
+                    <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/50 space-y-4 max-w-lg mx-auto mt-10 shadow-sm">
+                      <div className="w-14 h-14 bg-rose-50 dark:bg-rose-950 text-rose-600 rounded-2xl flex items-center justify-center mx-auto border border-rose-100 dark:border-rose-900">
+                        <Lock className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-800 dark:text-white">Developer Access Restricted</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                          The <strong>/kpm</strong> Developer Dashboard is strictly restricted to system developers and Super Admin <strong>Sandeep Sharma</strong>.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => changeView('dashboard')}
+                        className="px-5 py-2.5 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700 cursor-pointer shadow-sm transition-all"
+                      >
+                        Return to CRM Dashboard
+                      </button>
+                    </div>
+                  )
+                )}
+
+                {/* ── BUG TRACKING & TELEMETRY DASHBOARD (/admin/bugs) ── */}
+                {(currentView === 'admin/bugs' || currentView === 'bugs') && (
+                  (() => {
+                    const viewCheck = canAccessView(currentUser, 'admin/bugs');
+                    if (!viewCheck.allowed) {
+                      return (
+                        <div className="p-8 bg-white dark:bg-slate-900 rounded-3xl border border-rose-200 dark:border-rose-900/50 text-center space-y-3 max-w-lg mx-auto my-12 shadow-sm font-sans">
+                          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950 text-rose-600 rounded-2xl flex items-center justify-center mx-auto border border-rose-100 dark:border-rose-900">
+                            <Lock className="w-6 h-6" />
+                          </div>
+                          <span className="inline-block px-3 py-1 bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-full uppercase tracking-wider">
+                            403 Forbidden
+                          </span>
+                          <h3 className="text-base font-bold text-slate-900 dark:text-white">Access Restricted</h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {viewCheck.reason || 'Bug Reports & Telemetry dashboard (/admin/bugs) is restricted for your profile under the central enterprise permission matrix.'}
+                          </p>
+                          <button onClick={() => changeView('dashboard')} className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-slate-800 transition-colors">
+                            Return to Dashboard
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <BugDashboardPage
+                        currentUser={currentUser}
+                        onBackToDashboard={() => changeView('dashboard')}
+                      />
+                    );
+                  })()
+                )}
+
+              </KpmErrorBoundary>
+            </React.Suspense>
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+        {/* ── Native Mobile App Bottom Navigation Bar & Floating Action Button ── */}
+        {currentUser && currentView !== 'login' && (
+          <MobileBottomNavBar
+            currentView={currentView}
+            onNavigate={(v) => changeView(v)}
+            onOpenMenu={() => setIsSidebarOpen(true)}
+            onQuickAddLead={() => {
+              changeView('leads');
+              setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('crm:open-new-lead'));
+              }, 120);
+            }}
+            pendingApprovalsCount={pendingBookingApprovals.length}
+            newLeadsCount={crmNewEnquiriesCount}
+            overdueFollowupsCount={crmMissedFollowupsCount}
+          />
+        )}
+      </div>
+      <React.Suspense fallback={null}>
+        <WhatsAppSelectionModal />
+        <ProfilePictureUploadModal
+          isOpen={isTopBarUploadOpen}
+          onClose={() => setIsTopBarUploadOpen(false)}
+          staffMember={currentUser}
+          onSaveProfilePicture={handleUpdateStaff}
+        />
+        {/* Universal One-Button Bulk Leads Upload Modal */}
+        <BulkUploadLeadsModal
+          isOpen={isGlobalBulkUploadOpen}
+          onClose={() => setIsGlobalBulkUploadOpen(false)}
+          onAddBulkLeads={handleBulkAddLeads}
+          currentUser={currentUser}
+          allStaff={staff}
+          existingLeads={leads}
+        />
+      </React.Suspense>
+
+      {/* Global Command Search (Ctrl+K / ⌘K) Modal */}
+      {isGlobalSearchOpen && (
+        <React.Suspense fallback={null}>
+          <GlobalCommandSearchModal
+            isOpen={isGlobalSearchOpen}
+            onClose={() => setIsGlobalSearchOpen(false)}
+            leads={leads}
+            onSelectLead={(lead) => {
+              setAppActiveLeadId(lead.id);
+              changeView('leads');
+            }}
+            onNavigate={(route) => changeView(route)}
+            currentUser={currentUser}
+          />
+        </React.Suspense>
+      )}
+    </div>
   );
 }

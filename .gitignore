@@ -1,8 +1,16 @@
 node_modules/
 build/
 dist/
+dist.zip
+*.zip
+backups/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+.claude/
+.windsurf/
+
+/src/generated/prisma
+

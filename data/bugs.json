@@ -1,0 +1,140 @@
+[
+  {
+    "id": "bug_1790765978957_y0g19",
+    "title": "stauts",
+    "description": "svhsvckhabvkahvasi",
+    "severity": "critical",
+    "status": "OPEN",
+    "url": "http://localhost:3000/admin?view=leads/missed-followups",
+    "routeHistory": [
+      "/admin?view=bookings/admin-approvals",
+      "view:bookings/admin-approvals",
+      "/admin?view=leads",
+      "view:leads",
+      "/admin?view=leads&leadId=lead_live_1002607932576356",
+      "/admin?view=leads/quick-find",
+      "view:leads/quick-find",
+      "/admin?view=leads/new-enquiries",
+      "view:leads/new-enquiries",
+      "/admin?view=leads/missed-calls",
+      "view:leads/missed-calls",
+      "/admin?view=leads/untouched",
+      "view:leads/untouched",
+      "/admin?view=leads/missed-followups",
+      "view:leads/missed-followups"
+    ],
+    "deviceInfo": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+      "screenResolution": "1470x956",
+      "windowSize": "1470x801",
+      "devicePixelRatio": 2,
+      "platform": "MacIntel",
+      "language": "en-US",
+      "online": true
+    },
+    "consoleErrors": [
+      {
+        "type": "error",
+        "message": "Internal React error: Expected static flag was missing. Please notify the React team.",
+        "stack": "Error\n    at console.error (http://localhost:3000/src/services/telemetry.ts:38:18)\n    at console.error (http://localhost:3000/src/services/kpmErrorTracker.ts:1072:28)\n    at finishRenderingHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5690:108)\n    at renderWithHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5675:9)\n    at updateFunctionComponent (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:7475:21)\n    at beginWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:8525:20)\n    at runWithFiberInDEV (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:997:72)\n    at performUnitOfWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12561:98)\n    at workLoopSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12424:43)\n    at renderRootSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12408:13)",
+        "timestamp": "2026-09-30T10:38:24.238Z"
+      },
+      {
+        "type": "error",
+        "message": "Internal React error: Expected static flag was missing. Please notify the React team.",
+        "stack": "Error\n    at console.error (http://localhost:3000/src/services/telemetry.ts:38:18)\n    at console.error (http://localhost:3000/src/services/kpmErrorTracker.ts:1072:28)\n    at finishRenderingHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5690:108)\n    at renderWithHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5675:9)\n    at updateFunctionComponent (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:7475:21)\n    at beginWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:8525:20)\n    at runWithFiberInDEV (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:997:72)\n    at performUnitOfWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12561:98)\n    at workLoopSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12424:43)\n    at renderRootSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12408:13)",
+        "timestamp": "2026-09-30T10:46:06.085Z"
+      },
+      {
+        "type": "error",
+        "message": "Encountered two children with the same key, `%s`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted — the behavior is unsupported and could change in a future version. # 2799",
+        "stack": "Error\n    at console.error (http://localhost:3000/src/services/telemetry.ts:38:18)\n    at console.error (http://localhost:3000/src/services/kpmErrorTracker.ts:1072:28)\n    at http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:4925:25\n    at runWithFiberInDEV (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:997:72)\n    at warnOnInvalidKey (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:4924:15)\n    at reconcileChildrenArray (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:4965:114)\n    at reconcileChildFibersImpl (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5171:88)\n    at http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5237:35\n    at reconcileChildren (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:7182:53)\n    at beginWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:8701:104)",
+        "timestamp": "2026-09-30T10:59:12.903Z"
+      }
+    ],
+    "reportedBy": "Sandeep Sharma (Super Admin)",
+    "createdAt": "2026-09-30T10:59:38.957Z",
+    "updatedAt": "2026-09-30T10:59:38.957Z"
+  },
+  {
+    "id": "bug_1790764435843_zvong",
+    "title": "revist issue",
+    "description": "revist status is nott changes",
+    "severity": "medium",
+    "status": "OPEN",
+    "url": "http://localhost:3000/?view=leads&leadId=lead_live_1000402456117078",
+    "routeHistory": [
+      "view:leads",
+      "/?view=bookings/details",
+      "view:bookings/details",
+      "/?view=branches/saphale",
+      "view:branches/saphale",
+      "/?view=branches/targets",
+      "view:branches/targets",
+      "/?view=leads",
+      "view:leads",
+      "/?view=leads&leadId=lead_live_1000402456117078",
+      "/?view=dashboard",
+      "view:dashboard",
+      "/?view=leads",
+      "view:leads",
+      "/?view=leads&leadId=lead_live_1000402456117078"
+    ],
+    "deviceInfo": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+      "screenResolution": "1470x956",
+      "windowSize": "1470x801",
+      "devicePixelRatio": 2,
+      "platform": "MacIntel",
+      "language": "en-US",
+      "online": true
+    },
+    "consoleErrors": [
+      {
+        "type": "error",
+        "message": "Internal React error: Expected static flag was missing. Please notify the React team.",
+        "stack": "Error\n    at console.error (http://localhost:3000/src/services/telemetry.ts:38:18)\n    at console.error (http://localhost:3000/src/services/kpmErrorTracker.ts:1072:28)\n    at finishRenderingHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5690:108)\n    at renderWithHooks (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:5675:9)\n    at updateFunctionComponent (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:7475:21)\n    at beginWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:8525:20)\n    at runWithFiberInDEV (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:997:72)\n    at performUnitOfWork (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12561:98)\n    at workLoopSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12424:43)\n    at renderRootSync (http://localhost:3000/node_modules/.vite/deps/react-dom_client.js?v=d1036ad0:12408:13)",
+        "timestamp": "2026-09-30T10:31:13.241Z"
+      }
+    ],
+    "reportedBy": "Khushi Singh (Telecaller)",
+    "createdAt": "2026-09-30T10:33:55.843Z",
+    "updatedAt": "2026-09-30T10:33:55.843Z"
+  },
+  {
+    "id": "bug_1790763268132_ux95i",
+    "title": "text not visibile",
+    "description": "FIx it fast",
+    "severity": "medium",
+    "status": "OPEN",
+    "url": "http://localhost:3000/?view=dashboard",
+    "routeHistory": [
+      "/?view=leads",
+      "view:dashboard",
+      "view:leads",
+      "/?view=dashboard",
+      "view:dashboard",
+      "/?view=branches/virar",
+      "view:branches/virar",
+      "/?view=dashboard",
+      "view:dashboard",
+      "/?view=branches/targets",
+      "view:branches/targets",
+      "/?view=dashboard",
+      "view:dashboard"
+    ],
+    "deviceInfo": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+      "screenResolution": "1470x956",
+      "windowSize": "1470x801",
+      "devicePixelRatio": 2,
+      "platform": "MacIntel",
+      "language": "en-US",
+      "online": true
+    },
+    "consoleErrors": [],
+    "reportedBy": "Sandeep Sharma (Super Admin)",
+    "createdAt": "2026-09-30T10:14:28.132Z",
+    "updatedAt": "2026-09-30T10:14:28.132Z"
+  }
+]

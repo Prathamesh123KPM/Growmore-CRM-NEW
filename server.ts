@@ -1,0 +1,1974 @@
+import { createLeadSortCache } from './src/utils/leadQueryCache';
+import express from 'express';
+import { createHash } from 'node:crypto';
+import path from 'path';
+import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
+import dotenv from 'dotenv';
+
+import fs from 'fs';
+import { REAL_FACEBOOK_LEADS } from './src/realLeads';
+import {
+  getUnifiedCrmMetrics,
+  getSharedCrmMetrics,
+  getMissedFollowupsMetric,
+  getNewEnquiriesMetric,
+  getDuplicatesMetric,
+  getUntouchedLeadsMetric,
+  getTotalLeadsMetric,
+  getBookingsWonMetric,
+  getSiteVisitsMetric,
+  getNewEnquiries24h,
+  getMissedFollowups,
+  getMissedCalls,
+  getDuplicateMetrics,
+  getUntouchedLeads,
+  getFollowupBuckets,
+  getSiteVisitMetrics,
+  getActiveStaffMetrics
+} from './src/services/crmMetricsService';
+import {
+  clampDateToCurrentIST,
+  sanitizeLeadInsertTimestamps,
+  fixExistingFutureDatedLeads
+} from './src/utils/metaTimestampUtils';
+import {
+  mergeLeadPair,
+  batchMergeCleanPhoneDuplicates
+} from './src/utils/leadDedupeAndMergeUtils';
+import {
+  process15MinuteUnassignedLeads,
+  isLeadActuallyUnassigned,
+  getLeadUnassignedDurationMs
+} from './src/leadRouting';
+import {
+  extractUserFromRequest,
+  canAccessView,
+  canAccessEndpoint,
+  canAccessModule,
+  renderAccessRestrictedHtml,
+  getNormalizedStaffRole,
+  isLeadAssigneeAllowed,
+  isSuperAdminOrDirector
+} from './src/auth/permissionService';
+import { RAW_STAFF_LIST } from './src/data';
+import {
+  validateAndNormalizeIndianPhone,
+  isValidIndianPhone
+} from './src/utils/phoneValidation';
+
+// Load environment variables
+dotenv.config();
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+// Body parser middleware with generous limit for visual telemetry snapshots
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+// Global Security Middleware: Strip any plain-text passwords or credentials from every API response
+function stripSensitiveFields(obj: any): any {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(stripSensitiveFields);
+  }
+  const clean: any = {};
+  for (const [key, value] of Object.entries(obj)) {
+    const lowerKey = key.toLowerCase();
+    if (
+      lowerKey === 'password' ||
+      lowerKey === 'plaintextpassword' ||
+      lowerKey === 'rawpassword' ||
+      lowerKey === 'userpassword'
+    ) {
+      continue; // Never return plain-text passwords in API responses
+    }
+    clean[key] = stripSensitiveFields(value);
+  }
+  return clean;
+}
+
+app.use((req, res, next) => {
+  const originalJson = res.json;
+  res.json = function (body) {
+    if (body && typeof body === 'object') {
+      body = stripSensitiveFields(body);
+    }
+    return originalJson.call(this, body);
+  };
+  next();
+});
+
+// ── GLOBAL SERVER-SIDE ROLE AND PERMISSION CHECK MIDDLEWARE ──
+// Enforces centralized role checks across every view and API endpoint in Growmore CRM.
+app.use((req, res, next) => {
+  const p = req.path.toLowerCase();
+
+  // 1. Skip non-application static assets & Vite internals
+  if (
+    p.startsWith('/@') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/node_modules/') ||
+    p.startsWith('/assets/') ||
+    p.endsWith('.js') ||
+    p.endsWith('.css') ||
+    p.endsWith('.svg') ||
+    p.endsWith('.png') ||
+    p.endsWith('.jpg') ||
+    p.endsWith('.jpeg') ||
+    p.endsWith('.ico') ||
+    p.endsWith('.woff') ||
+    p.endsWith('.woff2') ||
+    p.endsWith('.ttf')
+  ) {
+    return next();
+  }
+
+  const user = extractUserFromRequest(req);
+
+  // 2. Protect API Endpoints (/api/...)
+  if (p.startsWith('/api')) {
+    // Whitelist public webhook receivers, health check, and error telemetry submission
+    if (
+      p === '/api/health' ||
+      p.startsWith('/api/webhooks') ||
+      (p === '/api/bugs' && req.method === 'POST') ||
+      p === '/api/leads/pending-webhooks' ||
+      p === '/api/campaigns/pending-webhooks'
+    ) {
+      return next();
+    }
+
+    const endpointCheck = canAccessEndpoint(user, req.method, req.path);
+    if (!endpointCheck.allowed) {
+      const userRole = user ? getNormalizedStaffRole(user) : 'Unauthenticated';
+      console.warn(`[Security 403] Blocked API ${req.method} ${req.path} for role '${userRole}': ${endpointCheck.reason}`);
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: endpointCheck.reason,
+        code: 403,
+        allowed: false,
+        role: userRole
+      });
+    }
+
+    return next();
+  }
+
+  // 3. Protect View Routes (GET requests on view paths or with ?view= query parameter)
+  if (req.method === 'GET') {
+    let targetView = '';
+    if (req.query.view && typeof req.query.view === 'string') {
+      targetView = req.query.view.trim();
+    } else if (
+      p === '/settings/users' ||
+      p.startsWith('/settings/') ||
+      p === '/reports/revenue' ||
+      p.startsWith('/reports/') ||
+      p === '/admin/bugs' ||
+      p === '/bugs' ||
+      p === '/kpm' ||
+      p.startsWith('/bookings/')
+    ) {
+      targetView = p.replace(/^\/+/, '');
+    }
+
+    if (targetView) {
+      const viewCheck = canAccessView(user, targetView);
+      if (!viewCheck.allowed) {
+        const userRole = user ? getNormalizedStaffRole(user) : 'Unauthenticated';
+        console.warn(`[Security 403] Blocked view navigation '${targetView}' for role '${userRole}': ${viewCheck.reason}`);
+
+        // If client explicitly requested JSON
+        if (req.xhr || req.headers.accept?.includes('application/json')) {
+          return res.status(403).json({
+            error: 'Access Restricted',
+            message: viewCheck.reason,
+            code: 403,
+            allowed: false,
+            view: targetView,
+            role: userRole
+          });
+        }
+
+        // Return beautiful 403 Access Restricted HTML page
+        return res.status(403).send(renderAccessRestrictedHtml(targetView, viewCheck.reason));
+      }
+    }
+  }
+
+  next();
+});
+
+// Persistent Bug Storage file path
+const BUGS_DATA_DIR = path.join(process.cwd(), 'data');
+const BUGS_DATA_FILE = path.join(BUGS_DATA_DIR, 'bugs.json');
+
+function ensureBugStorage() {
+  try {
+    if (!fs.existsSync(BUGS_DATA_DIR)) {
+      fs.mkdirSync(BUGS_DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(BUGS_DATA_FILE)) {
+      fs.writeFileSync(BUGS_DATA_FILE, JSON.stringify([], null, 2), 'utf8');
+    }
+  } catch (err) {
+    console.warn('Could not initialize bugs file storage:', err);
+  }
+}
+
+function readBugsFromFile(): any[] {
+  try {
+    ensureBugStorage();
+    if (fs.existsSync(BUGS_DATA_FILE)) {
+      const raw = fs.readFileSync(BUGS_DATA_FILE, 'utf8');
+      return JSON.parse(raw);
+    }
+  } catch (err) {
+    console.error('Error reading bugs.json:', err);
+  }
+  return [];
+}
+
+function writeBugsToFile(bugs: any[]) {
+  try {
+    ensureBugStorage();
+    fs.writeFileSync(BUGS_DATA_FILE, JSON.stringify(bugs, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing bugs.json:', err);
+  }
+}
+
+// In-memory cache synced with disk
+let cachedBugs: any[] = readBugsFromFile();
+
+// ── SECURITY & AUDIT ENDPOINTS ──
+
+// POST /api/auth/impersonate - Super Admin Impersonation Security Check & Audit Logging
+app.post('/api/auth/impersonate', (req, res) => {
+  try {
+    const { adminId, adminName, targetUserId, targetUserName, timestamp } = req.body;
+    
+    // Validate Super Admin authorization
+    const isSuperAdmin = 
+      adminId === 'emp_1' || 
+      adminId === 'emp_2' || 
+      String(adminName || '').toLowerCase().includes('sandeep sharma') ||
+      String(adminName || '').toLowerCase().includes('hemlata sharma');
+
+    if (!isSuperAdmin) {
+      console.warn(`[SECURITY VIOLATION] Unauthorized impersonation attempt by ID: ${adminId}, Name: ${adminName}`);
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden',
+        message: 'Only Super Admin is authorized to switch accounts or impersonate employees.'
+      });
+    }
+
+    const logMsg = `[SECURITY AUDIT] Super Admin '${adminName}' (${adminId}) switched to account '${targetUserName}' (${targetUserId}) at ${timestamp || new Date().toISOString()}`;
+    console.log(logMsg);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Impersonation authorized and logged to audit trail.',
+      impersonator: adminName,
+      target: targetUserName
+    });
+  } catch (err: any) {
+    console.error('Error logging impersonation:', err);
+    return res.status(500).json({ error: 'Internal server error', message: err.message });
+  }
+});
+
+// ── BUG REPORTING & TELEMETRY REST ENDPOINTS ──
+
+// Ingest new bug report
+app.post('/api/bugs', (req, res) => {
+  try {
+    const {
+      title,
+      description,
+      severity = 'medium',
+      url,
+      routeHistory = [],
+      deviceInfo = {},
+      consoleErrors = [],
+      screenshotBase64,
+      reportedBy,
+    } = req.body;
+
+    if (!title || typeof title !== 'string') {
+      return res.status(400).json({ error: 'Issue title is required.' });
+    }
+    if (!description || typeof description !== 'string') {
+      return res.status(400).json({ error: 'Issue description is required.' });
+    }
+
+    const newBug = {
+      id: `bug_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      title: title.trim().slice(0, 255),
+      description: description.trim(),
+      severity,
+      status: 'OPEN',
+      url: url || '',
+      routeHistory,
+      deviceInfo,
+      consoleErrors,
+      screenshotBase64,
+      reportedBy: reportedBy || 'CRM Tester',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    cachedBugs.unshift(newBug);
+    writeBugsToFile(cachedBugs);
+
+    console.log(`[Telemetry] Logged bug report #${newBug.id}: "${newBug.title}" (Severity: ${severity})`);
+
+    return res.status(201).json({
+      success: true,
+      message: 'Bug report logged successfully',
+      bugId: newBug.id,
+      bug: newBug,
+    });
+  } catch (err: any) {
+    console.error('[Telemetry] Error logging bug:', err);
+    return res.status(500).json({ error: 'Failed to process bug report', message: err.message });
+  }
+});
+
+// Fetch bug reports
+app.get('/api/bugs', (req, res) => {
+  const { status, severity } = req.query;
+  let results = [...cachedBugs];
+
+  if (status && status !== 'ALL') {
+    results = results.filter((b) => b.status === status);
+  }
+  if (severity && severity !== 'ALL') {
+    results = results.filter((b) => b.severity === severity);
+  }
+
+  return res.json({ bugs: results, count: results.length });
+});
+
+// Update bug status
+app.patch('/api/bugs/:id', (req, res) => {
+  const { id } = req.params;
+  const { status, severity } = req.body;
+
+  const bug = cachedBugs.find((b) => b.id === id);
+  if (!bug) {
+    return res.status(404).json({ error: 'Bug record not found' });
+  }
+
+  if (status) bug.status = status;
+  if (severity) bug.severity = severity;
+  bug.updatedAt = new Date().toISOString();
+
+  writeBugsToFile(cachedBugs);
+  return res.json({ success: true, bug });
+});
+
+// Clear all bug reports
+app.delete('/api/bugs/all', (req, res) => {
+  const user = extractUserFromRequest(req);
+  if (!user || !canAccessModule(user, 'DeleteBugs')) {
+    const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+    return res.status(403).json({
+      error: 'Access Restricted',
+      message: `Access Restricted: Role '${role}' does not have permission to delete bug reports.`,
+      code: 403
+    });
+  }
+
+  cachedBugs = [];
+  writeBugsToFile([]);
+  console.log('[Telemetry] All bug reports cleared from backend.');
+  return res.json({ success: true, message: 'All bug reports cleared' });
+});
+
+// Delete single bug report
+app.delete('/api/bugs/:id', (req, res) => {
+  const user = extractUserFromRequest(req);
+  if (!user || !canAccessModule(user, 'DeleteBugs')) {
+    const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+    return res.status(403).json({
+      error: 'Access Restricted',
+      message: `Access Restricted: Role '${role}' does not have permission to delete bug reports.`,
+      code: 403
+    });
+  }
+
+  const { id } = req.params;
+  const initialLen = cachedBugs.length;
+  cachedBugs = cachedBugs.filter((b) => b.id !== id);
+
+  if (cachedBugs.length === initialLen) {
+    return res.status(404).json({ error: 'Bug record not found' });
+  }
+
+  writeBugsToFile(cachedBugs);
+  return res.json({ success: true, message: 'Bug report deleted' });
+});
+
+// Initialize Gemini API Client lazily and safely
+let ai: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI {
+  if (!ai) {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) {
+      console.warn('GEMINI_API_KEY environment variable is not defined. AI features will fallback to local calculations.');
+    }
+    ai = new GoogleGenAI({
+      apiKey: key || 'MOCK_KEY',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return ai;
+}
+
+// ── META FACEBOOK LEAD ADS & CAMPAIGN WEBHOOK INGESTION ──
+const META_APP_ID = process.env.META_APP_ID || '1114883490919154';
+const META_APP_SECRET = process.env.META_APP_SECRET || '89404e1c512ff8c241a3ca22e5a70fcf';
+let pendingWebhookLeads: any[] = [];
+let pendingWebhookCampaignEvents: any[] = [];
+
+// Meta webhook subscription verification (challenge handshake)
+app.get('/api/webhooks/meta', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+
+  const expectedToken = process.env.META_VERIFY_TOKEN || 'growmore_meta_lead_webhook_2026';
+
+  if (mode === 'subscribe' && token === expectedToken) {
+    console.log('[Meta Webhook] Successfully verified handshake challenge.');
+    return res.status(200).send(challenge);
+  }
+  console.warn('[Meta Webhook] Verification token mismatch:', { mode, token });
+  return res.status(403).send('Forbidden');
+});
+
+// Meta real-time notification receiver (Leads & Campaign Status shifts)
+app.post('/api/webhooks/meta', (req, res) => {
+  try {
+    const body = req.body;
+    if (body?.object === 'page') {
+      body.entry?.forEach((entry: any) => {
+        entry.changes?.forEach((change: any) => {
+          if (change.field === 'leadgen') {
+            console.log('[Meta Webhook] Live leadgen event received:', change.value);
+            const rawCreatedTime = change.value?.created_time;
+            const clampedCreatedTime = clampDateToCurrentIST(rawCreatedTime).formatted.utcIso;
+            pendingWebhookLeads.push({
+              leadgenId: change.value?.leadgen_id,
+              formId: change.value?.form_id,
+              createdTime: clampedCreatedTime,
+              pageId: change.value?.page_id,
+              adId: change.value?.ad_id,
+              receivedAt: new Date().toISOString()
+            });
+          }
+        });
+      });
+    } else if (body?.object === 'ad_account' || body?.entry) {
+      body.entry?.forEach((entry: any) => {
+        entry.changes?.forEach((change: any) => {
+          console.log('[Meta Webhook] Campaign/Ad account event received:', change);
+          pendingWebhookCampaignEvents.push({
+            field: change.field,
+            value: change.value,
+            receivedAt: new Date().toISOString()
+          });
+        });
+      });
+    }
+    return res.status(200).send('EVENT_RECEIVED');
+  } catch (err: any) {
+    console.error('[Meta Webhook] Processing error:', err);
+    return res.status(500).send('INTERNAL_ERROR');
+  }
+});
+
+// Endpoint for frontend to fetch any pending webhook events
+app.get('/api/leads/pending-webhooks', (req, res) => {
+  const current = [...pendingWebhookLeads];
+  pendingWebhookLeads = [];
+  return res.json({ leads: current, count: current.length });
+});
+
+// Endpoint for frontend to fetch any pending campaign status webhook events
+app.get('/api/campaigns/pending-webhooks', (req, res) => {
+  const current = [...pendingWebhookCampaignEvents];
+  pendingWebhookCampaignEvents = [];
+  return res.json({ events: current, count: current.length });
+});
+
+// ── PERSISTENT LEADS STORAGE & REST ENDPOINTS (with server-side sorting & pagination) ──
+const LEADS_DATA_DIR = path.join(process.cwd(), 'data');
+const LEADS_DATA_FILE = path.join(LEADS_DATA_DIR, 'leads.json');
+const leadCacheEpoch = Date.now().toString(36);
+let leadDataRevision = 0;
+
+function ensureLeadStorage() {
+  try {
+    if (!fs.existsSync(LEADS_DATA_DIR)) {
+      fs.mkdirSync(LEADS_DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(LEADS_DATA_FILE)) {
+      const seedLeads = (REAL_FACEBOOK_LEADS || []).slice(0, 500).map((l, idx) => {
+        const seqNum = idx + 1;
+        const seqStr = String(seqNum).padStart(4, '0');
+        return {
+          ...l,
+          displayId: `# ${seqStr}`,
+          displayIdCompact: `#${seqStr}`,
+          seqNumber: seqNum,
+          seqStr
+        };
+      });
+      fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(seedLeads, null, 2), 'utf8');
+      console.log(`[Storage] Initialized leads.json with ${seedLeads.length} records.`);
+    }
+  } catch (err) {
+    console.warn('Could not initialize leads storage:', err);
+  }
+}
+
+function readLeadsFromFile(): any[] {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(LEADS_DATA_FILE)) {
+      const raw = fs.readFileSync(LEADS_DATA_FILE, 'utf8');
+      const leads = JSON.parse(raw);
+      if (Array.isArray(leads)) {
+        let hasSentinels = false;
+        for (const l of leads) {
+          if (!l || typeof l !== 'object') continue;
+          for (const [k, v] of Object.entries(l)) {
+            if (v && typeof v === 'object' && ((v as any)._methodName || Object.keys(v).includes('_methodName'))) {
+              delete l[k];
+              hasSentinels = true;
+            }
+          }
+        }
+        if (hasSentinels) {
+          try {
+            fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(leads, null, 2), 'utf8');
+            console.log('[Storage Server] Automatically purged Firestore sentinels (_methodName) from leads.json.');
+          } catch {}
+        }
+        return leads;
+      }
+    }
+  } catch (err) {
+    console.error('Error reading leads.json:', err);
+  }
+  return [];
+}
+
+function writeLeadsToFile(leads: any[]) {
+  leadDataRevision++;
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(leads, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing leads.json:', err);
+  }
+}
+
+const ROUTING_RULES_FILE = path.join(LEADS_DATA_DIR, 'routing_rules.json');
+
+function readRoutingRulesFromFile(): any[] {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(ROUTING_RULES_FILE)) {
+      const raw = fs.readFileSync(ROUTING_RULES_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {
+    console.error('Error reading routing_rules.json:', err);
+  }
+  return [];
+}
+
+function writeRoutingRulesToFile(rules: any[]) {
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(ROUTING_RULES_FILE, JSON.stringify(rules, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing routing_rules.json:', err);
+  }
+}
+
+let cachedServerLeads: any[] = (() => {
+  const fileLeads = readLeadsFromFile();
+  const healed = fixExistingFutureDatedLeads(fileLeads);
+  if (healed.fixedCount > 0) {
+    console.log(`[Storage Server] Healed ${healed.fixedCount} future-dated leads from leads.json on startup.`);
+    writeLeadsToFile(healed.fixedLeads);
+  }
+  return healed.fixedLeads;
+})();
+
+// ── REAL-TIME SERVER-SENT EVENTS (SSE) SYNCHRONIZATION POOL ──
+const sseClients = new Set<express.Response>();
+
+export function broadcastSSE(data: { type: string; [key: string]: any }) {
+  const payload = `data: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+// Keep SSE connections active with a 20-second heartbeat
+setInterval(() => {
+  const heartbeat = `: heartbeat\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(heartbeat);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}, 20000);
+
+// SSE stream endpoint for instant multi-device synchronization
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  res.write(`data: ${JSON.stringify({ type: 'CONNECTED', timestamp: new Date().toISOString() })}\n\n`);
+  sseClients.add(res);
+
+  req.on('close', () => {
+    sseClients.delete(res);
+  });
+});
+
+// ── 99ACRES REAL ESTATE LEADS WEBHOOK INGESTION ──
+// Accepts GET (verification/ping) and POST (live lead delivery from 99acres)
+app.get('/api/webhooks/99acres', (req, res) => {
+  return res.status(200).json({
+    status: 'active',
+    portal: '99acres',
+    service: 'Growmore CRM 99acres Webhook Gateway',
+    timestamp: new Date().toISOString(),
+    message: '99acres Webhook receiver is active and ready to receive real-time leads via POST.'
+  });
+});
+
+app.post('/api/webhooks/99acres', (req, res) => {
+  try {
+    const payload = req.body || {};
+    const query = req.query || {};
+
+    // 99acres can deliver fields via JSON, form-data, or urlencoded query
+    const rawName = payload.name || payload.client_name || payload.customer_name || payload.userName || payload.lead_name || query.name || '99acres Inquirer';
+    const rawPhone = payload.phone || payload.mobile || payload.contact_no || payload.contact_number || payload.user_mobile || query.phone || query.mobile || '';
+    const rawEmail = payload.email || payload.user_email || payload.email_id || query.email || '';
+    
+    const rawNotes = payload.notes || payload.about || payload.requirement || payload.comments || payload.remark || payload.details || payload.message || payload.query || '';
+    const rawAddress = payload.address || '';
+    const rawPropertyType = payload.property || payload.propertyType || payload.bhk || '1 BHK';
+    const rawProjectId = payload.projectid || payload.projectId || '';
+    const rawPropertyId = payload.propertyid || payload.propertyId || '';
+
+    let rawProject = payload.project_name || payload.projectName || payload.property_name || payload.project || payload.prop_name || payload.propertyName || query.project || '';
+    if (!rawProject || rawProject === 'Boisar Township') {
+      const match = typeof rawNotes === 'string' && rawNotes.match(/(?:Sale in|Inquiry for|Project:?)\s+([^,]+)/i);
+      if (match) {
+        rawProject = match[1].trim();
+      } else if (rawAddress) {
+        rawProject = String(rawAddress).trim();
+      } else {
+        rawProject = 'Boisar Township';
+      }
+    }
+
+    const rawBudget = payload.budget || payload.price || '₹ 15 L - 25 L';
+    const externalQueryId = payload.query_id || payload.lead_id || payload.queryId || payload.id || `99a_${Date.now()}`;
+
+    const noteParts: string[] = [];
+    if (rawNotes) noteParts.push(String(rawNotes));
+    if (rawAddress) noteParts.push(`Address: ${rawAddress}`);
+    if (rawProjectId) noteParts.push(`Project ID: ${rawProjectId}`);
+    if (rawPropertyId) noteParts.push(`Property ID: ${rawPropertyId}`);
+    const fullNotes = noteParts.length > 0 ? `${noteParts.join(' | ')} (Query ID: ${externalQueryId})` : `Registered lead via 99acres (Query ID: ${externalQueryId})`;
+
+    console.log('[99acres Webhook] Incoming lead received:', {
+      externalQueryId,
+      name: rawName,
+      phone: rawPhone,
+      email: rawEmail,
+      project: rawProject,
+      notes: rawNotes
+    });
+
+    let normalizedPhone = String(rawPhone).trim();
+    if (normalizedPhone) {
+      const phoneCheck = validateAndNormalizeIndianPhone(normalizedPhone);
+      if (phoneCheck.isValid) {
+        normalizedPhone = phoneCheck.normalized;
+      }
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    // Deduplication check: ignore if same 99acres query_id or phone received within last 5 minutes
+    const isDuplicate = currentServerLeads.some(l =>
+      (l.externalQueryId && String(l.externalQueryId) === String(externalQueryId)) ||
+      (normalizedPhone && l.phone === normalizedPhone && l.source === '99acres' && Date.now() - new Date(l.createdAt || l.createdDate || 0).getTime() < 5 * 60 * 1000)
+    );
+
+    if (isDuplicate) {
+      console.log(`[99acres Webhook] Duplicate lead ignored for query ID ${externalQueryId}`);
+      return res.status(200).json({
+        success: true,
+        status: 'SUCCESS',
+        code: 200,
+        message: 'Lead already ingested'
+      });
+    }
+
+    const seqNum = currentServerLeads.length + 1;
+    const seqStr = String(seqNum).padStart(4, '0');
+    const newId = `L-${Math.floor(26000 + Math.random() * 9000)}`;
+
+    const newLead = sanitizeLeadInsertTimestamps({
+      id: newId,
+      displayId: `# ${seqStr}`,
+      displayIdCompact: `#${seqStr}`,
+      seqNumber: seqNum,
+      seqStr,
+      externalQueryId: String(externalQueryId),
+      name: String(rawName).trim(),
+      phone: normalizedPhone,
+      email: rawEmail ? String(rawEmail).trim() : '',
+      city: rawAddress ? String(rawAddress).trim() : 'Palghar / Boisar',
+      propertyType: String(rawPropertyType).trim(),
+      transactionType: 'Buy',
+      projectInterested: rawProject,
+      source: '99acres',
+      budget: rawBudget,
+      status: 'New Lead',
+      subStatus: 'Warm',
+      priority: 'High',
+      createdDate: new Date().toISOString().split('T')[0],
+      assignedStaffId: 'unassigned',
+      assignedTo: 'Unassigned',
+      notes: fullNotes,
+      visitHistory: [],
+      followUpHistory: []
+    });
+
+    currentServerLeads.unshift(newLead);
+    cachedServerLeads = currentServerLeads;
+    writeLeadsToFile(currentServerLeads);
+
+    broadcastSSE({
+      type: 'LEAD_CREATED',
+      lead: newLead,
+      timestamp: new Date().toISOString()
+    });
+
+    console.log(`[99acres Webhook] Successfully ingested lead ${newLead.id} (${newLead.name}, ${newLead.phone}) for project ${newLead.projectInterested}`);
+
+    return res.status(200).json({
+      success: true,
+      status: 'SUCCESS',
+      code: 200,
+      message: 'Lead received and processed successfully',
+      leadId: newLead.id
+    });
+  } catch (err: any) {
+    console.error('[99acres Webhook] Error processing 99acres lead:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Internal server error processing 99acres webhook',
+      message: err?.message
+    });
+  }
+});
+
+const getSortedLeadView = createLeadSortCache<any>();
+
+// GET /api/leads - Server-side sorting across full dataset with pagination
+app.get('/api/leads', (req, res) => {
+  try {
+    // Authorization middleware runs first. Revalidate every request against the
+    // current authority; unchanged refreshes avoid sorting/serializing all leads.
+    const queryHash = createHash('sha256').update(req.originalUrl).digest('hex').slice(0, 24);
+    const etag = `W/"leads-${leadCacheEpoch}-${leadDataRevision}-${queryHash}"`;
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
+    res.setHeader('ETag', etag);
+    if ((req.get('If-None-Match') || '').split(',').map(value => value.trim()).includes(etag)) {
+      return res.status(304).end();
+    }
+    const {
+      sortBy = 'id',
+      sortOrder = 'asc',
+      order,
+      page = '1',
+      limit = '25',
+      pageSize,
+      search = '',
+      q,
+      status = 'All',
+      project = '',
+      all = 'false'
+    } = req.query;
+
+    let results = cachedServerLeads;
+    if (results.length === 0) {
+      results = readLeadsFromFile();
+      cachedServerLeads = results;
+    }
+
+    // Status filter
+    if (status && status !== 'All') {
+      const st = String(status).toLowerCase();
+      results = results.filter(l => (l.status || '').toLowerCase() === st);
+    }
+
+    // Project filter
+    if (project) {
+      const pr = String(project).toLowerCase();
+      results = results.filter(l => (l.projectInterested || l.project || '').toLowerCase().includes(pr));
+    }
+
+    // Search query
+    const searchQuery = String(search || q || '').toLowerCase().trim();
+    if (searchQuery) {
+      results = results.filter(l =>
+        (l.name || '').toLowerCase().includes(searchQuery) ||
+        (l.phone || '').includes(searchQuery) ||
+        (l.id || '').toLowerCase().includes(searchQuery) ||
+        (l.displayId || '').toLowerCase().includes(searchQuery) ||
+        (l.email || '').toLowerCase().includes(searchQuery) ||
+        (l.projectInterested || '').toLowerCase().includes(searchQuery)
+      );
+    }
+
+    // Sorting across full dataset
+    const effectiveOrder = String(order || sortOrder).toLowerCase();
+    const isAsc = effectiveOrder !== 'desc';
+    const field = String(sortBy).toLowerCase();
+
+    const unfiltered = !searchQuery && !project && (!status || status === 'All');
+    const compareLeads = (a: any, b: any) => {
+      if (field === 'name') {
+        const nameA = (a.name || '').trim().toLowerCase();
+        const nameB = (b.name || '').trim().toLowerCase();
+        const cmp = nameA.localeCompare(nameB);
+        return isAsc ? cmp : -cmp;
+      }
+      if (field === 'id' || field === 'leadid' || field === 'lead_id') {
+        const numA = (a.seqNumber !== undefined ? a.seqNumber : parseInt(String(a.displayId || a.id || '').replace(/\D/g, '') || '0', 10));
+        const numB = (b.seqNumber !== undefined ? b.seqNumber : parseInt(String(b.displayId || b.id || '').replace(/\D/g, '') || '0', 10));
+        if (numA !== numB) {
+          return isAsc ? numA - numB : numB - numA;
+        }
+        return isAsc ? String(a.id || '').localeCompare(String(b.id || '')) : String(b.id || '').localeCompare(String(a.id || ''));
+      }
+      if (field === 'date' || field === 'createddate' || field === 'created_date' || field === 'received' || field === 'received_on') {
+        const timeA = new Date(a.createdDate || a.createdAt || a.fetchedAt || 0).getTime();
+        const timeB = new Date(b.createdDate || b.createdAt || b.fetchedAt || 0).getTime();
+        return isAsc ? timeA - timeB : timeB - timeA;
+      }
+      return 0;
+    };
+    results = unfiltered
+      ? getSortedLeadView(results, `${field}:${isAsc}`, compareLeads)
+      : [...results].sort(compareLeads);
+
+    const total = results.length;
+
+    // Full dataset hydration for authoritative client synchronization
+    if (all === 'true' || limit === 'all' || pageSize === 'all') {
+      return res.json({
+        success: true,
+        leads: results,
+        total,
+        page: 1,
+        limit: total,
+        totalPages: 1,
+        sortBy: field,
+        sortOrder: isAsc ? 'asc' : 'desc'
+      });
+    }
+
+    const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+    const effectiveLimit = Math.max(1, parseInt(String(pageSize || limit), 10) || 25);
+    const totalPages = Math.ceil(total / effectiveLimit) || 1;
+    const startIndex = (pageNum - 1) * effectiveLimit;
+    const paginated = results.slice(startIndex, startIndex + effectiveLimit);
+
+    return res.json({
+      success: true,
+      leads: paginated,
+      total,
+      page: pageNum,
+      limit: effectiveLimit,
+      totalPages,
+      sortBy: field,
+      sortOrder: isAsc ? 'asc' : 'desc'
+    });
+  } catch (err: any) {
+    console.error('Error in /api/leads:', err);
+    return res.status(500).json({ error: 'Failed to retrieve leads', message: err.message });
+  }
+});
+
+// POST /api/leads/validate-phone - Backend helper for validating Indian mobile numbers
+app.post('/api/leads/validate-phone', (req, res) => {
+  const { phone } = req.body || {};
+  const check = validateAndNormalizeIndianPhone(phone);
+  if (!check.isValid) {
+    return res.status(400).json({
+      error: 'Invalid phone number',
+      message: check.error,
+      isValid: false,
+      field: 'phone'
+    });
+  }
+  return res.json({
+    success: true,
+    isValid: true,
+    normalized: check.normalized,
+    phone10: check.phone10
+  });
+});
+
+// POST /api/leads - Create new lead with server-side Indian phone validation & normalization
+app.post('/api/leads', (req, res) => {
+  try {
+    const {
+      name,
+      phone,
+      email,
+      projectInterested,
+      propertyType,
+      transactionType,
+      budget,
+      source,
+      assignedStaffId,
+      assignedTo,
+      notes
+    } = req.body;
+
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Lead name is required', field: 'name' });
+    }
+
+    if (!phone || typeof phone !== 'string' || !phone.trim()) {
+      return res.status(400).json({
+        error: 'Invalid phone number',
+        message: 'Phone number is required.',
+        field: 'phone'
+      });
+    }
+
+    // Server-side Phone Validation: 10-digit Indian mobile starting with 6-9, with optional +91 prefix
+    const phoneCheck = validateAndNormalizeIndianPhone(phone);
+    if (!phoneCheck.isValid) {
+      return res.status(400).json({
+        error: 'Invalid phone number',
+        message: phoneCheck.error,
+        field: 'phone'
+      });
+    }
+
+    // Normalize phone before saving
+    const normalizedPhone = phoneCheck.normalized;
+
+    // Extract requesting user to enforce role-based assignee restrictions on server
+    const requestingUser = extractUserFromRequest(req) || (req.body.currentUser ? req.body.currentUser : null);
+
+    // Enforce Assignee permissions on the server:
+    // Telecallers and Sales Executives can assign only to themselves or to their branch team (NEVER to the MD / Super Admin)
+    if (requestingUser) {
+      const authCheck = isLeadAssigneeAllowed(requestingUser, assignedStaffId, RAW_STAFF_LIST);
+      if (!authCheck.allowed) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: authCheck.reason || 'You do not have permission to assign leads to this executive.',
+          field: 'assignedStaffId'
+        });
+      }
+    }
+
+    // Resolve final staff assignment:
+    // If not specified by telecaller/sales exec, default to themselves rather than MD Sandeep Sharma!
+    let finalAssignedStaffId = assignedStaffId;
+    let finalAssignedTo = assignedTo;
+
+    if (!finalAssignedStaffId) {
+      if (requestingUser && !isSuperAdminOrDirector(requestingUser)) {
+        finalAssignedStaffId = requestingUser.id;
+        finalAssignedTo = requestingUser.name;
+      } else {
+        finalAssignedStaffId = 'emp_1';
+        finalAssignedTo = 'Sandeep Sharma';
+      }
+    } else if (!finalAssignedTo) {
+      const match = RAW_STAFF_LIST.find(s => s.id === finalAssignedStaffId);
+      finalAssignedTo = match ? match.name : 'Assigned Staff';
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const seqNum = currentServerLeads.length + 1;
+    const seqStr = String(seqNum).padStart(4, '0');
+
+    const newLead = sanitizeLeadInsertTimestamps({
+      id: req.body.id || `L-${Math.floor(25900 + Math.random() * 9000)}`,
+      displayId: `# ${seqStr}`,
+      displayIdCompact: `#${seqStr}`,
+      seqNumber: seqNum,
+      seqStr,
+      name: name.trim(),
+      phone: normalizedPhone,
+      email: email ? String(email).trim() : '',
+      city: 'Palghar / Boisar',
+      propertyType: propertyType || '1 BHK',
+      transactionType: transactionType || 'Buy',
+      projectInterested: projectInterested || 'Boisar Township',
+      source: source || 'Walk-in',
+      budget: budget || '₹ 15 L - 25 L',
+      status: 'New Lead',
+      subStatus: 'Warm',
+      priority: 'High',
+      createdDate: new Date().toISOString().split('T')[0],
+      assignedStaffId: finalAssignedStaffId,
+      assignedTo: finalAssignedTo,
+      isManuallyAssigned: true,
+      transferLocked: true,
+      notes: notes || `Directly registered lead with validated Indian phone ${normalizedPhone}`,
+      visitHistory: [],
+      followUpHistory: []
+    });
+
+    currentServerLeads.unshift(newLead);
+    cachedServerLeads = currentServerLeads;
+    writeLeadsToFile(currentServerLeads);
+
+    broadcastSSE({
+      type: 'LEAD_CREATED',
+      lead: newLead,
+      timestamp: new Date().toISOString()
+    });
+
+    console.log(`[Leads API] Saved lead #${newLead.id} with normalized phone ${normalizedPhone}`);
+
+    return res.status(201).json({
+      success: true,
+      message: 'Lead created successfully',
+      lead: newLead
+    });
+  } catch (err: any) {
+    console.error('Error creating lead:', err);
+    return res.status(500).json({ error: 'Failed to create lead', message: err.message });
+  }
+});
+
+// POST /api/leads/update - Authoritative update of single lead record across all devices
+app.post('/api/leads/update', (req, res) => {
+  try {
+    const { lead } = req.body;
+    if (!lead || (!lead.id && !lead.displayId)) {
+      return res.status(400).json({ error: 'Lead object with id is required' });
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const leadId = lead.id || lead.displayId;
+    const cleanId = String(leadId).replace('#', '').trim();
+    const idx = currentServerLeads.findIndex(l => 
+      l.id === leadId || 
+      l.id === cleanId || 
+      (l.displayId && l.displayId === leadId) ||
+      (l.displayIdCompact && l.displayIdCompact === leadId)
+    );
+
+    let updatedLead: any;
+    if (idx !== -1) {
+      updatedLead = { ...currentServerLeads[idx], ...lead };
+      currentServerLeads[idx] = updatedLead;
+    } else {
+      updatedLead = lead;
+      currentServerLeads.unshift(updatedLead);
+    }
+
+    cachedServerLeads = currentServerLeads;
+    writeLeadsToFile(currentServerLeads);
+
+    broadcastSSE({
+      type: 'LEAD_UPDATED',
+      lead: updatedLead,
+      timestamp: new Date().toISOString()
+    });
+
+    return res.json({ success: true, lead: updatedLead });
+  } catch (err: any) {
+    console.error('Error in /api/leads/update:', err);
+    return res.status(500).json({ error: 'Failed to update lead', message: err.message });
+  }
+});
+
+// PUT /api/leads/:id - Authoritative REST update of single lead by ID
+app.put('/api/leads/:id', (req, res) => {
+  try {
+    const leadId = req.params.id;
+    const updateData = req.body;
+    if (!updateData || typeof updateData !== 'object') {
+      return res.status(400).json({ error: 'Update payload is required' });
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const cleanId = String(leadId).replace('#', '').trim();
+    const idx = currentServerLeads.findIndex(l => 
+      l.id === leadId || 
+      l.id === cleanId || 
+      (l.displayId && l.displayId === leadId)
+    );
+
+    let updatedLead: any;
+    if (idx !== -1) {
+      updatedLead = { ...currentServerLeads[idx], ...updateData };
+      currentServerLeads[idx] = updatedLead;
+    } else {
+      updatedLead = { id: leadId, ...updateData };
+      currentServerLeads.unshift(updatedLead);
+    }
+
+    cachedServerLeads = currentServerLeads;
+    writeLeadsToFile(currentServerLeads);
+
+    broadcastSSE({
+      type: 'LEAD_UPDATED',
+      lead: updatedLead,
+      timestamp: new Date().toISOString()
+    });
+
+    return res.json({ success: true, lead: updatedLead });
+  } catch (err: any) {
+    console.error('Error in PUT /api/leads/:id:', err);
+    return res.status(500).json({ error: 'Failed to update lead', message: err.message });
+  }
+});
+
+// POST /api/leads/batch-update - Batch update multiple leads with single disk write and real-time broadcast
+app.post('/api/leads/batch-update', (req, res) => {
+  try {
+    const { leads: batchLeads } = req.body;
+    if (!Array.isArray(batchLeads) || batchLeads.length === 0) {
+      return res.status(400).json({ error: 'Array of leads is required' });
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const leadMap = new Map<string, any>(currentServerLeads.map(l => [l.id, l]));
+    const updatedItems: any[] = [];
+
+    batchLeads.forEach(incoming => {
+      if (!incoming || !incoming.id) return;
+      const existing = leadMap.get(incoming.id);
+      const merged = existing ? { ...existing, ...incoming } : incoming;
+      leadMap.set(incoming.id, merged);
+      updatedItems.push(merged);
+    });
+
+    const newLeadsList = Array.from(leadMap.values());
+    cachedServerLeads = newLeadsList;
+    writeLeadsToFile(newLeadsList);
+
+    broadcastSSE({
+      type: 'LEADS_BATCH_UPDATED',
+      leads: updatedItems,
+      timestamp: new Date().toISOString()
+    });
+
+    return res.json({ success: true, count: updatedItems.length });
+  } catch (err: any) {
+    console.error('Error in /api/leads/batch-update:', err);
+    return res.status(500).json({ error: 'Failed to batch update leads', message: err.message });
+  }
+});
+
+// DELETE /api/leads/:id - Authoritative deletion of lead from server database
+app.delete('/api/leads/:id', (req, res) => {
+  try {
+    const leadId = req.params.id;
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const filtered = currentServerLeads.filter(l => l.id !== leadId && l.displayId !== leadId);
+    if (filtered.length !== currentServerLeads.length) {
+      cachedServerLeads = filtered;
+      writeLeadsToFile(filtered);
+
+      broadcastSSE({
+        type: 'LEAD_DELETED',
+        id: leadId,
+        timestamp: new Date().toISOString()
+      });
+      return res.json({ success: true, message: `Lead ${leadId} deleted` });
+    }
+
+    return res.status(404).json({ error: 'Lead not found' });
+  } catch (err: any) {
+    console.error('Error in DELETE /api/leads/:id:', err);
+    return res.status(500).json({ error: 'Failed to delete lead', message: err.message });
+  }
+});
+
+// Sync leads from frontend or external ingestion (smart merge preserving existing dataset with phone normalization)
+app.post('/api/leads/sync', (req, res) => {
+  try {
+    const { leads } = req.body;
+    if (Array.isArray(leads) && leads.length > 0) {
+      const sanitizedLeads = leads.map(l => {
+        const sanitized = sanitizeLeadInsertTimestamps(l);
+        // Normalize Indian phone numbers if valid
+        if (sanitized && sanitized.phone) {
+          const check = validateAndNormalizeIndianPhone(sanitized.phone);
+          if (check.isValid) {
+            sanitized.phone = check.normalized;
+          }
+        }
+        return sanitized;
+      });
+      
+      let currentServerLeads = [...cachedServerLeads];
+      if (currentServerLeads.length === 0) {
+        currentServerLeads = readLeadsFromFile();
+      }
+
+      const serverMap = new Map<string, any>(currentServerLeads.map(l => [l.id, l]));
+      sanitizedLeads.forEach(incoming => {
+        if (!incoming || !incoming.id) return;
+        const existing = serverMap.get(incoming.id);
+        if (existing) {
+          serverMap.set(incoming.id, { ...existing, ...incoming });
+        } else {
+          serverMap.set(incoming.id, incoming);
+        }
+      });
+
+      const merged = Array.from(serverMap.values());
+      cachedServerLeads = merged;
+      writeLeadsToFile(merged);
+
+      broadcastSSE({
+        type: 'LEADS_SYNCED',
+        count: merged.length,
+        timestamp: new Date().toISOString()
+      });
+
+      return res.json({ success: true, count: merged.length });
+    }
+    return res.status(400).json({ error: 'Array of leads is required' });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to sync leads', message: err.message });
+  }
+});
+
+// POST /api/leads/merge - Execute server-side merge of a master and secondary lead pair
+app.post('/api/leads/merge', (req, res) => {
+  try {
+    const { masterId, secondaryId, overrides, mergedBy } = req.body;
+    if (!masterId || !secondaryId) {
+      return res.status(400).json({ error: 'masterId and secondaryId are required' });
+    }
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+    }
+    const masterLead = leads.find(l => l.id === masterId || l.displayId === masterId);
+    const secondaryLead = leads.find(l => l.id === secondaryId || l.displayId === secondaryId);
+
+    if (!masterLead || !secondaryLead) {
+      return res.status(404).json({ error: 'Master or secondary lead not found' });
+    }
+
+    const mergeResult = mergeLeadPair(masterLead, secondaryLead, overrides, mergedBy || 'Admin Sandeep Sharma');
+    const updated = leads
+      .filter(l => l.id !== mergeResult.removedSecondaryId && l.id !== secondaryLead.id)
+      .map(l => (l.id === mergeResult.mergedMaster.id || l.id === masterLead.id) ? mergeResult.mergedMaster : l);
+
+    cachedServerLeads = updated;
+    writeLeadsToFile(updated);
+
+    return res.json({
+      success: true,
+      mergedMaster: mergeResult.mergedMaster,
+      removedSecondaryId: mergeResult.removedSecondaryId,
+      auditDetails: mergeResult.auditDetails
+    });
+  } catch (err: any) {
+    console.error('Error in /api/leads/merge:', err);
+    return res.status(500).json({ error: 'Failed to merge leads', message: err.message });
+  }
+});
+
+// POST /api/leads/batch-merge - Auto-merge clean duplicate phone pairs across the CRM
+app.post('/api/leads/batch-merge', (req, res) => {
+  try {
+    const { mergedBy } = req.body || {};
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+    }
+    const batchResult = batchMergeCleanPhoneDuplicates(leads, mergedBy || 'Admin Sandeep Sharma');
+    if (batchResult.mergedCount > 0) {
+      cachedServerLeads = batchResult.mergedLeads;
+      writeLeadsToFile(batchResult.mergedLeads);
+    }
+    return res.json({
+      success: true,
+      mergedCount: batchResult.mergedCount,
+      details: batchResult.details
+    });
+  } catch (err: any) {
+    console.error('Error in /api/leads/batch-merge:', err);
+    return res.status(500).json({ error: 'Failed to batch merge duplicate leads', message: err.message });
+  }
+});
+
+// ── 15-MINUTE UNASSIGNED SLA AUTO-ASSIGNMENT SCHEDULED WORKER ──
+interface SlaWorkerTelemetry {
+  totalRuns: number;
+  lastRunTimestamp: string;
+  lastRunLeadsChecked: number;
+  lastRunUnassignedCount: number;
+  lastRunSlaBreachedCount: number;
+  lastRunAssignedCount: number;
+  totalAssignedCount: number;
+  lastAssignedLeadIds: string[];
+}
+
+const slaWorkerTelemetry: SlaWorkerTelemetry = {
+  totalRuns: 0,
+  lastRunTimestamp: '',
+  lastRunLeadsChecked: 0,
+  lastRunUnassignedCount: 0,
+  lastRunSlaBreachedCount: 0,
+  lastRunAssignedCount: 0,
+  totalAssignedCount: 0,
+  lastAssignedLeadIds: []
+};
+
+function runUnassignedSlaJob(): { assignedCount: number; assignedLeadIds: string[] } {
+  const isoNow = new Date().toISOString();
+  try {
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+      cachedServerLeads = leads;
+    }
+
+    const now = Date.now();
+    const unassignedLeads = leads.filter(l => isLeadActuallyUnassigned(l, RAW_STAFF_LIST));
+    const breachedLeads = unassignedLeads.filter(l => getLeadUnassignedDurationMs(l, now) >= 15 * 60 * 1000);
+
+    const result = process15MinuteUnassignedLeads(leads);
+
+    slaWorkerTelemetry.totalRuns++;
+    slaWorkerTelemetry.lastRunTimestamp = isoNow;
+    slaWorkerTelemetry.lastRunLeadsChecked = leads.length;
+    slaWorkerTelemetry.lastRunUnassignedCount = unassignedLeads.length;
+    slaWorkerTelemetry.lastRunSlaBreachedCount = breachedLeads.length;
+    slaWorkerTelemetry.lastRunAssignedCount = result.assignedCount;
+    slaWorkerTelemetry.totalAssignedCount += result.assignedCount;
+    slaWorkerTelemetry.lastAssignedLeadIds = result.assignedLeadIds;
+
+    // MANDATORY SLA LOGGING: Log every run in production
+    console.log(
+      `[Server SLA Worker] [${isoNow}] SLA check ran (Run #${slaWorkerTelemetry.totalRuns}): checked ${leads.length} leads, ${unassignedLeads.length} unassigned (${breachedLeads.length} breached >15m SLA), auto-assigned ${result.assignedCount} lead(s).`
+    );
+
+    if (result.assignedCount > 0) {
+      console.log(`[Server SLA Worker] Auto-assigned lead IDs: ${result.assignedLeadIds.join(', ')}`);
+      cachedServerLeads = result.updatedLeads;
+      writeLeadsToFile(result.updatedLeads);
+    }
+
+    return { assignedCount: result.assignedCount, assignedLeadIds: result.assignedLeadIds };
+  } catch (err: any) {
+    console.error(`[Server SLA Worker] [${isoNow}] Error executing SLA job:`, err);
+    return { assignedCount: 0, assignedLeadIds: [] };
+  }
+}
+
+// Run immediately on boot
+runUnassignedSlaJob();
+
+// Recurring cron/queue scheduled worker (every 60 seconds)
+const slaCronTimer = setInterval(() => {
+  runUnassignedSlaJob();
+}, 60000);
+if (slaCronTimer.unref) {
+  slaCronTimer.unref();
+}
+
+// GET /api/leads/sla-status - Telemetry & Health of 15-Minute Unassigned SLA Worker
+app.get('/api/leads/sla-status', (req, res) => {
+  return res.json({
+    status: 'ACTIVE',
+    intervalSeconds: 60,
+    slaThresholdMinutes: 15,
+    telemetry: slaWorkerTelemetry
+  });
+});
+
+// POST /api/leads/process-unassigned-sla - Explicit On-demand SLA Trigger
+app.post('/api/leads/process-unassigned-sla', (req, res) => {
+  try {
+    const result = runUnassignedSlaJob();
+    return res.json({
+      success: true,
+      assignedCount: result.assignedCount,
+      assignedLeadIds: result.assignedLeadIds,
+      telemetry: slaWorkerTelemetry
+    });
+  } catch (err: any) {
+    console.error('Error in /api/leads/process-unassigned-sla:', err);
+    return res.status(500).json({ error: 'Failed to process 15-min unassigned SLA leads', message: err.message });
+  }
+});
+
+// GET /api/routing-rules - Fetch Stored Routing Rules
+app.get('/api/routing-rules', (req, res) => {
+  const rules = readRoutingRulesFromFile();
+  return res.json({ success: true, rules });
+});
+
+// POST /api/routing-rules - Persist Stored Routing Rules
+app.post('/api/routing-rules', (req, res) => {
+  try {
+    const { rules } = req.body;
+    if (!Array.isArray(rules)) {
+      return res.status(400).json({ error: 'rules must be an array' });
+    }
+    writeRoutingRulesToFile(rules);
+    return res.json({ success: true, count: rules.length });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save routing rules', message: err.message });
+  }
+});
+
+// ── UNIFIED CRM METRICS REST ENDPOINTS ──
+app.get('/api/metrics', (req, res) => {
+  try {
+    const { branch, period = 'Monthly', role, user, timeWindow } = req.query;
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+      cachedServerLeads = leads;
+    }
+    const reqUser = extractUserFromRequest(req);
+    const currentUser = reqUser ? {
+      name: reqUser.name || (user ? String(user) : undefined),
+      role: reqUser.role || (role ? String(role) : undefined),
+      location: branch ? String(branch) : (reqUser.location || reqUser.branch)
+    } : (user || role ? { name: user ? String(user) : 'User', role: role ? String(role) : 'Sales Executive' } : undefined);
+
+    const sharedMetrics = getSharedCrmMetrics(leads, {
+      currentUser,
+      userRole: reqUser?.role || (role ? String(role) : undefined),
+      branch: branch ? String(branch) : (reqUser?.location || reqUser?.branch),
+      timeWindow: timeWindow ? (String(timeWindow) as any) : undefined
+    });
+
+    const metrics = getUnifiedCrmMetrics(leads, undefined, {
+      branch: branch ? String(branch) : undefined,
+    });
+    return res.json({ success: true, metrics, sharedMetrics });
+  } catch (err: any) {
+    console.error('Error in /api/metrics:', err);
+    return res.status(500).json({ error: 'Failed to calculate CRM metrics', message: err.message });
+  }
+});
+
+app.get('/api/metrics/shared', (req, res) => {
+  try {
+    const { branch, role, user, timeWindow } = req.query;
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+      cachedServerLeads = leads;
+    }
+    const reqUser = extractUserFromRequest(req);
+    const currentUser = reqUser ? {
+      name: reqUser.name || (user ? String(user) : undefined),
+      role: reqUser.role || (role ? String(role) : undefined),
+      location: branch ? String(branch) : (reqUser.location || reqUser.branch)
+    } : (user || role ? { name: user ? String(user) : 'User', role: role ? String(role) : 'Sales Executive' } : undefined);
+
+    const sharedMetrics = getSharedCrmMetrics(leads, {
+      currentUser,
+      userRole: reqUser?.role || (role ? String(role) : undefined),
+      branch: branch ? String(branch) : (reqUser?.location || reqUser?.branch),
+      timeWindow: timeWindow ? (String(timeWindow) as any) : undefined
+    });
+
+    return res.json({ success: true, ...sharedMetrics });
+  } catch (err: any) {
+    console.error('Error in /api/metrics/shared:', err);
+    return res.status(500).json({ error: 'Failed to calculate shared CRM metrics', message: err.message });
+  }
+});
+
+app.post('/api/metrics/calculate', (req, res) => {
+  try {
+    const { leads = cachedServerLeads, branch, period = 'Monthly', staff, role, user, timeWindow } = req.body;
+    const reqUser = extractUserFromRequest(req);
+    const currentUser = reqUser ? {
+      name: reqUser.name || (user ? String(user) : undefined),
+      role: reqUser.role || (role ? String(role) : undefined),
+      location: branch ? String(branch) : (reqUser.location || reqUser.branch)
+    } : (user || role ? { name: user ? String(user) : 'User', role: role ? String(role) : 'Sales Executive' } : undefined);
+
+    const sharedMetrics = getSharedCrmMetrics(leads, {
+      currentUser,
+      userRole: reqUser?.role || (role ? String(role) : undefined),
+      branch: branch ? String(branch) : (reqUser?.location || reqUser?.branch),
+      timeWindow: timeWindow ? (String(timeWindow) as any) : undefined
+    });
+
+    const metrics = getUnifiedCrmMetrics(leads, staff, {
+      branch: branch ? String(branch) : undefined,
+    });
+    return res.json({ success: true, metrics, sharedMetrics });
+  } catch (err: any) {
+    console.error('Error in /api/metrics/calculate:', err);
+    return res.status(500).json({ error: 'Failed to calculate CRM metrics', message: err.message });
+  }
+});
+
+// GET /api/metrics/validate - Diagnostic and verification endpoint for CRM data accuracy
+app.get('/api/metrics/validate', (req, res) => {
+  try {
+    let leads = [...cachedServerLeads];
+    if (leads.length === 0) {
+      leads = readLeadsFromFile();
+      cachedServerLeads = leads;
+    }
+
+    const shared = getSharedCrmMetrics(leads, { isAdmin: true });
+    
+    // Check ID uniqueness
+    const seenIds = new Set<string>();
+    const duplicateIds: string[] = [];
+    leads.forEach(l => {
+      if (seenIds.has(l.id)) duplicateIds.push(l.id);
+      seenIds.add(l.id);
+    });
+
+    // Check status consistency
+    const statusSum = Object.values(shared.statusWise).reduce((a: number, b: number) => a + b, 0);
+    const statusConsistent = statusSum === leads.length;
+
+    // Check assignment consistency
+    const assignmentSum = shared.assignedLeads.count + shared.unassignedLeads.count;
+    const assignmentConsistent = assignmentSum === leads.length;
+
+    const validationReport = {
+      timestampIST: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+      totalLeads: leads.length,
+      metrics: {
+        totalLeads: shared.totalLeads.count,
+        newLeadsIn: shared.newEnquiries.count,
+        noFutureActivity: shared.noFutureActivity.count,
+        todayFollowups: shared.todayFollowups.count,
+        upcomingFollowups: shared.upcomingFollowups.count,
+        overdueFollowups: shared.overdueFollowups.count,
+        assignedLeads: shared.assignedLeads.count,
+        unassignedLeads: shared.unassignedLeads.count,
+        convertedLeads: shared.convertedLeads.count,
+        lostLeads: shared.lostLeads.count,
+        facebookLeads: shared.facebookLeads.count,
+        totalActivities: shared.totalActivities.count,
+        siteVisitsConducted: shared.siteVisits.conductedCount,
+        siteVisitsScheduled: shared.siteVisits.scheduledCount,
+        duplicatesCases: shared.duplicates.conflictCasesCount,
+      },
+      checks: {
+        uniqueIdsPass: duplicateIds.length === 0,
+        duplicateIdsCount: duplicateIds.length,
+        statusSumConsistent: statusConsistent,
+        statusSum: statusSum,
+        assignmentSumConsistent: assignmentConsistent,
+        assignmentSum: assignmentSum,
+        noFutureActivityIntegrityPass: shared.noFutureActivity.count + shared.convertedLeads.count + shared.upcomingFollowups.count >= leads.length - 100
+      },
+      isAuthoritativeAndConsistent: duplicateIds.length === 0 && statusConsistent && assignmentConsistent
+    };
+
+    return res.json({ success: true, validation: validationReport });
+  } catch (err: any) {
+    console.error('Error in /api/metrics/validate:', err);
+    return res.status(500).json({ error: 'Failed to validate metrics', message: err.message });
+  }
+});
+
+// ── PERSISTENT SITE VISITS STORAGE & REST ENDPOINTS ──
+const SITE_VISITS_DATA_DIR = path.join(process.cwd(), 'data');
+const SITE_VISITS_DATA_FILE = path.join(SITE_VISITS_DATA_DIR, 'site_visits.json');
+
+function ensureSiteVisitStorage() {
+  try {
+    if (!fs.existsSync(SITE_VISITS_DATA_DIR)) {
+      fs.mkdirSync(SITE_VISITS_DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(SITE_VISITS_DATA_FILE)) {
+      fs.writeFileSync(SITE_VISITS_DATA_FILE, JSON.stringify([], null, 2), 'utf8');
+    }
+  } catch (err) {
+    console.warn('Could not initialize site visits storage:', err);
+  }
+}
+
+function readSiteVisitsFromFile(): any[] {
+  try {
+    ensureSiteVisitStorage();
+    if (fs.existsSync(SITE_VISITS_DATA_FILE)) {
+      const raw = fs.readFileSync(SITE_VISITS_DATA_FILE, 'utf8');
+      return JSON.parse(raw);
+    }
+  } catch (err) {
+    console.error('Error reading site_visits.json:', err);
+  }
+  return [];
+}
+
+function writeSiteVisitsToFile(visits: any[]) {
+  try {
+    ensureSiteVisitStorage();
+    fs.writeFileSync(SITE_VISITS_DATA_FILE, JSON.stringify(visits, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing site_visits.json:', err);
+  }
+}
+
+let cachedSiteVisits: any[] = readSiteVisitsFromFile();
+
+// Record a new Site Visit
+app.post('/api/site-visits', (req, res) => {
+  try {
+    const {
+      leadId,
+      leadName,
+      propertyIds = [],
+      properties = [],
+      conductorId,
+      conductorName,
+      notes = '',
+      visitDate,
+      stage = 'Visit done',
+      currentUser,
+    } = req.body;
+
+    if (!leadId) {
+      return res.status(400).json({ error: 'Lead ID is required to record a site visit.' });
+    }
+
+    const propList = properties.length > 0 ? properties : propertyIds;
+    if (!propList || propList.length === 0) {
+      return res.status(400).json({ error: 'At least one property must be selected for the site visit.' });
+    }
+
+    const newRecord = {
+      id: `sv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      leadId: String(leadId),
+      leadName: leadName || '',
+      propertyIds: Array.isArray(propertyIds) ? propertyIds : [propertyIds],
+      properties: Array.isArray(propList) ? propList : [propList],
+      conductorId: conductorId || currentUser?.id || 'unassigned',
+      conductorName: conductorName || currentUser?.name || 'Staff Member',
+      notes: notes || '',
+      status: 'Conducted',
+      stage: stage || 'Visit done',
+      visitDate: visitDate || new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+
+    cachedSiteVisits.unshift(newRecord);
+    writeSiteVisitsToFile(cachedSiteVisits);
+
+    console.log(`[SiteVisit] Successfully recorded site visit #${newRecord.id} for lead ${leadId} (${propList.join(', ')})`);
+
+    return res.status(201).json({
+      success: true,
+      message: 'Site visit recorded successfully',
+      siteVisit: newRecord,
+    });
+  } catch (err: any) {
+    console.error('[SiteVisit] Error saving site visit:', err);
+    return res.status(500).json({ error: 'Failed to record site visit', message: err.message });
+  }
+});
+
+// Retrieve Site Visits
+app.get('/api/site-visits', (req, res) => {
+  const { leadId } = req.query;
+  let results = [...cachedSiteVisits];
+  if (leadId) {
+    const clean = String(leadId).replace('#', '').trim().toLowerCase();
+    results = results.filter(
+      (v) => String(v.leadId).replace('#', '').trim().toLowerCase() === clean
+    );
+  }
+  return res.json({ siteVisits: results, count: results.length });
+});
+
+// 0. API: Health Check
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', service: 'GrowmoreCRM Server', timestamp: new Date().toISOString() });
+});
+
+// 1. API: Lead scoring, next steps, and message drafts
+app.post('/api/ai/score-lead', async (req, res) => {
+  const { name, budget, projectInterested, propertyType, status, priority, notes, visitHistory, followUpHistory } = req.body;
+
+  if (!name) {
+    return res.status(400).json({ error: 'Lead name is required' });
+  }
+
+  const isMock = !process.env.GEMINI_API_KEY;
+
+  if (isMock) {
+    // Elegant realistic fallback calculations
+    let score = 50;
+    if (priority === 'High') score += 25;
+    if (status === 'Opportunity') score += 15;
+    if (status === 'Site Visit') score += 10;
+    if (status === 'Booked') score = 98;
+    if (status === 'Lost') score = 5;
+    if (notes?.toLowerCase().includes('very interested') || notes?.toLowerCase().includes('budget matches')) score += 10;
+
+    score = Math.min(100, Math.max(0, score));
+
+    const mockSummary = `[SIMULATED FEEDBACK] Lead ${name} shows solid purchase intent for the ${propertyType} in ${projectInterested}. Since the current status is "${status}", they are in an active consideration cycle. Budget level (${budget}) aligns perfectly with current configurations.`;
+    const mockAction = `Schedule a direct face-to-face walkthrough or coordinate with their family members to address structural layouts.`;
+    const mockDraft = `Hi ${name},\n\nHope you are doing well! This is in reference to your interest in our ${propertyType} units at ${projectInterested}. We have some exciting updates regarding payment options and custom floor layouts that fit your budget (${budget}) perfectly. Let me know when you would be free for a brief call tomorrow.\n\nWarm regards,\nGrowMore Housing Team`;
+
+    return res.json({
+      aiScore: score,
+      aiSummary: mockSummary,
+      followUpAction: mockAction,
+      emailDraft: mockDraft,
+      isMocked: true
+    });
+  }
+
+  try {
+    const client = getGeminiClient();
+    const prompt = `Analyze this real estate sales lead details and provide qualification scoring, recommendations, and email draft.
+Lead Name: ${name}
+Project: ${projectInterested}
+Property Type: ${propertyType}
+Budget: ${budget}
+Status: ${status}
+Priority: ${priority}
+Staff Notes: ${notes}
+Site Visit History: ${JSON.stringify(visitHistory || [])}
+Follow-up History: ${JSON.stringify(followUpHistory || [])}
+
+Perform deep assessment:
+1. Calculate a buy-intent score (0-100) where high score means they are ready to book.
+2. Provide a 2-3 sentence strategic summary and next steps.
+3. Suggest a concrete follow-up action plan.
+4. Craft a beautiful, polite, personalized email/WhatsApp message draft matching their exact budget and property type interest.
+
+Return the result as a raw JSON object matching the requested schema exactly.`;
+
+    const response = await client.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            aiScore: {
+              type: Type.INTEGER,
+              description: 'A percentage score (0 to 100) representing qualification/readiness to purchase.'
+            },
+            aiSummary: {
+              type: Type.STRING,
+              description: 'Strategic summary explaining the rating and evaluating their core preferences/needs.'
+            },
+            followUpAction: {
+              type: Type.STRING,
+              description: 'Clear actionable advice for the assigned executive.'
+            },
+            emailDraft: {
+              type: Type.STRING,
+              description: 'Personalized outreach email or WhatsApp text template formatted beautifully with newlines.'
+            }
+          },
+          required: ['aiScore', 'aiSummary', 'followUpAction', 'emailDraft']
+        }
+      }
+    });
+
+    const text = response.text || '{}';
+    const parsed = JSON.parse(text);
+    return res.json({ ...parsed, isMocked: false });
+  } catch (error: any) {
+    console.error('Gemini API Error:', error);
+    return res.status(500).json({ error: 'AI generation failed', message: error.message });
+  }
+});
+
+// 2. API: CRM analytics report and business recommendations
+app.post('/api/ai/business-insights', async (req, res) => {
+  const { leads, bookings, properties } = req.body;
+  const isMock = !process.env.GEMINI_API_KEY;
+
+  if (isMock) {
+    return res.json({
+      overallHealth: "Excellent. Conversion rates are solid with 'Organic' and 'Referral' leads leading the charts. 'Meta Ads' are delivering high volumes but require stricter screening.",
+      recommendations: [
+        "Focus telecalling efforts heavily on Meta Ads leads under 3 days old to capture high intent.",
+        "Highlight 'Plot 15' in upcoming weekend walk-ins since Plot 12 is on Hold.",
+        "Launch an exclusive early-bird down-payment incentive for verified leads in Opportunity stage."
+      ],
+      marketTrend: "High buyer demand in premium villa layouts and compact 2BHK units. Rising interest rates may spark urgency among mid-range budgets.",
+      isMocked: true
+    });
+  }
+
+  try {
+    const client = getGeminiClient();
+    const prompt = `You are an elite Real Estate CRM Analyst. Analyze the following project data:
+Leads summary: ${JSON.stringify(leads || [])}
+Bookings summary: ${JSON.stringify(bookings || [])}
+Properties status: ${JSON.stringify(properties || [])}
+
+Provide strategic real estate intelligence inside a JSON object:
+- "overallHealth": Quick expert review of sales health and campaign ROI.
+- "recommendations": Array of 3 highly actionable, concrete directives for the sales managers/telecallers.
+- "marketTrend": General market demand insight based on these project statistics.
+
+Return only the valid JSON matching this schema structure.`;
+
+    const response = await client.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            overallHealth: { type: Type.STRING },
+            recommendations: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            marketTrend: { type: Type.STRING }
+          },
+          required: ['overallHealth', 'recommendations', 'marketTrend']
+        }
+      }
+    });
+
+    const parsed = JSON.parse(response.text || '{}');
+    return res.json({ ...parsed, isMocked: false });
+  } catch (error: any) {
+    console.error('Insights API Error:', error);
+    return res.status(500).json({ error: 'Failed to generate insights', message: error.message });
+  }
+});
+
+// Serve static assets or mount Vite dev middleware
+async function setupVite() {
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        watch: {
+          ignored: [
+            '**/data/**',
+            '**/data/leads.json',
+            '**/data/routing_rules.json',
+            '**/*.log',
+            '**/.git/**',
+            '**/dist/**'
+          ]
+        }
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+}
+
+function startServer(port: number, maxRetries = 10) {
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`Server successfully started on http://localhost:${port}`);
+  });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      if (maxRetries > 0) {
+        console.warn(`⚠️  Port ${port} is in use. Trying port ${port + 1}...`);
+        startServer(port + 1, maxRetries - 1);
+      } else {
+        console.error(`\n❌ Could not find an open port starting from ${PORT}.`);
+        console.error(`💡 Tip: You can kill the process using port ${port} with: npx kill-port ${port}\n`);
+        process.exit(1);
+      }
+    } else {
+      console.error('Server error:', err);
+    }
+  });
+}
+
+setupVite().then(() => {
+  startServer(PORT);
+}).catch((err) => {
+  console.error('Vite initialization error:', err);
+});
+

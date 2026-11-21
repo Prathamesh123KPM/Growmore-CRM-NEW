@@ -1,0 +1,261 @@
+import { Lead } from '../types';
+
+export const PRIMARY_LEADS_KEY = 'boss_crm_leads_v105_authoritative';
+const META_KEY = 'boss_crm_leads_meta_v1';
+const IDB_DB_NAME = 'boss_crm_db';
+const IDB_STORE_NAME = 'leads_store';
+const IDB_KEY = 'current_leads';
+
+/**
+ * Check if current client is a mobile device or small screen.
+ */
+export function isMobileClient(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth <= 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+/**
+ * Get scaled interval timing (longer on mobile to prevent CPU throttling & battery drain).
+ */
+export function getAdaptiveInterval(defaultMs: number): number {
+  if (isMobileClient()) {
+    // 3x slower on mobile (e.g. 15s -> 45s)
+    return Math.max(defaultMs * 3, 30000);
+  }
+  return defaultMs;
+}
+
+/**
+ * Clean legacy/redundant storage keys to free up browser quota and prevent device divergence.
+ */
+export function pruneLegacyStorageKeys(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const legacyKeys = [
+    'boss_crm_leads',
+    'boss_crm_leads_v1',
+    'boss_crm_leads_v2',
+    'boss_crm_leads_v4',
+    'boss_crm_leads_v50_real_fb_2171',
+    'boss_crm_leads_v70_clean_live_only',
+    'boss_crm_leads_v80_clean_zero_fb',
+    'boss_crm_leads_v100_today_only',
+    'boss_crm_leads_v101_today_24h_only',
+    'boss_crm_leads_v102_today_yesterday',
+    'boss_crm_lead_overrides_v1',
+    'boss_crm_assigned_leads_map_v1',
+    'boss_crm_leads_cleared'
+  ];
+  legacyKeys.forEach(k => {
+    try {
+      localStorage.removeItem(k);
+    } catch (_) {}
+  });
+}
+
+/**
+ * Hard cache purge utility for one-click manual synchronization across devices.
+ */
+export function clearAllStaleLeadsCache(): void {
+  pruneLegacyStorageKeys();
+  try {
+    localStorage.removeItem(PRIMARY_LEADS_KEY);
+    localStorage.removeItem(META_KEY);
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('crm_recalibrated_session_done');
+    }
+  } catch (_) {}
+}
+
+/**
+ * Lightweight IndexedDB persistence helper (fully asynchronous, unlimited quota).
+ */
+function openCrmIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !window.indexedDB) {
+    return Promise.resolve(null);
+  }
+  return new Promise(resolve => {
+    try {
+      const request = indexedDB.open(IDB_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+          db.createObjectStore(IDB_STORE_NAME);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function saveLeadsToIdb(leads: Lead[]): Promise<boolean> {
+  try {
+    const db = await openCrmIdb();
+    if (!db) return false;
+    return new Promise(resolve => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.put(leads, IDB_KEY);
+      // A successful request can still be followed by a transaction abort.
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onabort = tx.onerror = () => { db.close(); resolve(false); };
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function loadLeadsFromIdb(): Promise<Lead[] | null> {
+  try {
+    const db = await openCrmIdb();
+    if (!db) return null;
+    return new Promise(resolve => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const req = store.get(IDB_KEY);
+      let result: Lead[] | null = null;
+      req.onsuccess = () => {
+        if (Array.isArray(req.result) && req.result.length > 0) result = req.result;
+      };
+      tx.oncomplete = () => { db.close(); resolve(result); };
+      tx.onabort = tx.onerror = () => { db.close(); resolve(null); };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Trim heavy nested historical payloads so localStorage payload stays safely under 2.5MB.
+ */
+function trimLeadsForLocalStorage(leads: Lead[]): any[] {
+  return leads.map(l => {
+    if (!l) return l;
+    const copy: any = { ...l };
+    // Cap changeLogs to 3 recent items for storage
+    if (copy.changeLogs && Array.isArray(copy.changeLogs) && copy.changeLogs.length > 3) {
+      copy.changeLogs = copy.changeLogs.slice(-3);
+    }
+    // Delete non-essential duplicate activity lists in localStorage
+    delete copy.activityHistory;
+    delete copy.secondaryEnquiries;
+    return copy;
+  });
+}
+
+let saveDebounceTimer: any = null;
+let pendingLeadsToSave: Lead[] | null = null;
+
+/**
+ * Flush any pending write immediately (e.g. on page unload).
+ */
+export function flushPendingLeadsSave(): void {
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  if (!pendingLeadsToSave || typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  const leads = pendingLeadsToSave;
+  pendingLeadsToSave = null;
+
+  try {
+    // 1. Asynchronously persist full dataset to IndexedDB (virtually unlimited quota)
+    saveLeadsToIdb(leads).catch(() => {});
+
+    // 2. Persist trimmed payload to localStorage safely for instant cross-reload sync
+    try {
+      const trimmed = trimLeadsForLocalStorage(leads);
+      localStorage.setItem(PRIMARY_LEADS_KEY, JSON.stringify(trimmed));
+    } catch (_) {
+      pruneLegacyStorageKeys();
+      try {
+        const minimal = leads.map(l => ({
+          id: l.id,
+          name: l.name,
+          phone: l.phone,
+          status: l.status,
+          assignedTo: l.assignedTo,
+          assignedStaffId: l.assignedStaffId,
+          branch: l.branch,
+          nextFollowUpDate: l.nextFollowUpDate,
+          createdDate: l.createdDate,
+          createdAt: l.createdAt
+        }));
+        localStorage.setItem(PRIMARY_LEADS_KEY, JSON.stringify(minimal));
+      } catch (e2) {}
+    }
+
+    // 3. Persist metadata counter to localStorage
+    localStorage.setItem(META_KEY, JSON.stringify({
+      count: leads.length,
+      timestamp: Date.now()
+    }));
+  } catch (err) {
+    pruneLegacyStorageKeys();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushPendingLeadsSave);
+  window.addEventListener('pagehide', flushPendingLeadsSave);
+}
+
+/**
+ * Debounced, safe persistence of CRM leads state.
+ * Never blocks the UI thread on mobile or during rapid edits.
+ */
+export function debounceSaveLeads(leads: Lead[], delayMs: number = 1500): void {
+  pendingLeadsToSave = leads;
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+  }
+  saveDebounceTimer = setTimeout(() => {
+    saveDebounceTimer = null;
+    flushPendingLeadsSave();
+  }, delayMs);
+}
+
+/**
+ * Synchronously load cached leads from localStorage on app boot.
+ */
+export function getInitialStoredLeads(): Lead[] | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const saved = localStorage.getItem(PRIMARY_LEADS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as Lead[];
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+/** Preserve legacy device-only data before the first cloud replacement. Never upload
+ * or merge this recovery copy automatically: old assignments may be obsolete. */
+export async function preserveLegacyCrmCache(): Promise<boolean> {
+  try {
+    const db = await openCrmIdb();
+    if (!db) return false;
+    const legacy: Record<string, string> = {};
+    for (const key of [PRIMARY_LEADS_KEY, 'boss_crm_bookings_v1', 'boss_crm_bookings_v2', 'boss_crm_followups_v1', 'growmore_site_visit_records_v1', 'growmore_followup_records_v1', 'boss_crm_scheduled_reminders', 'boss_crm_pipeline_stages_v2']) {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) legacy[key] = raw;
+    }
+    return await new Promise<boolean>(resolve => {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const request = store.get('recovery_before_cloud_authority_v1');
+      request.onsuccess = () => {
+        if (!request.result) store.put({ capturedAt: new Date().toISOString(), legacy }, 'recovery_before_cloud_authority_v1');
+      };
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = tx.onabort = () => { db.close(); resolve(false); };
+    });
+  } catch { return false; }
+}

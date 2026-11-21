@@ -1,0 +1,14 @@
+{
+  "date": "2026-10-31",
+  "method": "Temporary read-only harness rendering the actual DashboardPage with the actual cloudLeadStore and live Firestore records; independent browser tabs; same emp_1 account context",
+  "desktopViewportWidth": 1274,
+  "mobileViewportWidth": 384,
+  "desktop": "READ ONLY — same account emp_1 — synced — 3104 cloud records — Prospect 15 — Ringing 2",
+  "mobile": "READ ONLY — same account emp_1 — synced — 3104 cloud records — Prospect 15 — Ringing 2",
+  "match": true,
+  "fullAppLoginScreen": "Verified rendered successfully",
+  "productionWritesPerformed": 0,
+  "physicalPhoneTest": false,
+  "authenticatedFullAppMutationTest": false,
+  "temporaryHarnessRemoved": true
+}
