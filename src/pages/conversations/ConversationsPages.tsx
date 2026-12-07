@@ -11,7 +11,7 @@ import { isDateExceeded, parseDateSafe } from '../../utils/dateUtils';
 import { buildWhatsAppUrl, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../../utils/phonePrivacy';
 import { getRealCrmLeads } from '../leads/LeadsPages';
-import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState } from '../../services/crmMetricsService';
+import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState, completePriorPendingFollowUps } from '../../services/crmMetricsService';
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 
@@ -3191,6 +3191,14 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
     if (targetLead && onUpdateLead) {
       const existingHistory = Array.isArray(targetLead.followUpHistory) ? targetLead.followUpHistory : [];
       const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
+      const isRescheduling = newStatus === 'Pending' || newStatus === 'Rescheduled';
+
+      const cleanedHistory = isRescheduling
+        ? completePriorPendingFollowUps(existingHistory, {
+            isSiteVisitCategory: String(record.type || '').toLowerCase() === 'site visit',
+            completedAt: nowStr,
+          })
+        : existingHistory;
 
       const newFupEntry: any = {
         id: `fup_${Date.now()}`,
@@ -3200,7 +3208,8 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : {}),
         rawDate: extraProps?.rawDate || record.rawDate || new Date().toISOString(),
         notes: extraProps?.notes || record.notes || actionTitle,
-        type: record.type || 'Call'
+        type: record.type || 'Call',
+        ...(isRescheduling ? { rescheduledFromExisting: true } : {}),
       };
 
       const rawDateVal = extraProps?.rawDate || (resolvedNextFollowUpDate ? targetLead.rawDate : '');
@@ -3209,6 +3218,13 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         status: resolvedLeadStatus,
         ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : {}),
         ...(rawDateVal ? { rawDate: rawDateVal } : {}),
+        ...(isRescheduling ? {
+          lastFollowUp: {
+            ...(targetLead.lastFollowUp || {}),
+            ...newFupEntry,
+            rescheduled: true,
+          } as any
+        } : {}),
         ...(newStatus === 'Conducted' || newStatus === 'Completed' ? {
           lastFollowUp: {
             ...(targetLead.lastFollowUp || {}),
@@ -3219,7 +3235,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
             ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : { nextFollowUpDate: undefined })
           } as any
         } : {}),
-        followUpHistory: [newFupEntry, ...existingHistory],
+        followUpHistory: [newFupEntry, ...cleanedHistory],
         changeLogs: [newLog, ...existingLogs]
       };
       if (!resolvedNextFollowUpDate) {

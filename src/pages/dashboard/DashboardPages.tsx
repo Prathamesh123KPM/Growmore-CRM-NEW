@@ -42,7 +42,8 @@ import {
   getUntouchedLeadsMetric,
   getTotalLeadsMetric,
   getBookingsWonMetric,
-  getSiteVisitsMetric
+  getSiteVisitsMetric,
+  resolveDashboardAgendaFollowup
 } from '../../services/crmMetricsService';
 
 import { isScheduledForTargetDate, isScheduledForToday, isDateExceeded, parseDateSafe, isDateInFuture, isDateTodayOrFuture, getDaysDifferenceFromToday, formatDateHeading, isLeadTodayOrLast24Hours, isLeadToday, isLeadYesterdayOnwards } from '../../utils/dateUtils';
@@ -781,41 +782,10 @@ export function DashboardPage({
     sourceLeads.forEach(l => {
       if (!l || seenLeadIds.has(l.id) || isBookedLead(l) || !isLeadAllowedInSchedule(l)) return;
 
-      // 1. Check if lead has nextFollowUpDate scheduled for TARGET DATE
-      let scheduledTime: string | null = null;
-      let execName = l.assignedTo || currentExecName;
-
-      if (l.nextFollowUpDate && isScheduledForTargetDate(l.nextFollowUpDate, agendaTargetDate)) {
-        scheduledTime = l.nextFollowUpDate;
-      }
-
-      // 2. Check in followUpHistory for upcoming pending followups scheduled for TARGET DATE
-      if (!scheduledTime && l.followUpHistory && Array.isArray(l.followUpHistory)) {
-        const pendingFup = l.followUpHistory.find((f: any) => {
-          const dt = f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp || f.date;
-          const isPending = f.status !== 'Conducted' && f.status !== 'Completed' && f.status !== 'Did Not Respond' && f.status !== 'Cancelled';
-          return dt && isScheduledForTargetDate(dt, agendaTargetDate) && isPending;
-        });
-
-        if (pendingFup) {
-          scheduledTime = pendingFup.nextFollowUpDate || pendingFup.scheduledTime || pendingFup.date || 'Scheduled';
-          execName = pendingFup.assignedTo || pendingFup.user || pendingFup.staffOrLocation || execName;
-        }
-      }
-
-      // 3. Check in lastFollowUp (only if lead still has a pending nextFollowUpDate and lastFollowUp isn't already conducted/resolved)
-      if (!scheduledTime && l.lastFollowUp && l.nextFollowUpDate) {
-        const lastFuStatus = String((l.lastFollowUp as any).status || '').toLowerCase();
-        const isLastFuResolved = Boolean((l.lastFollowUp as any).resolved) || ['conducted', 'completed', 'cancelled', 'lost', 'unqualified', 'did not respond'].includes(lastFuStatus);
-        if (!isLastFuResolved) {
-          const dt = (l.lastFollowUp as any).nextFollowUpDate || (l.lastFollowUp as any).scheduledTime;
-          if (dt && isScheduledForTargetDate(dt, agendaTargetDate)) {
-            scheduledTime = dt;
-          }
-        }
-      }
-
-      if (scheduledTime) {
+      const resolved = resolveDashboardAgendaFollowup(l, agendaTargetDate);
+      if (resolved) {
+        const scheduledTime = resolved.scheduledTime;
+        const execName = resolved.execName || l.assignedTo || currentExecName;
         seenLeadIds.add(l.id);
         const displayId = formatLeadId(l);
         const isExceeded = isDateExceeded(scheduledTime);
@@ -992,6 +962,8 @@ export function DashboardPage({
     // 1. Scan sourceLeads for future site visits & followups
     sourceLeads.forEach(l => {
       if (!l || isBookedLead(l) || !isLeadAllowedInSchedule(l)) return;
+      const lStLower = String(l.status || '').toLowerCase().trim();
+      if (['lost', 'unqualified', 'not interested', 'deal closed', 'won', 'booked', 'booking done', 'bookings done', 'deal cancel', 'deal cancelled', 'cancelled', 'did not respond'].includes(lStLower)) return;
 
       const svDateStr =
         l.siteVisitScheduledAt ||
@@ -1031,8 +1003,10 @@ export function DashboardPage({
       // Check future followups
       const fupDateStr = l.nextFollowUpDate ||
         l.followUpHistory?.find((f: any) => {
-          const dt = f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp || f.date;
-          const isPending = f.status !== 'Conducted' && f.status !== 'Completed' && f.status !== 'Cancelled';
+          if (!f || f.resolved || f.completed || f.cancelled || String(f.type || '').toLowerCase() === 'site visit') return false;
+          const dt = f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp;
+          const fSt = String(f.status || '').toLowerCase().trim();
+          const isPending = !['conducted', 'completed', 'cancelled', 'did not respond', 'lost', 'unqualified', 'not interested'].includes(fSt);
           return dt && isDateTodayOrFuture(dt) && isPending;
         })?.nextFollowUpDate;
 

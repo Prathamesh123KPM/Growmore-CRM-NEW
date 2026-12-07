@@ -3,6 +3,7 @@ import { Calendar, ChevronLeft, ChevronRight, X, Clock, Check, Sparkles } from '
 import { Lead, Staff } from '../types';
 import { isBookedLead } from '../leadRouting';
 import { getCombinedSiteVisits } from '../pages/conversations/ConversationsPages';
+import { resolveDashboardAgendaFollowup } from '../services/crmMetricsService';
 import { isScheduledForTargetDate } from '../utils/dateUtils';
 import { formatDateOnly } from '../utils/formatUtils';
 
@@ -98,32 +99,8 @@ export function computeDateActivity(
 
     if (!isLeadAssigned) return;
 
-    let scheduledTime: string | null = null;
-
-    if (l.nextFollowUpDate && isScheduledForTargetDate(l.nextFollowUpDate, targetDate)) {
-      scheduledTime = l.nextFollowUpDate;
-    }
-
-    if (!scheduledTime && l.followUpHistory && Array.isArray(l.followUpHistory)) {
-      const pendingFup = l.followUpHistory.find((f: any) => {
-        const dt = f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp || f.date;
-        const isPending = f.status !== 'Conducted' && f.status !== 'Completed' && f.status !== 'Did Not Respond' && f.status !== 'Cancelled';
-        return dt && isScheduledForTargetDate(dt, targetDate) && isPending;
-      });
-
-      if (pendingFup) {
-        scheduledTime = pendingFup.nextFollowUpDate || pendingFup.scheduledTime || pendingFup.date || 'Scheduled';
-      }
-    }
-
-    if (!scheduledTime && l.lastFollowUp) {
-      const dt = (l.lastFollowUp as any).nextFollowUpDate || (l.lastFollowUp as any).scheduledTime;
-      if (dt && isScheduledForTargetDate(dt, targetDate)) {
-        scheduledTime = dt;
-      }
-    }
-
-    if (scheduledTime) {
+    const resolvedFup = resolveDashboardAgendaFollowup(l, targetDate);
+    if (resolvedFup) {
       seenLeadIds.add(l.id);
       followupCount++;
     }

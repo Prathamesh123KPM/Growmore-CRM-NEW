@@ -1461,3 +1461,163 @@ export function getSharedCrmMetrics(leads: any[], options?: MetricScopeOptions) 
     }
   };
 }
+
+const DASHBOARD_AGENDA_TERMINAL_STAGES = new Set([
+  'lost',
+  'unqualified',
+  'not interested',
+  'deal closed',
+  'won',
+  'booked',
+  'booking done',
+  'bookings done',
+  'deal cancel',
+  'deal cancelled',
+  'cancelled',
+  'did not respond',
+]);
+
+const DONE_FOLLOWUP_ITEM_STATUSES = new Set([
+  'completed',
+  'conducted',
+  'cancelled',
+  'lost',
+  'unqualified',
+  'did not respond',
+  'booked',
+  'not interested',
+  'call completed & stage changed',
+]);
+
+/**
+ * Returns true if the lead already had a prior follow-up scheduled/recorded
+ * (non-Site Visit), used to mark rescheduled follow-ups cleanly.
+ */
+export function hasPriorFollowUpActivity(lead: any): boolean {
+  if (!lead) return false;
+  if (lead.nextFollowUpDate && String(lead.nextFollowUpDate).trim()) return true;
+  if (lead.lastFollowUp) return true;
+  if (Array.isArray(lead.followUpHistory)) {
+    return lead.followUpHistory.some((f: any) => {
+      if (!f) return false;
+      const t = String(f.type || '').toLowerCase();
+      if (t === 'site visit') return false;
+      return Boolean(f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp || ['pending', 'scheduled', 'upcoming', 'rescheduled', 'missed'].includes(String(f.status || '').toLowerCase().trim()));
+    });
+  }
+  const st = String(lead.status || '').toLowerCase().trim();
+  return st === 'follow-up' || st === 'follow up' || st === 'followup' || st === 'followup scheduled' || st === 'missed followup';
+}
+
+/**
+ * Marks any prior uncompleted follow-up entries in `followUpHistory` as Completed & resolved
+ * when a follow-up is rescheduled/updated so old entries never linger on Dashboard Today's Agenda.
+ */
+export function completePriorPendingFollowUps(
+  history: any[] | undefined,
+  options?: { isSiteVisitCategory?: boolean; completedAt?: string }
+): any[] {
+  if (!Array.isArray(history) || history.length === 0) return [];
+  const completedAt = options?.completedAt || formatDate(new Date());
+  const matchSiteVisit = Boolean(options?.isSiteVisitCategory);
+
+  return history.map((item: any) => {
+    if (!item) return item;
+    const itemType = String(item.type || '').toLowerCase();
+    const isItemSiteVisit = itemType === 'site visit';
+    if (isItemSiteVisit !== matchSiteVisit) return item;
+
+    const st = String(item.status || '').toLowerCase().trim();
+    const isAlreadyDone = Boolean(item.resolved || item.completed || item.cancelled) || DONE_FOLLOWUP_ITEM_STATUSES.has(st);
+    if (isAlreadyDone) return item;
+
+    return {
+      ...item,
+      status: 'Completed',
+      completed: true,
+      resolved: true,
+      isMissed: false,
+      completedAt,
+    };
+  });
+}
+
+/**
+ * Resolves whether a lead should appear in Dashboard Agenda -> Followups for `targetDate`.
+ * - Excludes booked and terminal-stage leads (`Lost`, `Unqualified`, `Not interested`, etc.).
+ * - Never falls back to stale `followUpHistory` entries when `nextFollowUpDate` already points elsewhere.
+ * - Excludes leads whose follow-up was rescheduled when viewing Today's Agenda so they are tracked
+ *   only in the Followups tab (`?view=conversations/followups`).
+ */
+export function resolveDashboardAgendaFollowup(
+  lead: any,
+  targetDate: Date,
+  now: Date = new Date()
+): { scheduledTime: string; execName?: string } | null {
+  if (!lead || isLeadBooked(lead)) return null;
+
+  const stLower = String(lead.status || '').toLowerCase().trim();
+  if (DASHBOARD_AGENDA_TERMINAL_STAGES.has(stLower)) return null;
+
+  const isTargetToday =
+    targetDate.getFullYear() === now.getFullYear() &&
+    targetDate.getMonth() === now.getMonth() &&
+    targetDate.getDate() === now.getDate();
+
+  const lastFu = lead.lastFollowUp as any;
+  const activeHistoryEntry = Array.isArray(lead.followUpHistory)
+    ? lead.followUpHistory.find((f: any) => {
+        if (!f) return false;
+        const t = String(f.type || '').toLowerCase();
+        if (t === 'site visit') return false;
+        if (f.resolved || f.completed || f.cancelled) return false;
+        const fSt = String(f.status || '').toLowerCase().trim();
+        if (DONE_FOLLOWUP_ITEM_STATUSES.has(fSt)) return false;
+        return ['pending', 'scheduled', 'upcoming', 'rescheduled', 'missed', ''].includes(fSt);
+      })
+    : undefined;
+
+  const isRescheduledFollowup = Boolean(lastFu?.rescheduled || activeHistoryEntry?.rescheduledFromExisting);
+  if (isTargetToday && isRescheduledFollowup) {
+    return null;
+  }
+
+  // 1. Primary source of truth: top-level nextFollowUpDate
+  if (lead.nextFollowUpDate && String(lead.nextFollowUpDate).trim() && lead.nextFollowUpDate !== 'undefined') {
+    if (isScheduledForTargetDate(lead.nextFollowUpDate, targetDate)) {
+      return {
+        scheduledTime: String(lead.nextFollowUpDate),
+        execName: lastFu?.assignedTo || lastFu?.user || lead.assignedTo,
+      };
+    }
+    // nextFollowUpDate explicitly points to a different day (e.g., rescheduled to future): do not fall back to older history
+    return null;
+  }
+
+  // 2. Active scheduled entry in followUpHistory (explicit schedule timestamp only, never creation `.date` alone)
+  if (activeHistoryEntry) {
+    const dt = activeHistoryEntry.nextFollowUpDate || activeHistoryEntry.scheduledTime || activeHistoryEntry.targetTimestamp;
+    if (dt && isScheduledForTargetDate(dt, targetDate)) {
+      return {
+        scheduledTime: String(activeHistoryEntry.nextFollowUpDate || activeHistoryEntry.scheduledTime || dt),
+        execName: activeHistoryEntry.assignedTo || activeHistoryEntry.user || activeHistoryEntry.staffOrLocation || lead.assignedTo,
+      };
+    }
+  }
+
+  // 3. Fallback to unresolved lastFollowUp with an explicit schedule date
+  if (lastFu && !lastFu.resolved && !lastFu.completed && !lastFu.cancelled) {
+    const lfSt = String(lastFu.status || '').toLowerCase().trim();
+    if (!DONE_FOLLOWUP_ITEM_STATUSES.has(lfSt)) {
+      const dt = lastFu.nextFollowUpDate || lastFu.scheduledTime || lastFu.targetTimestamp;
+      if (dt && isScheduledForTargetDate(dt, targetDate)) {
+        return {
+          scheduledTime: String(dt),
+          execName: lastFu.assignedTo || lastFu.user || lead.assignedTo,
+        };
+      }
+    }
+  }
+
+  return null;
+}

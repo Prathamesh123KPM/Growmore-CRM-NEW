@@ -6,6 +6,7 @@ import { PRIMARY_LEADS_KEY, saveLeadsToIdb } from '../../utils/crmStorage';
 import { syncLeadToFirebase } from '../../firebaseSync';
 import { formatDate, formatTimeOnly } from '../../utils/formatUtils';
 import { isDateExceeded } from '../../utils/dateUtils';
+import { completePriorPendingFollowUps, hasPriorFollowUpActivity } from '../../services/crmMetricsService';
 
 export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
   direction: 'Inbound' | 'Outbound';
@@ -46,10 +47,23 @@ export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
       }
 
       const existingFollowups = targetLead.followUpHistory || [];
-      targetLead.followUpHistory = [newLog, ...existingFollowups];
-
       const isSiteVisit = callDetails.outcome === 'Site Visit Scheduled';
+      const nowStr = formatDate(new Date());
+      const wasAlreadyFollowUp = !isSiteVisit && hasPriorFollowUpActivity(targetLead);
+
       if (callDetails.nextFollowupDate) {
+        const cleanedHistory = completePriorPendingFollowUps(existingFollowups, {
+          isSiteVisitCategory: isSiteVisit,
+          completedAt: nowStr,
+        });
+        const scheduledLog = {
+          ...newLog,
+          nextFollowUpDate: callDetails.nextFollowupDate,
+          outcome: callDetails.outcome,
+          status: isSiteVisit ? 'Scheduled' : 'Scheduled',
+          ...(wasAlreadyFollowUp ? { rescheduledFromExisting: true } : {}),
+        };
+        targetLead.followUpHistory = [scheduledLog, ...cleanedHistory];
         targetLead.nextFollowUpDate = callDetails.nextFollowupDate;
         if (isSiteVisit) {
           targetLead.status = 'Visit Scheduled';
@@ -58,8 +72,13 @@ export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
         } else {
           targetLead.status = 'Followup Scheduled';
           targetLead.stage = 'Followup Scheduled';
+          targetLead.lastFollowUp = {
+            ...scheduledLog,
+            ...(wasAlreadyFollowUp ? { rescheduled: true } : {}),
+          } as any;
         }
       } else {
+        targetLead.followUpHistory = [{ ...newLog, resolved: true }, ...existingFollowups];
         if (isSiteVisit) {
           targetLead.status = 'Visit Scheduled';
           targetLead.stage = 'Visit Scheduled';

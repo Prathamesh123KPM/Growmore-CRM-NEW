@@ -83,7 +83,7 @@ import { syncCampaignAssignmentsToFirebase } from '../firebaseSync';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip, isValidLeadName, stripHtml, formatBudgetDisplay, is99AcresLead, isMetaLead, isCustomAddedLead, getLeadChannel } from '../utils/formatUtils';
 import { isDateExceeded, isLeadTodayOrLast24Hours, isLeadTodayOrYesterday, isLeadToday, isLeadYesterday, isLeadTodayOnwards, isLeadYesterdayOnwards, parseLeadArrivalDate, parseDateSafe, isLeadReceivedLast24Hours, isLeadWorkedOnOrContacted, isLeadNewEnquiry24h, isLeadPrevious, isLeadInDateRange } from '../utils/dateUtils';
 import { getLeadArrivalBucketIST, sanitizeLeadInsertTimestamps } from '../utils/metaTimestampUtils';
-import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollowup, resolveMissedLeadState, isLeadSiteVisitConducted } from '../services/crmMetricsService';
+import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollowup, resolveMissedLeadState, isLeadSiteVisitConducted, completePriorPendingFollowUps, hasPriorFollowUpActivity } from '../services/crmMetricsService';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../utils/navigationHistory';
 import { getBranchChipClasses } from '../utils/branchTokens';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, PipelineStageConfig } from '../services/pipelineStagesService';
@@ -4553,14 +4553,16 @@ export default function LeadsView({
       return;
     }
 
-    // Detect existing active scheduled follow-up of the same category (allow both Follow-up AND Site Visit)
+    // Detect existing active scheduled follow-up of the same category (keep strict lock for Site Visits; allow rescheduling Follow-ups cleanly)
     const existingActive = detectActiveScheduledFollowUp(followUpLead);
     const isExistingSiteVisit = existingActive.type.toLowerCase().includes('visit');
     const isNewSiteVisit = followUpType === 'Site Visit';
-    if (existingActive.isScheduled && isExistingSiteVisit === isNewSiteVisit) {
-      alert(`A ${isNewSiteVisit ? 'Site Visit' : 'follow-up'} (${existingActive.type}) is already scheduled for ${followUpLead.name} on ${existingActive.dateTime}. Please complete or cancel the existing ${isNewSiteVisit ? 'site visit' : 'follow-up'} before scheduling a new one.`);
+    if (existingActive.isScheduled && isNewSiteVisit && isExistingSiteVisit) {
+      alert(`A Site Visit (${existingActive.type}) is already scheduled for ${followUpLead.name} on ${existingActive.dateTime}. Please complete or cancel the existing site visit before scheduling a new one.`);
       return;
     }
+
+    const wasAlreadyFollowUpLead = !isNewSiteVisit && hasPriorFollowUpActivity(followUpLead);
 
     if (!followUpNotes.trim()) {
       alert('Follow-up notes are compulsory. Please enter discussion notes or call objective before scheduling.');
@@ -4599,7 +4601,7 @@ export default function LeadsView({
       } catch (e) { }
     }
 
-    const newFollowUp: FollowUpItem & { targetTimestamp?: number; user?: string; assignedTo?: string; initiatedBy?: string; activityOwner?: string; conductedBy?: string; siteVisitConfirmation?: string } = {
+    const newFollowUp: FollowUpItem & { targetTimestamp?: number; user?: string; assignedTo?: string; initiatedBy?: string; activityOwner?: string; conductedBy?: string; siteVisitConfirmation?: string; rescheduledFromExisting?: boolean } = {
       id: `fup_${Date.now()}`,
       type: (followUpType as FollowUpType) || 'Call',
       date: nowFormatted,
@@ -4612,14 +4614,19 @@ export default function LeadsView({
       conductedBy: currentUser.name,
       siteVisitConfirmation: followUpType === 'Site Visit' ? siteVisitConfirmation : undefined,
       status: 'Scheduled',
-      targetTimestamp: targetTs
+      targetTimestamp: targetTs,
+      ...(wasAlreadyFollowUpLead ? { rescheduledFromExisting: true } : {}),
     };
 
-    const updatedFollowUpHistory = [newFollowUp, ...(followUpLead.followUpHistory || [])];
+    const cleanedPriorHistory = completePriorPendingFollowUps(followUpLead.followUpHistory, {
+      isSiteVisitCategory: isNewSiteVisit,
+      completedAt: nowFormatted,
+    });
+    const updatedFollowUpHistory = [newFollowUp, ...cleanedPriorHistory];
 
     const logDetails = followUpType === 'Site Visit'
       ? `🏢 Site Visit Scheduled (${siteVisitConfirmation}) for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`
-      : `${typeIcons[followUpType] || followUpType} follow-up scheduled for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`;
+      : `${typeIcons[followUpType] || followUpType} ${wasAlreadyFollowUpLead ? 'follow-up rescheduled' : 'follow-up scheduled'} for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`;
 
     const resolvedStatus = (followUpType === 'Site Visit'
       ? resolveConfiguredStageName('Visit Scheduled', pipelineStages)
@@ -4630,7 +4637,10 @@ export default function LeadsView({
       status: resolvedStatus,
       stage: resolvedStatus,
       projectInterested: followUpProject || followUpLead.projectInterested,
-      lastFollowUp: newFollowUp,
+      lastFollowUp: {
+        ...newFollowUp,
+        ...(wasAlreadyFollowUpLead ? { rescheduled: true } : {}),
+      } as any,
       nextFollowUpDate: scheduledDateTimeStr,
       siteVisitScheduledAt: followUpType === 'Site Visit' ? scheduledDateTimeStr : followUpLead.siteVisitScheduledAt,
       followUpHistory: updatedFollowUpHistory,
@@ -4639,7 +4649,7 @@ export default function LeadsView({
         timestamp: nowFormatted,
         user: currentUser.name,
         role: currentUser.role,
-        action: followUpType === 'Site Visit' ? 'Site Visit Scheduled' : 'Followup Scheduled',
+        action: followUpType === 'Site Visit' ? 'Site Visit Scheduled' : (wasAlreadyFollowUpLead ? 'Follow-up Rescheduled' : 'Followup Scheduled'),
         details: `${logDetails}${followUpProject ? ` • Project: ${followUpProject}` : ''}`
       }, ...(followUpLead.changeLogs || [])]
     };
@@ -8030,7 +8040,10 @@ export default function LeadsView({
                           A <strong>{existingActive.type}</strong> is already scheduled for <strong>{existingActive.dateTime}</strong>{existingActive.notes ? ` (Notes: "${existingActive.notes}")` : ''}.
                         </p>
                         <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 font-medium">
-                          <strong>Note:</strong> To schedule a new follow-up, mark the current one completed or update it below.
+                          <strong>Note:</strong>{' '}
+                          {followUpType === 'Site Visit'
+                            ? 'To schedule a new site visit, mark the current one completed or cancel it first.'
+                            : 'Scheduling a new follow-up date below will automatically complete the current follow-up, remove it from Dashboard Today Agenda, and track it in the Followups tab.'}
                         </div>
                         <div className="flex items-center gap-2 pt-1">
                           <button
@@ -8298,20 +8311,22 @@ export default function LeadsView({
                 </button>
                 {(() => {
                   const existingActive = detectActiveScheduledFollowUp(followUpLead);
-                  const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
+                  const isSiteVisitMode = followUpType === 'Site Visit';
+                  const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === isSiteVisitMode);
+                  const isSiteVisitLocked = isSiteVisitMode && sameCategoryActive;
                   return (
                     <button
                       type="submit"
-                      disabled={sameCategoryActive}
-                      title={sameCategoryActive ? 'Complete or cancel the existing scheduled item before adding a new one' : undefined}
+                      disabled={isSiteVisitLocked}
+                      title={isSiteVisitLocked ? 'Complete or cancel the existing scheduled site visit before adding a new one' : undefined}
                       className={`px-6 py-2.5 rounded-xl font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 ${
-                        sameCategoryActive
+                        isSiteVisitLocked
                           ? 'bg-slate-300 text-slate-500 cursor-not-allowed border border-slate-300'
                           : 'bg-[#6b52d1] hover:bg-[#583fc0] text-white cursor-pointer'
                       }`}
                     >
                       <Check className="w-4 h-4" />
-                      {sameCategoryActive ? (followUpType === 'Site Visit' ? 'Site Visit Already Scheduled' : 'Follow-up Already Scheduled') : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
+                      {isSiteVisitLocked ? 'Site Visit Already Scheduled' : isSiteVisitMode ? 'Schedule Site Visit' : (sameCategoryActive ? 'Reschedule Followup' : 'Schedule Followup')}
                     </button>
                   );
                 })()}
@@ -12978,7 +12993,10 @@ export default function LeadsView({
                         A <strong>{existingActive.type}</strong> is already scheduled for <strong>{existingActive.dateTime}</strong>{existingActive.notes ? ` (Notes: "${existingActive.notes}")` : ''}.
                       </p>
                       <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 font-medium">
-                        <strong>Note:</strong> To schedule a new follow-up, mark the current one completed or update it below.
+                        <strong>Note:</strong>{' '}
+                        {followUpType === 'Site Visit'
+                          ? 'To schedule a new site visit, mark the current one completed or cancel it first.'
+                          : 'Scheduling a new follow-up date below will automatically complete the current follow-up, remove it from Dashboard Today Agenda, and track it in the Followups tab.'}
                       </div>
                       <div className="flex items-center gap-2 pt-1">
                         <button
@@ -13246,20 +13264,22 @@ export default function LeadsView({
               </button>
               {(() => {
                 const existingActive = detectActiveScheduledFollowUp(followUpLead);
-                const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
+                const isSiteVisitMode = followUpType === 'Site Visit';
+                const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === isSiteVisitMode);
+                const isSiteVisitLocked = isSiteVisitMode && sameCategoryActive;
                 return (
                   <button
                     type="submit"
-                    disabled={sameCategoryActive}
-                    title={sameCategoryActive ? 'Complete or cancel the existing scheduled item before adding a new one' : undefined}
+                    disabled={isSiteVisitLocked}
+                    title={isSiteVisitLocked ? 'Complete or cancel the existing scheduled site visit before adding a new one' : undefined}
                     className={`px-6 py-2.5 rounded-xl font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 ${
-                      sameCategoryActive
+                      isSiteVisitLocked
                         ? 'bg-slate-300 text-slate-500 cursor-not-allowed border border-slate-300'
                         : 'bg-[#6b52d1] hover:bg-[#583fc0] text-white cursor-pointer'
                     }`}
                   >
                     <Check className="w-4 h-4" />
-                    {sameCategoryActive ? (followUpType === 'Site Visit' ? 'Site Visit Already Scheduled' : 'Follow-up Already Scheduled') : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
+                    {isSiteVisitLocked ? 'Site Visit Already Scheduled' : isSiteVisitMode ? 'Schedule Site Visit' : (sameCategoryActive ? 'Reschedule Followup' : 'Schedule Followup')}
                   </button>
                 );
               })()}
