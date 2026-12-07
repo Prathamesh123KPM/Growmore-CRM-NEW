@@ -825,8 +825,28 @@ export default function LeadsView({
     }
   });
 
-  // System Booking Date & Time Filter States (Default: Today's Leads)
-  const [bookingDateFilter, setBookingDateFilter] = useState<string>('Today');
+  // System Booking Date & Time Filter States (Default: Today's Leads unless navigated via stage/filter URL params)
+  const [bookingDateFilter, setBookingDateFilter] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const view = (params.get('view') || '').toLowerCase();
+      if (
+        params.get('stage') ||
+        params.get('status') ||
+        params.get('pipe') ||
+        params.get('filter') ||
+        params.get('leadId') ||
+        params.get('assignedTo') ||
+        params.get('duplicate') ||
+        params.get('duplicates') ||
+        view.startsWith('leads/stage-') ||
+        ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned'].includes(view)
+      ) {
+        return 'All';
+      }
+    } catch (e) {}
+    return 'Today';
+  });
   const [bookingCustomDate, setBookingCustomDate] = useState<string>('');
   const [bookingCustomStartDate, setBookingCustomStartDate] = useState<string>('');
   const [bookingCustomEndDate, setBookingCustomEndDate] = useState<string>('');
@@ -1071,16 +1091,18 @@ export default function LeadsView({
       }
 
       const assignedToParam = params.get('assignedTo');
-      const stageParam = params.get('stage');
+      const stageParam = params.get('stage') || params.get('status');
 
       if (assignedToParam) {
         setStaffFilter(assignedToParam);
+        setBookingDateFilter('All');
       }
 
       if (stageParam) {
         const mappedStage = stageParam === 'SV Done' ? 'Visit done' : stageParam;
         setStatusFilter(mappedStage);
         setActiveSidebarFilter(`pipe_${mappedStage}`);
+        setBookingDateFilter('All');
       } else if (viewParam.startsWith('leads/stage-') || ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned'].includes(viewParam.toLowerCase())) {
         const stageRaw = viewParam.replace('leads/stage-', '').replace('leads/', '');
         const stageMap: Record<string, string> = {
@@ -1094,14 +1116,18 @@ export default function LeadsView({
         const mapped = stageMap[stageRaw.toLowerCase()] || (stageRaw.charAt(0).toUpperCase() + stageRaw.slice(1));
         setStatusFilter(mapped);
         setActiveSidebarFilter(`pipe_${mapped}`);
+        setBookingDateFilter('All');
       } else if (pipe) {
         const formattedPipe = pipe.charAt(0).toUpperCase() + pipe.slice(1);
         setActiveSidebarFilter(`pipe_${formattedPipe}`);
         setStatusFilter(formattedPipe);
+        setBookingDateFilter('All');
       } else if (filter) {
         setActiveSidebarFilter(filter);
+        setBookingDateFilter('All');
       } else if (custom) {
         setActiveSidebarFilter(`custom_${custom}`);
+        setBookingDateFilter('All');
       }
     };
     syncUrlFilters();
