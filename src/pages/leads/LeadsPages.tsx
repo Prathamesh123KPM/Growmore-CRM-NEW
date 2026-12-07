@@ -2360,12 +2360,12 @@ export function DuplicateLeadsPage({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10.5px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                      <th className="py-3 px-4">Lead ID / Group</th>
-                      <th className="py-3 px-4">Customer & Contact</th>
-                      <th className="py-3 px-4">Assigned To</th>
-                      <th className="py-3 px-4">Project & Source</th>
-                      <th className="py-3 px-4">Stage (Update to Clear)</th>
-                      <th className="py-3 px-4 text-right">Follow-up / Site Visit / Actions</th>
+                      <th className="py-3 px-3">Lead ID / Group</th>
+                      <th className="py-3 px-3">Customer & Contact</th>
+                      <th className="py-3 px-3">Assigned To</th>
+                      <th className="py-3 px-3">Project & Source</th>
+                      <th className="py-3 px-3">Stage (Update to Clear)</th>
+                      <th className="py-3 px-3 text-right">Follow-up / Site Visit / Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -2380,11 +2380,13 @@ export function DuplicateLeadsPage({
                       return (
                         <tr
                           key={uid}
-                          className={`transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/40 ${
+                          onClick={() => handleOpenInFullLeads(uid)}
+                          className={`transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/40 cursor-pointer ${
                             isTargetMatch ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''
                           }`}
+                          title={`Click to open full Lead Details for ${record.name}`}
                         >
-                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                          <td className="py-3 px-3 align-top whitespace-nowrap">
                             <div className="flex flex-col gap-1">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-mono font-black text-xs text-[#00AFD1] bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 rounded-md">
@@ -2419,9 +2421,12 @@ export function DuplicateLeadsPage({
                             <div className="space-y-1">
                               <button
                                 type="button"
-                                onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
-                                className="font-black text-slate-900 dark:text-slate-100 hover:text-[#6b52d1] text-left cursor-pointer block truncate max-w-[200px]"
-                                title="View complete intake history & timeline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenInFullLeads(uid);
+                                }}
+                                className="font-black text-slate-900 dark:text-slate-100 hover:text-[#6b52d1] text-left cursor-pointer block truncate max-w-[180px]"
+                                title={`Open Lead Details for ${record.name}`}
                               >
                                 {record.name}
                               </button>
@@ -2429,6 +2434,7 @@ export function DuplicateLeadsPage({
                                 <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">{record.phone}</span>
                                 <a
                                   href={`tel:${record.phone}`}
+                                  onClick={(e) => e.stopPropagation()}
                                   className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors shrink-0"
                                   title={`Call ${record.phone}`}
                                 >
@@ -2436,13 +2442,16 @@ export function DuplicateLeadsPage({
                                 </a>
                                 <button
                                   type="button"
-                                  onClick={() => openWhatsAppSelection({
-                                    phone: record.phone,
-                                    leadName: record.name,
-                                    staffOrLocation: currentUser,
-                                    leadProject: record.project,
-                                    leadId: uid,
-                                  })}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openWhatsAppSelection({
+                                      phone: record.phone,
+                                      leadName: record.name,
+                                      staffOrLocation: currentUser,
+                                      leadProject: record.project,
+                                      leadId: uid,
+                                    });
+                                  }}
                                   className="p-1 rounded-md bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer shrink-0"
                                   title="Send WhatsApp"
                                 >
@@ -2468,9 +2477,10 @@ export function DuplicateLeadsPage({
                             </div>
                           </td>
 
-                          <td className="py-3 px-3 align-top whitespace-nowrap">
+                          <td className="py-3 px-3 align-top whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <select
                               value={currentStage}
+                              onClick={(e) => e.stopPropagation()}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 if (val === '__custom_stage__') {
@@ -2480,7 +2490,7 @@ export function DuplicateLeadsPage({
                                   handleReengagedStageChange(lead, val);
                                 }
                               }}
-                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2.5 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[160px]"
+                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[145px]"
                               title="Update stage to move lead out of Re-engaged Leads"
                             >
                               {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
@@ -2495,12 +2505,15 @@ export function DuplicateLeadsPage({
                             </select>
                           </td>
 
-                          <td className="py-3 px-3 align-top text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end gap-1.5 flex-nowrap">
+                          <td className="py-3 px-3 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-1 flex-nowrap">
                               <button
                                 type="button"
-                                onClick={() => openQuickScheduleModal(lead, 'followup')}
-                                className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickScheduleModal(lead, 'followup');
+                                }}
+                                className="px-2 py-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 rounded-lg text-[10.5px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
                                 title="Set Follow-up (removes lead from Re-engaged Leads)"
                               >
                                 <Clock className="w-3 h-3" />
@@ -2508,8 +2521,11 @@ export function DuplicateLeadsPage({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => openQuickScheduleModal(lead, 'visit')}
-                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickScheduleModal(lead, 'visit');
+                                }}
+                                className="px-2 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 rounded-lg text-[10.5px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
                                 title="Set Site Visit (removes lead from Re-engaged Leads)"
                               >
                                 <MapPin className="w-3 h-3" />
@@ -2518,8 +2534,11 @@ export function DuplicateLeadsPage({
                               {(fullConflict.records?.length || 0) >= 2 && (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenMergePair(fullConflict)}
-                                  className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenMergePair(fullConflict);
+                                  }}
+                                  className="px-2 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[10.5px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
                                   title="Merge duplicate pair into master record"
                                 >
                                   <Layers className="w-3 h-3" />
@@ -2528,24 +2547,33 @@ export function DuplicateLeadsPage({
                               )}
                               <button
                                 type="button"
-                                onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
-                                className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
-                                title="View intake history & details"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenInFullLeads(uid);
+                                }}
+                                className="px-2 py-1.5 bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-700 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer"
+                                title="Open full Lead Details"
                               >
                                 Details
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleOpenInFullLeads(record.rawId || record.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedLeadForHistory({ record, lead, isPrimary });
+                                }}
                                 className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors cursor-pointer"
-                                title={`Open ${record.id} in All Leads`}
+                                title="View duplicate intake timeline"
                               >
-                                <ExternalLink className="w-3.5 h-3.5" />
+                                <History className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDismissedRecordIds(prev => [...prev, uid])}
-                                className="px-2 py-1.5 text-slate-400 hover:text-rose-600 font-bold text-[11px] cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDismissedRecordIds(prev => [...prev, uid]);
+                                }}
+                                className="px-1.5 py-1.5 text-slate-400 hover:text-rose-600 font-bold text-[10.5px] cursor-pointer"
                                 title="Dismiss from current list"
                               >
                                 Dismiss
@@ -2568,7 +2596,8 @@ export function DuplicateLeadsPage({
                 return (
                   <div
                     key={`mob_${uid}`}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-2.5 text-xs"
+                    onClick={() => handleOpenInFullLeads(uid)}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-2.5 text-xs cursor-pointer"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -2583,14 +2612,17 @@ export function DuplicateLeadsPage({
                         </div>
                         <button
                           type="button"
-                          onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenInFullLeads(uid);
+                          }}
                           className="font-black text-sm text-slate-900 dark:text-slate-100 text-left"
                         >
                           {record.name}
                         </button>
                         <div className="text-[11px] text-slate-500 font-mono mt-0.5 whitespace-nowrap">{record.phone}</div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                         <a href={`tel:${record.phone}`} className="p-2 rounded-lg bg-blue-50 text-blue-600"><Phone className="w-3.5 h-3.5" /></a>
                         <button
                           type="button"
@@ -2607,7 +2639,7 @@ export function DuplicateLeadsPage({
                       <span>Owner: <strong className="text-purple-700">{record.owner}</strong></span>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-2 pt-1">
+                    <div className="grid grid-cols-1 gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                       <select
                         value={currentStage}
                         onChange={(e) => {
