@@ -2484,6 +2484,23 @@ export default function LeadsView({
 
   // Project lists for dropdowns scoped to active branch location
   const projectList = useMemo(() => getUserScopedProjects(currentUser), [currentUser]);
+  const organizedProjectOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: { id: string; label: string; sub?: string }[] = [];
+    projectList.forEach(raw => {
+      const clean = String(raw || '').trim();
+      const key = clean.toLowerCase();
+      if (!clean || seen.has(key)) return;
+      seen.add(key);
+      const loc = getProjectLocation(clean);
+      options.push({
+        id: clean,
+        label: clean,
+        sub: loc && loc !== 'All Locations' ? `${loc} Branch` : undefined,
+      });
+    });
+    return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }, [projectList]);
 
   const sourceList = [
     'Meta Ads',
@@ -3773,6 +3790,11 @@ export default function LeadsView({
     if (!phoneCheck.isValid) {
       setNewLeadPhoneError(phoneCheck.error || 'Enter a valid 10-digit Indian mobile number starting with 6-9.');
       alert(phoneCheck.error || 'Please enter a valid 10-digit Indian mobile number starting with 6-9.');
+      return;
+    }
+
+    if (!newLeadForm.projectInterested?.trim()) {
+      alert('Please select a Target Project.');
       return;
     }
 
@@ -12159,22 +12181,19 @@ export default function LeadsView({
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Target Project *</label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      list="register-lead-projects-datalist"
-                      required
-                      value={newLeadForm.projectInterested}
-                      onChange={(e) => setNewLeadForm({ ...newLeadForm, projectInterested: e.target.value })}
-                      placeholder="Type or search 186 projects..."
-                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                    />
-                    <datalist id="register-lead-projects-datalist">
-                      {projectList.map(p => (
-                        <option key={p} value={p} />
-                      ))}
-                    </datalist>
-                  </div>
+                  <SearchableSelect
+                    label="Project"
+                    icon={Building2}
+                    placeholder="Select or search project..."
+                    showAllOption={false}
+                    allowCustomValue={true}
+                    value={newLeadForm.projectInterested}
+                    onChange={(val) => setNewLeadForm({ ...newLeadForm, projectInterested: val })}
+                    options={organizedProjectOptions}
+                    className="w-full"
+                    buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500"
+                    dropdownClassName="w-full min-w-[240px]"
+                  />
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Property Type *</label>
@@ -12417,21 +12436,19 @@ export default function LeadsView({
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Project Interested</label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      list="edit-lead-projects-datalist"
-                      value={editLeadForm.projectInterested}
-                      onChange={(e) => setEditLeadForm({ ...editLeadForm, projectInterested: e.target.value })}
-                      placeholder="Type or search 186 projects..."
-                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                    />
-                    <datalist id="edit-lead-projects-datalist">
-                      {projectList.map(p => (
-                        <option key={p} value={p} />
-                      ))}
-                    </datalist>
-                  </div>
+                  <SearchableSelect
+                    label="Project"
+                    icon={Building2}
+                    placeholder="Select or search project..."
+                    showAllOption={false}
+                    allowCustomValue={true}
+                    value={editLeadForm.projectInterested}
+                    onChange={(val) => setEditLeadForm({ ...editLeadForm, projectInterested: val })}
+                    options={organizedProjectOptions}
+                    className="w-full"
+                    buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500"
+                    dropdownClassName="w-full min-w-[240px]"
+                  />
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Property Type</label>

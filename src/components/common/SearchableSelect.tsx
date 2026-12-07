@@ -20,6 +20,8 @@ interface SearchableSelectProps {
   buttonClassName?: string;
   allOptionLabel?: string;
   showAllOption?: boolean;
+  allowCustomValue?: boolean;
+  dropdownClassName?: string;
   // Multi-select support
   isMulti?: boolean;
   selectedValues?: string[];
@@ -37,6 +39,8 @@ export function SearchableSelect({
   buttonClassName = '',
   allOptionLabel,
   showAllOption = true,
+  allowCustomValue = false,
+  dropdownClassName = '',
   isMulti = false,
   selectedValues = [],
   onMultiChange
@@ -63,14 +67,37 @@ export function SearchableSelect({
     return opt;
   });
 
-  const filteredOptions = normalizedOptions.filter(opt => {
-    const q = query.toLowerCase();
-    return (
-      opt.label.toLowerCase().includes(q) ||
-      opt.id.toLowerCase().includes(q) ||
-      (opt.sub && opt.sub.toLowerCase().includes(q))
-    );
-  });
+  const q = query.trim().toLowerCase();
+  const filteredOptions = normalizedOptions
+    .filter(opt => {
+      if (!q) return true;
+      return (
+        opt.label.toLowerCase().includes(q) ||
+        opt.id.toLowerCase().includes(q) ||
+        (opt.sub && opt.sub.toLowerCase().includes(q))
+      );
+    })
+    .sort((a, b) => {
+      const aLabel = a.label.toLowerCase();
+      const bLabel = b.label.toLowerCase();
+      if (q) {
+        const rank = (lbl: string, sub?: string) => {
+          if (lbl === q) return 0;
+          if (lbl.startsWith(q)) return 1;
+          if (lbl.split(/[\s\-_/]+/).some(w => w.startsWith(q))) return 2;
+          if (lbl.includes(q)) return 3;
+          if (sub && sub.toLowerCase().includes(q)) return 4;
+          return 5;
+        };
+        const rDiff = rank(aLabel, a.sub) - rank(bLabel, b.sub);
+        if (rDiff !== 0) return rDiff;
+      }
+      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+    });
+
+  const hasExactQueryMatch = Boolean(
+    q && normalizedOptions.some(opt => opt.label.trim().toLowerCase() === q || opt.id.trim().toLowerCase() === q)
+  );
 
   // Calculate Display Label for Single or Multi select
   let displayLabel = '';
@@ -137,7 +164,7 @@ export function SearchableSelect({
       </button>
 
       {isOpen && (
-        <div className={`absolute top-full ${alignRight ? 'right-0' : 'left-0'} mt-1.5 w-72 sm:w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 p-2 space-y-1.5 animate-in fade-in zoom-in-95 duration-150 font-sans`}>
+        <div className={`absolute top-full ${alignRight ? 'right-0' : 'left-0'} mt-1.5 ${dropdownClassName || 'w-72 sm:w-80'} max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-[100] p-2 space-y-1.5 animate-in fade-in zoom-in-95 duration-150 font-sans`}>
           <div className="relative flex items-center gap-1">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -191,10 +218,24 @@ export function SearchableSelect({
               </button>
             )}
 
-            {filteredOptions.length === 0 ? (
+            {filteredOptions.length === 0 && !(allowCustomValue && q) ? (
               <p className="text-[11px] text-slate-400 p-2 text-center">No {label.toLowerCase()} found</p>
             ) : (
-              filteredOptions.map(opt => {
+              <>
+                {allowCustomValue && q && !hasExactQueryMatch && !isMulti && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onChange) onChange(query.trim());
+                      setIsOpen(false);
+                      setQuery('');
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer mb-1"
+                  >
+                    + Use &ldquo;{query.trim()}&rdquo;
+                  </button>
+                )}
+                {filteredOptions.map(opt => {
                 const isSelected = isMulti
                   ? selectedValues.includes(opt.id) || selectedValues.includes(opt.label)
                   : value === opt.id || value === opt.label;
@@ -233,7 +274,8 @@ export function SearchableSelect({
                     {!isMulti && isSelected && <Check className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" />}
                   </button>
                 );
-              })
+              })}
+              </>
             )}
           </div>
 
