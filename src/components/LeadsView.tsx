@@ -12305,26 +12305,32 @@ export default function LeadsView({
         </React.Suspense>
       )}
 
-      {/* Add Lead Form Modal */}
-      {isAddModalOpen && (
-        <div data-modal="true" className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex justify-between items-center px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-200 shrink-0 bg-white">
-              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+      {/* Add Lead Form Modal (portaled to body so mobile viewport/dvh lock always keeps Save Lead visible) */}
+      {isAddModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          data-modal="true"
+          className="fixed inset-0 z-[9999] bg-slate-900/55 sm:backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleAddSubmit}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[88dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl text-xs"
+          >
+            <div className="flex justify-between items-center px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-200 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Plus className="w-5 h-5 text-emerald-600 shrink-0" />
                 Register New Real Estate Lead
               </h3>
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close Register New Real Estate Lead modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs">
-              <div className="flex-1 overflow-y-auto mobile-scroll-smooth px-4 py-4 sm:px-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll-smooth px-4 py-3.5 sm:px-6 sm:py-4 space-y-3.5 sm:space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Lead Name *</label>
@@ -12344,7 +12350,7 @@ export default function LeadsView({
                       }
                     }}
                     placeholder="e.g. Ramesh Kumar"
-                    className={`w-full bg-slate-50 border text-slate-800 rounded-lg p-2.5 focus:outline-none ${
+                    className={`w-full bg-slate-50 border text-slate-800 rounded-lg p-2.5 text-sm sm:text-xs focus:outline-none ${
                       newLeadNameError ? 'border-rose-500 focus:border-rose-500 ring-1 ring-rose-500' : 'border-slate-200 focus:border-emerald-500'
                     }`}
                   />
@@ -12376,7 +12382,7 @@ export default function LeadsView({
                       }
                     }}
                     placeholder="e.g. 9820011223"
-                    className={`w-full bg-slate-50 border text-slate-800 rounded-lg p-2.5 focus:outline-none ${
+                    className={`w-full bg-slate-50 border text-slate-800 rounded-lg p-2.5 text-sm sm:text-xs focus:outline-none ${
                       newLeadPhoneError ? 'border-rose-500 focus:border-rose-500 ring-1 ring-rose-500' : 'border-slate-200 focus:border-emerald-500'
                     }`}
                   />
@@ -12391,17 +12397,17 @@ export default function LeadsView({
                     value={newLeadForm.email}
                     onChange={(e) => setNewLeadForm({ ...newLeadForm, email: e.target.value })}
                     placeholder="e.g. ramesh@gmail.com"
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Alternate Phone</label>
                   <input
-                    type="text"
+                    type="tel"
                     value={newLeadForm.alternatePhone}
                     onChange={(e) => setNewLeadForm({ ...newLeadForm, alternatePhone: e.target.value })}
                     placeholder="e.g. +91 99001 99999"
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -12416,8 +12422,8 @@ export default function LeadsView({
                     onChange={(val) => setNewLeadForm({ ...newLeadForm, projectInterested: val })}
                     options={organizedProjectOptions}
                     className="w-full"
-                    buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500"
-                    dropdownClassName="w-full min-w-[240px]"
+                    buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500"
+                    dropdownClassName="w-full min-w-0 sm:min-w-[240px]"
                   />
                 </div>
                 <div>
@@ -12425,7 +12431,7 @@ export default function LeadsView({
                   <select
                     value={newLeadForm.propertyType}
                     onChange={(e) => setNewLeadForm({ ...newLeadForm, propertyType: e.target.value as any })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none"
                   >
                     {propertyTypeList.map(p => (
                       <option key={p} value={p}>{p}</option>
@@ -12435,7 +12441,7 @@ export default function LeadsView({
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Budget Amount *</label>
                   <div className="flex items-center gap-1.5">
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 min-w-0">
                       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold">₹</span>
                       <input
                         type="text"
@@ -12446,7 +12452,7 @@ export default function LeadsView({
                           setBudgetAmount(val);
                           setNewLeadForm({ ...newLeadForm, budget: val ? `₹${val} ${budgetUnit}` : '' });
                         }}
-                        className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg pl-7 pr-2 py-2.5 font-bold focus:border-emerald-500 focus:outline-none"
+                        className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg pl-7 pr-2 py-2.5 text-sm sm:text-xs font-bold focus:border-emerald-500 focus:outline-none"
                       />
                     </div>
                     <select
@@ -12456,7 +12462,7 @@ export default function LeadsView({
                         setBudgetUnit(u);
                         setNewLeadForm({ ...newLeadForm, budget: budgetAmount ? `₹${budgetAmount} ${u}` : '' });
                       }}
-                      className="bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg px-2.5 py-2.5 focus:border-emerald-500 focus:outline-none shrink-0 cursor-pointer"
+                      className="bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg px-2.5 py-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none shrink-0 cursor-pointer"
                     >
                       <option value="L">L (Lakhs)</option>
                       <option value="Cr">Cr (Crores)</option>
@@ -12468,7 +12474,7 @@ export default function LeadsView({
                   <select
                     value={newLeadForm.source}
                     onChange={(e) => setNewLeadForm({ ...newLeadForm, source: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none"
                   >
                     {sourceList.map(s => (
                       <option key={s} value={s}>{s}</option>
@@ -12487,7 +12493,7 @@ export default function LeadsView({
                   <select
                     value={newLeadForm.assignedStaffId}
                     onChange={(e) => setNewLeadForm({ ...newLeadForm, assignedStaffId: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    className="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none cursor-pointer"
                   >
                     {currentUser && (
                       <option value={currentUser.id}>
@@ -12522,7 +12528,7 @@ export default function LeadsView({
                       const sub = prio === 'High' ? 'Hot' : prio === 'Medium' ? 'Warm' : 'Cold';
                       setNewLeadForm({ ...newLeadForm, priority: prio, subStatus: sub as any });
                     }}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none"
                   >
                     <option value="High">🔥 Hot</option>
                     <option value="Medium">⚡ Warm</option>
@@ -12536,34 +12542,34 @@ export default function LeadsView({
                 <textarea
                   value={newLeadForm.notes}
                   onChange={(e) => setNewLeadForm({ ...newLeadForm, notes: e.target.value })}
-                  rows={3}
+                  rows={2}
                   placeholder="e.g. Looking to lock booking by next weekend, needs flexible down payment schemes info."
-                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none resize-none"
+                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none resize-none"
                 />
               </div>
-              </div>
+            </div>
 
-              <div
-                className="shrink-0 flex items-center justify-end gap-2 px-4 py-3 sm:px-6 sm:py-4 border-t border-slate-200 bg-white"
-                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}
+            <div
+              className="shrink-0 flex items-center justify-end gap-2.5 px-4 py-3 sm:px-6 sm:py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="flex-1 sm:flex-none px-4 py-3 sm:py-2 text-sm sm:text-xs text-slate-600 hover:text-slate-800 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer"
               >
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 text-slate-600 hover:text-slate-800 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 sm:flex-none px-5 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-lg font-bold shadow-md shadow-emerald-600/10 cursor-pointer"
-                >
-                  Save Lead
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 sm:flex-none px-5 py-3 sm:py-2 text-sm sm:text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-lg font-bold shadow-md shadow-emerald-600/10 cursor-pointer"
+              >
+                Save Lead
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
       )}
 
       {/* Edit Lead Form Modal */}

@@ -845,12 +845,12 @@ button, a, input, select, textarea, [role="button"] {
     -webkit-backdrop-filter: none !important;
   }
 
-  /* Hardware accelerate scrolling containers */
+  /* Smooth touch scrolling on mobile without creating a transform containing block that traps fixed modals */
   .mobile-scroll-smooth,
   main,
   [data-mobile-scroll="true"] {
-    transform: translateZ(0);
-    will-change: scroll-position;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
   }
 }
 
