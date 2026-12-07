@@ -830,9 +830,31 @@ export default function LeadsView({
   const [bookingCustomDate, setBookingCustomDate] = useState<string>('');
   const [bookingCustomStartDate, setBookingCustomStartDate] = useState<string>('');
   const [bookingCustomEndDate, setBookingCustomEndDate] = useState<string>('');
+  const [bookingCustomStartTime, setBookingCustomStartTime] = useState<string>('00:00');
+  const [bookingCustomEndTime, setBookingCustomEndTime] = useState<string>('23:59:59');
   const [isDateRangePickerOpen, setIsDateRangePickerOpen] = useState<boolean>(false);
+  const [datePickerAnchor, setDatePickerAnchor] = useState<'toolbar' | 'pill' | 'mobile' | null>(null);
+  const toolbarDatePickerRef = useRef<HTMLDivElement>(null);
+  const pillDatePickerRef = useRef<HTMLDivElement>(null);
+  const mobileDatePickerRef = useRef<HTMLDivElement>(null);
   const [bookingCustomYear, setBookingCustomYear] = useState<number>(new Date().getFullYear());
   const [propertySearchQuery, setPropertySearchQuery] = useState<string>('');
+
+  useEffect(() => {
+    if (!isDateRangePickerOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      const inToolbar = toolbarDatePickerRef.current?.contains(target);
+      const inPill = pillDatePickerRef.current?.contains(target);
+      const inMobile = mobileDatePickerRef.current?.contains(target);
+      if (!inToolbar && !inPill && !inMobile) {
+        setIsDateRangePickerOpen(false);
+        setDatePickerAnchor(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDateRangePickerOpen]);
 
 
 
@@ -3059,7 +3081,10 @@ export default function LeadsView({
     setBookingCustomDate('');
     setBookingCustomStartDate('');
     setBookingCustomEndDate('');
+    setBookingCustomStartTime('00:00');
+    setBookingCustomEndTime('23:59:59');
     setIsDateRangePickerOpen(false);
+    setDatePickerAnchor(null);
     setBranchFilter('All');
     setSelectedCampaignFilter('All');
     setSelectedSourceFilter('All');
@@ -3080,6 +3105,204 @@ export default function LeadsView({
       window.dispatchEvent(new Event('popstate'));
     } catch (e) {}
   }, []);
+
+  const getBookingDateBadgeLabel = (filterVal: string) => {
+    switch (filterVal) {
+      case 'YesterdayOnwards': return 'Yesterday & Today';
+      case 'Today': return 'Today';
+      case 'Yesterday': return 'Yesterday';
+      case 'Previous': return 'Previous Leads';
+      case 'Today24h':
+      case 'Last24h': return 'Last 24 Hours';
+      case 'Last7Days':
+      case 'ThisWeek': return 'Last 7 days';
+      case 'Last30Days': return 'Last 30 days';
+      case 'ThisMonth': return 'This month';
+      case 'LastMonth': return 'Last month';
+      case 'Quarterly':
+      case 'Quaterly': return 'Quarterly';
+      case 'Last6Months': return 'Six months';
+      case 'ThisYear': return 'Yearly';
+      case 'DateRange':
+      case 'CustomRange':
+      case 'Custom':
+        return (bookingCustomStartDate || bookingCustomEndDate)
+          ? `${bookingCustomStartDate || 'Start'} - ${bookingCustomEndDate || 'End'}`
+          : 'Custom range';
+      case 'All': return 'All dates';
+      default: return filterVal;
+    }
+  };
+
+  const renderDateRangePopover = (positionClass: string) => (
+    <div
+      className={`${positionClass} w-[330px] sm:w-[385px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl z-50 p-4 space-y-3 animate-in fade-in zoom-in-95 duration-150`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+        <span className="text-xs font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+          <Calendar className="w-4 h-4 text-[#6b52d1] dark:text-indigo-400" /> Select Lead Date Range
+        </span>
+        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-[#6b52d1] dark:text-purple-300 font-bold truncate max-w-[150px]">
+          {getBookingDateBadgeLabel(bookingDateFilter)}
+        </span>
+      </div>
+
+      {/* Quick Preset Buttons in 3 columns */}
+      <div>
+        <label className="block text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1.5">
+          ⚡ Quick Presets
+        </label>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            { id: 'Today', label: 'Today' },
+            { id: 'Yesterday', label: 'Yesterday' },
+            { id: 'Last7Days', label: 'Last 7 days' },
+            { id: 'Last30Days', label: 'Last 30 days' },
+            { id: 'ThisMonth', label: 'This month' },
+            { id: 'LastMonth', label: 'Last month' },
+            { id: 'Quarterly', label: 'Quarterly' },
+            { id: 'Last6Months', label: 'Six months' },
+            { id: 'ThisYear', label: 'Yearly' },
+            { id: 'Previous', label: 'Previous' },
+            { id: 'Last24h', label: 'Last 24 hrs' },
+            { id: 'All', label: 'All dates' },
+          ].map((opt) => {
+            const isSelected =
+              bookingDateFilter === opt.id ||
+              (opt.id === 'Last7Days' && bookingDateFilter === 'ThisWeek') ||
+              (opt.id === 'Last24h' && bookingDateFilter === 'Today24h') ||
+              (opt.id === 'Quarterly' && bookingDateFilter === 'Quaterly');
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setBookingDateFilter(opt.id);
+                  setCurrentPage(1);
+                  setIsDateRangePickerOpen(false);
+                  setDatePickerAnchor(null);
+                }}
+                className={`px-2 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-center truncate ${
+                  isSelected
+                    ? 'bg-[#6b52d1] text-white shadow-xs'
+                    : 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Custom Date & Time Pickers Section */}
+      <div className="pt-3 border-t border-purple-100 dark:border-slate-700 space-y-2.5 bg-gradient-to-br from-purple-50/50 to-indigo-50/30 dark:from-slate-800/70 dark:to-indigo-950/30 p-3 rounded-xl border">
+        <div className="flex items-center justify-between">
+          <label className="text-[10.5px] font-black text-[#6b52d1] dark:text-indigo-300 uppercase tracking-wider flex items-center gap-1">
+            📅 Custom Date Range
+          </label>
+          <div className="flex items-center gap-1.5">
+            {(bookingCustomStartDate || bookingCustomEndDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBookingCustomStartDate('');
+                  setBookingCustomEndDate('');
+                  setBookingCustomStartTime('00:00');
+                  setBookingCustomEndTime('23:59:59');
+                  setBookingDateFilter('All');
+                  setCurrentPage(1);
+                  setIsDateRangePickerOpen(false);
+                  setDatePickerAnchor(null);
+                }}
+                className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+            {(bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom') && (
+              <span className="text-[9.5px] font-black text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.2 rounded-md">
+                Active
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[9.5px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-0.5">From Date</label>
+            <input
+              type="date"
+              value={bookingCustomStartDate}
+              onChange={(e) => {
+                setBookingCustomStartDate(e.target.value);
+                setBookingDateFilter('DateRange');
+                setCurrentPage(1);
+              }}
+              className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-1.5 text-xs text-slate-800 dark:text-slate-100 font-bold focus:outline-none focus:border-[#6b52d1] shadow-2xs"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[9.5px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-0.5">To Date</label>
+            <input
+              type="date"
+              value={bookingCustomEndDate}
+              onChange={(e) => {
+                setBookingCustomEndDate(e.target.value);
+                setBookingDateFilter('DateRange');
+                setCurrentPage(1);
+              }}
+              className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-1.5 text-xs text-slate-800 dark:text-slate-100 font-bold focus:outline-none focus:border-[#6b52d1] shadow-2xs"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-purple-100/60 dark:border-slate-700">
+          <div>
+            <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase mb-0.5">From Time</label>
+            <input
+              type="time"
+              value={bookingCustomStartTime}
+              onChange={(e) => {
+                setBookingCustomStartTime(e.target.value);
+                setBookingDateFilter('DateRange');
+                setCurrentPage(1);
+              }}
+              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-1 text-xs text-slate-700 dark:text-slate-200 font-medium focus:outline-none focus:border-[#6b52d1]"
+            />
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase mb-0.5">To Time</label>
+            <input
+              type="time"
+              value={bookingCustomEndTime}
+              onChange={(e) => {
+                setBookingCustomEndTime(e.target.value);
+                setBookingDateFilter('DateRange');
+                setCurrentPage(1);
+              }}
+              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-1 text-xs text-slate-700 dark:text-slate-200 font-medium focus:outline-none focus:border-[#6b52d1]"
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setBookingDateFilter('DateRange');
+            setCurrentPage(1);
+            setIsDateRangePickerOpen(false);
+            setDatePickerAnchor(null);
+          }}
+          className="w-full py-2 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-extrabold rounded-xl text-xs transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 active:scale-95"
+        >
+          <Check className="w-3.5 h-3.5 stroke-[3]" /> Apply Custom Date Range
+        </button>
+      </div>
+    </div>
+  );
 
   // Handler for 'View & Reassign' from Ringing Escalation banner: opens exactly the leads it counts
   const handleViewAndReassignEscalated = useCallback(() => {
@@ -3226,6 +3449,27 @@ export default function LeadsView({
         matchesBookingDate = isLeadYesterday(lead);
       } else if (bookingDateFilter === 'DateRange' || bookingDateFilter === 'CustomRange') {
         matchesBookingDate = isLeadInDateRange(lead, bookingCustomStartDate, bookingCustomEndDate);
+        if (matchesBookingDate && (bookingCustomStartTime !== '00:00' || (bookingCustomEndTime !== '23:59:59' && bookingCustomEndTime !== '23:59'))) {
+          const parsed = parseLeadArrivalDate(lead);
+          if (!parsed) {
+            matchesBookingDate = false;
+          } else {
+            const leadYMD = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+            const leadHMS = `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}:${String(parsed.getSeconds()).padStart(2, '0')}`;
+            const startHMS = bookingCustomStartTime.length === 5 ? `${bookingCustomStartTime}:00` : (bookingCustomStartTime || '00:00:00');
+            const endHMS = bookingCustomEndTime.length === 5 ? `${bookingCustomEndTime}:59` : (bookingCustomEndTime || '23:59:59');
+            const startD = bookingCustomStartDate?.trim();
+            const endD = bookingCustomEndDate?.trim();
+            const minD = startD && endD ? (startD <= endD ? startD : endD) : startD;
+            const maxD = startD && endD ? (startD <= endD ? endD : startD) : endD;
+            if ((!minD && !maxD) || (minD && leadYMD === minD)) {
+              if (leadHMS < startHMS) matchesBookingDate = false;
+            }
+            if ((!minD && !maxD) || (maxD && leadYMD === maxD)) {
+              if (leadHMS > endHMS) matchesBookingDate = false;
+            }
+          }
+        }
       } else if (bookingDateFilter === 'Custom' && (bookingCustomStartDate || bookingCustomEndDate || bookingCustomDate)) {
         matchesBookingDate = isLeadInDateRange(lead, bookingCustomStartDate || bookingCustomDate, bookingCustomEndDate || bookingCustomDate);
       } else if (bookingDateFilter !== 'All') {
@@ -3234,13 +3478,14 @@ export default function LeadsView({
           matchesBookingDate = false;
         } else {
           const now = new Date();
-          const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-          const bookedStr = `${bookedTime.getFullYear()}-${String(bookedTime.getMonth() + 1).padStart(2, '0')}-${String(bookedTime.getDate()).padStart(2, '0')}`;
-
-          if (bookingDateFilter === 'ThisWeek') {
+          if (bookingDateFilter === 'ThisWeek' || bookingDateFilter === 'Last7Days') {
             const oneWeekAgo = new Date(now);
             oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
             matchesBookingDate = bookedTime >= oneWeekAgo;
+          } else if (bookingDateFilter === 'Last30Days') {
+            const thirtyDaysAgo = new Date(now);
+            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+            matchesBookingDate = bookedTime >= thirtyDaysAgo;
           } else if (bookingDateFilter === 'ThisMonth') {
             matchesBookingDate = bookedTime.getMonth() === now.getMonth() && bookedTime.getFullYear() === now.getFullYear();
           } else if (bookingDateFilter === 'LastMonth') {
@@ -8938,21 +9183,71 @@ export default function LeadsView({
                 ))}
               </select>
 
-              {/* Quick Date Range select */}
-              <select
-                value={bookingDateFilter}
-                onChange={(e) => {
-                  setBookingDateFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg px-2.5 py-1 focus:outline-none shrink-0 cursor-pointer"
-              >
-                <option value="All">All Dates ({dateCounts.all})</option>
-                <option value="Today">📅 Today ({dateCounts.today})</option>
-                <option value="Yesterday">⏮️ Yesterday ({dateCounts.yesterday})</option>
-                <option value="Previous">⏮️ Previous ({dateCounts.previous})</option>
-                <option value="Last24h">⚡ Last 24 Hours ({dateCounts.last24h})</option>
-              </select>
+              {/* Quick Date Range select & Popover */}
+              <div className="relative shrink-0 flex items-center gap-1" ref={mobileDatePickerRef}>
+                <select
+                  value={bookingDateFilter}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'DateRange') {
+                      setDatePickerAnchor('mobile');
+                      setIsDateRangePickerOpen(true);
+                    } else {
+                      setBookingDateFilter(val);
+                      setIsDateRangePickerOpen(false);
+                      setDatePickerAnchor(null);
+                      setCurrentPage(1);
+                    }
+                  }}
+                  className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg px-2.5 py-1 focus:outline-none shrink-0 cursor-pointer"
+                >
+                  <option value="All">All Dates ({dateCounts.all})</option>
+                  <option value="Today">📅 Today ({dateCounts.today})</option>
+                  <option value="Yesterday">⏮️ Yesterday ({dateCounts.yesterday})</option>
+                  <option value="Previous">⏮️ Previous ({dateCounts.previous})</option>
+                  <option value="Last24h">⚡ Last 24 Hours ({dateCounts.last24h})</option>
+                  <option value="Last7Days">📆 Last 7 Days</option>
+                  <option value="Last30Days">📆 Last 30 Days</option>
+                  <option value="ThisMonth">🗓️ This Month</option>
+                  <option value="DateRange">
+                    {bookingCustomStartDate || bookingCustomEndDate
+                      ? `📆 ${bookingCustomStartDate || 'Start'} - ${bookingCustomEndDate || 'End'}`
+                      : '📆 Select Date Range...'}
+                  </option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDateRangePickerOpen && datePickerAnchor === 'mobile') {
+                      setIsDateRangePickerOpen(false);
+                      setDatePickerAnchor(null);
+                    } else {
+                      setDatePickerAnchor('mobile');
+                      setIsDateRangePickerOpen(true);
+                    }
+                  }}
+                  className={`p-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                    bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom'
+                      ? 'bg-cyan-600 text-white border-cyan-600'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                  title="Select custom date range"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                </button>
+                {isDateRangePickerOpen && datePickerAnchor === 'mobile' && (
+                  <>
+                    <div
+                      className="fixed inset-0 bg-slate-900/30 z-40"
+                      onClick={() => {
+                        setIsDateRangePickerOpen(false);
+                        setDatePickerAnchor(null);
+                      }}
+                    />
+                    {renderDateRangePopover('fixed left-1/2 -translate-x-1/2 top-24 z-50')}
+                  </>
+                )}
+              </div>
 
               {/* Quick Source Select for mobile */}
               <select
@@ -9382,12 +9677,20 @@ export default function LeadsView({
                   <span>99acres ({count99AcresLeads})</span>
                 </button>
 
-                {/* Quick Date Range Selector */}
-                <div className="relative shrink-0 flex items-center">
-                  <select
-                    value={bookingDateFilter}
-                    onChange={(e) => setBookingDateFilter(e.target.value)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
+                {/* Quick Date Range Selector Popover Trigger */}
+                <div className="relative shrink-0 flex items-center" ref={toolbarDatePickerRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isDateRangePickerOpen && datePickerAnchor === 'toolbar') {
+                        setIsDateRangePickerOpen(false);
+                        setDatePickerAnchor(null);
+                      } else {
+                        setDatePickerAnchor('toolbar');
+                        setIsDateRangePickerOpen(true);
+                      }
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs ${
                       bookingDateFilter === 'Today'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                         : bookingDateFilter === 'Previous'
@@ -9398,20 +9701,17 @@ export default function LeadsView({
                         ? 'bg-cyan-600 text-white border-cyan-600 shadow-xs'
                         : bookingDateFilter === 'Yesterday'
                         ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : bookingDateFilter !== 'All'
+                        ? 'bg-[#6b52d1] text-white border-[#6b52d1] shadow-xs'
                         : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:border-indigo-400'
                     }`}
-                    title="Filter leads by enquiry arrival date"
+                    title="Filter leads by enquiry arrival date range"
                   >
-                    <option value="Today" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📅 Today's Leads</option>
-                    <option value="Yesterday" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⏮️ Yesterday's Leads</option>
-                    <option value="Previous" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⏮️ Previous Leads (Prior to Today)</option>
-                    <option value="Today24h" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⚡ Last 24 Hours Enquiries</option>
-                    <option value="DateRange" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📆 Select Custom Date Range...</option>
-                    <option value="ThisWeek" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📆 This Week</option>
-                    <option value="ThisMonth" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">🗓️ This Month</option>
-                    <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">🌐 All Time Historical Leads</option>
-                  </select>
-                  <Calendar className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none opacity-70" />
+                    <Calendar className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                    <span className="max-w-[175px] truncate">{getBookingDateBadgeLabel(bookingDateFilter)}</span>
+                    <ChevronDown className={`w-3.5 h-3.5 shrink-0 opacity-80 transition-transform ${isDateRangePickerOpen && datePickerAnchor === 'toolbar' ? 'rotate-180' : ''}`} />
+                  </button>
+                  {isDateRangePickerOpen && datePickerAnchor === 'toolbar' && renderDateRangePopover('absolute right-0 top-full mt-2')}
                 </div>
 
                 {/* Quick Duplicate Leads Filter Button */}
@@ -9682,27 +9982,37 @@ export default function LeadsView({
                     </span>
                   </button>
 
-                  {/* Custom Date Range Pill */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBookingDateFilter('DateRange');
-                      setIsDateRangePickerOpen(prev => !prev);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
-                      bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom'
-                        ? 'bg-cyan-600 text-white shadow-xs font-black ring-2 ring-cyan-300 dark:ring-cyan-700'
-                        : 'bg-white dark:bg-slate-800 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-3xs font-semibold'
-                    }`}
-                    title="Pick a custom start and end enquiry date range"
-                  >
-                    <span>📆 Select Date Range</span>
-                    {(bookingCustomStartDate || bookingCustomEndDate) && (
-                      <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black bg-white/25 text-white">
-                        Active
-                      </span>
-                    )}
-                  </button>
+                  {/* Custom Date Range Pill + Floating Popover */}
+                  <div className="relative shrink-0" ref={pillDatePickerRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isDateRangePickerOpen && datePickerAnchor === 'pill') {
+                          setIsDateRangePickerOpen(false);
+                          setDatePickerAnchor(null);
+                        } else {
+                          setDatePickerAnchor('pill');
+                          setIsDateRangePickerOpen(true);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
+                        bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom' || (isDateRangePickerOpen && datePickerAnchor === 'pill')
+                          ? 'bg-cyan-600 text-white shadow-xs font-black ring-2 ring-cyan-300 dark:ring-cyan-700'
+                          : 'bg-white dark:bg-slate-800 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-3xs font-semibold'
+                      }`}
+                      title="Pick a custom enquiry date range or quick preset"
+                    >
+                      <span>📆 Select Date Range</span>
+                      {(bookingCustomStartDate || bookingCustomEndDate) && (
+                        <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black bg-white/25 text-white">
+                          Active
+                        </span>
+                      )}
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isDateRangePickerOpen && datePickerAnchor === 'pill' ? 'rotate-180' : ''}`} />
+                    </button>
+                    {isDateRangePickerOpen && datePickerAnchor === 'pill' &&
+                      renderDateRangePopover('absolute left-0 sm:left-1/2 sm:-translate-x-1/2 xl:left-auto xl:right-0 top-full mt-2')}
+                  </div>
 
                   {/* All Leads Historical Pill */}
                   <button
@@ -9710,6 +10020,7 @@ export default function LeadsView({
                     onClick={() => {
                       setBookingDateFilter('All');
                       setIsDateRangePickerOpen(false);
+                      setDatePickerAnchor(null);
                     }}
                     className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
                       bookingDateFilter === 'All'
@@ -9726,90 +10037,6 @@ export default function LeadsView({
                     </span>
                   </button>
                 </div>
-
-                {/* Interactive Date Range Selector Bar */}
-                {(bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom' || isDateRangePickerOpen) && (
-                  <div className="bg-cyan-50/80 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800 p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2.5 text-xs animate-in fade-in duration-200 mt-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-extrabold text-cyan-950 dark:text-cyan-200 text-xs flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-cyan-600" />
-                        Enquiry Date Range:
-                      </span>
-                      <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-cyan-300 dark:border-cyan-700 shadow-2xs">
-                        <span className="text-[10px] font-black uppercase text-slate-400">From</span>
-                        <input
-                          type="date"
-                          value={bookingCustomStartDate}
-                          onChange={(e) => {
-                            setBookingCustomStartDate(e.target.value);
-                            setBookingDateFilter('DateRange');
-                          }}
-                          className="font-bold text-slate-800 dark:text-slate-100 bg-transparent text-xs focus:outline-none cursor-pointer"
-                        />
-                      </div>
-                      <span className="text-slate-400 font-bold">➔</span>
-                      <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-cyan-300 dark:border-cyan-700 shadow-2xs">
-                        <span className="text-[10px] font-black uppercase text-slate-400">To</span>
-                        <input
-                          type="date"
-                          value={bookingCustomEndDate}
-                          onChange={(e) => {
-                            setBookingCustomEndDate(e.target.value);
-                            setBookingDateFilter('DateRange');
-                          }}
-                          className="font-bold text-slate-800 dark:text-slate-100 bg-transparent text-xs focus:outline-none cursor-pointer"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Quick Presets for Date Range */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold text-slate-500">Presets:</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const now = new Date();
-                          const past = new Date(now);
-                          past.setDate(past.getDate() - 7);
-                          setBookingCustomStartDate(past.toISOString().split('T')[0]);
-                          setBookingCustomEndDate(now.toISOString().split('T')[0]);
-                          setBookingDateFilter('DateRange');
-                        }}
-                        className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-cyan-100 text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 rounded-lg text-[10.5px] font-bold cursor-pointer"
-                      >
-                        Last 7 Days
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const now = new Date();
-                          const past = new Date(now);
-                          past.setDate(past.getDate() - 30);
-                          setBookingCustomStartDate(past.toISOString().split('T')[0]);
-                          setBookingCustomEndDate(now.toISOString().split('T')[0]);
-                          setBookingDateFilter('DateRange');
-                        }}
-                        className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-cyan-100 text-cyan-900 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 rounded-lg text-[10.5px] font-bold cursor-pointer"
-                      >
-                        Last 30 Days
-                      </button>
-                      {(bookingCustomStartDate || bookingCustomEndDate) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBookingCustomStartDate('');
-                            setBookingCustomEndDate('');
-                            setBookingDateFilter('All');
-                            setIsDateRangePickerOpen(false);
-                          }}
-                          className="px-2.5 py-1 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300 rounded-lg text-[10.5px] font-bold cursor-pointer flex items-center gap-1"
-                        >
-                          ✕ Reset Range
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Row 4: Active Date Filter Notice Banner inside panel */}
@@ -9826,21 +10053,13 @@ export default function LeadsView({
                       : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                   }`}>
                     <span>
-                      {bookingDateFilter === 'YesterdayOnwards'
-                        ? 'Showing: Yesterday & Today'
-                        : bookingDateFilter === 'Today'
+                      {bookingDateFilter === 'Today'
                         ? "Showing: Today's Leads"
-                        : bookingDateFilter === 'Previous'
-                        ? 'Showing: Previous Leads'
-                        : bookingDateFilter === 'Last24h' || bookingDateFilter === 'Today24h'
-                        ? 'Showing: Last 24 Hours'
                         : bookingDateFilter === 'Yesterday'
                         ? "Showing: Yesterday's Leads"
-                        : bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom'
-                        ? `Showing: Date Range (${bookingCustomStartDate || 'Start'} to ${bookingCustomEndDate || 'End'})`
                         : bookingDateFilter === 'All'
                         ? 'Showing: All time (All Dates)'
-                        : `Showing: ${bookingDateFilter}`}
+                        : `Showing: ${getBookingDateBadgeLabel(bookingDateFilter)}`}
                     </span>
 
                     {bookingDateFilter !== 'All' && (
@@ -9850,7 +10069,10 @@ export default function LeadsView({
                           setBookingDateFilter('All');
                           setBookingCustomStartDate('');
                           setBookingCustomEndDate('');
+                          setBookingCustomStartTime('00:00');
+                          setBookingCustomEndTime('23:59:59');
                           setIsDateRangePickerOpen(false);
+                          setDatePickerAnchor(null);
                         }}
                         className="p-0.5 hover:bg-amber-200 dark:hover:bg-amber-800 rounded-full text-amber-900 dark:text-amber-200 transition-colors cursor-pointer"
                         title="Remove date filter (show All time)"
@@ -9867,7 +10089,10 @@ export default function LeadsView({
                         setBookingDateFilter('All');
                         setBookingCustomStartDate('');
                         setBookingCustomEndDate('');
+                        setBookingCustomStartTime('00:00');
+                        setBookingCustomEndTime('23:59:59');
                         setIsDateRangePickerOpen(false);
+                        setDatePickerAnchor(null);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-full text-xs font-black transition-all cursor-pointer shadow-xs active:scale-95"
                       title="Show all historical leads across all dates (All time)"
@@ -13695,6 +13920,8 @@ export default function LeadsView({
                     <option value="Previous">⏮️ Previous Leads (Prior to Today)</option>
                     <option value="Last24h">⚡ Last 24 Hours Enquiries</option>
                     <option value="DateRange">📆 Select Custom Date Range...</option>
+                    <option value="Last7Days">📆 Last 7 Days</option>
+                    <option value="Last30Days">📆 Last 30 Days</option>
                     <option value="ThisWeek">📅 This Week</option>
                     <option value="ThisMonth">📆 This Month</option>
                     <option value="LastMonth">🗓️ Last Month</option>
