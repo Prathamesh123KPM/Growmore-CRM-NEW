@@ -34,6 +34,19 @@ export function initGlobalFetchAuthInterceptor(): void {
   }
 
   window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const urlStr = typeof input === 'string'
+      ? input
+      : input instanceof URL
+      ? input.href
+      : input instanceof Request
+      ? input.url
+      : '';
+    const isSameOrigin = !urlStr || urlStr.startsWith('/') || urlStr.startsWith(window.location.origin);
+
+    if (!isSameOrigin) {
+      return originalFetch.call(this, input, init);
+    }
+
     const customInit: RequestInit = { ...init };
     const headers = new Headers(customInit.headers || {});
 

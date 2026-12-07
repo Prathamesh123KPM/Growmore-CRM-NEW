@@ -21,11 +21,12 @@ export const DEFAULT_PIPELINE_STAGES: PipelineStageConfig[] = [
   { id: 'ps3', name: 'Details Sent', color: '#06b6d4', position: 3, rotting: 5 },
   { id: 'ps4', name: 'Interested', color: '#10b981', position: 4, rotting: 7 },
   { id: 'ps_followup', name: 'Follow-up', color: '#0284c7', position: 5, rotting: 3 },
-  { id: 'ps5', name: 'Visit Scheduled', color: '#8b5cf6', position: 6, rotting: 3 },
-  { id: 'ps6', name: 'Post Visit', color: '#f97316', position: 7, rotting: 5 },
-  { id: 'ps8', name: 'Documentation', color: '#14b8a6', position: 8, rotting: 5 },
-  { id: 'ps9', name: 'Deal Closed', color: '#22c55e', position: 9, rotting: 0 },
-  { id: 'ps10', name: 'Not Interested', color: '#ef4444', position: 10, rotting: 0 },
+  { id: 'ps_opportunity', name: 'Opportunity', color: '#0ea5e9', position: 6, rotting: 5 },
+  { id: 'ps5', name: 'Visit Scheduled', color: '#8b5cf6', position: 7, rotting: 3 },
+  { id: 'ps6', name: 'Visit done', color: '#f97316', position: 8, rotting: 5 },
+  { id: 'ps_bookings', name: 'Booking', color: '#10b981', position: 9, rotting: 0 },
+  { id: 'ps9', name: 'Deal Closed', color: '#22c55e', position: 10, rotting: 0 },
+  { id: 'ps10', name: 'Not Interested', color: '#ef4444', position: 11, rotting: 0 },
 ];
 
 /**
@@ -60,6 +61,70 @@ export function getStoredPipelineStages(): PipelineStageConfig[] {
             color: '#0284c7',
             position: insertIdx + 1,
             rotting: 3
+          });
+          stages = stages.map((st, i) => ({ ...st, position: i + 1 }));
+          try {
+            localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, JSON.stringify(stages));
+          } catch {}
+        }
+
+        // Auto-rename legacy "Bookings" -> "Booking", "Post Visit" -> "Visit done", and remove "Documentation"
+        let stageListChanged = false;
+        const filteredStages = stages
+          .filter(st => {
+            if (st.name.trim().toLowerCase() === 'documentation') {
+              stageListChanged = true;
+              return false;
+            }
+            return true;
+          })
+          .map(st => {
+            const lowerName = st.name.trim().toLowerCase();
+            if (lowerName === 'bookings') {
+              stageListChanged = true;
+              return { ...st, name: 'Booking' };
+            }
+            if (lowerName === 'post visit') {
+              stageListChanged = true;
+              return { ...st, name: 'Visit done' };
+            }
+            return st;
+          });
+        stages = stageListChanged ? filteredStages.map((st, i) => ({ ...st, position: i + 1 })) : filteredStages;
+        if (stageListChanged) {
+          try {
+            localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, JSON.stringify(stages));
+          } catch {}
+        }
+
+        // Auto-heal default lists that have Visit done + Deal Closed to include "Booking" right after "Visit done"
+        const hasBookingsStage = stages.some(p => p.name.toLowerCase() === 'booking' || p.name.toLowerCase() === 'bookings');
+        const visitDoneIdx = stages.findIndex(p => p.name.toLowerCase() === 'visit done' || p.name.toLowerCase() === 'post visit');
+        const hasDealClosedStage = stages.some(p => p.name.toLowerCase() === 'deal closed');
+        if (!hasBookingsStage && visitDoneIdx !== -1 && hasDealClosedStage) {
+          stages.splice(visitDoneIdx + 1, 0, {
+            id: 'ps_bookings',
+            name: 'Booking',
+            color: '#10b981',
+            position: visitDoneIdx + 2,
+            rotting: 0
+          });
+          stages = stages.map((st, i) => ({ ...st, position: i + 1 }));
+          try {
+            localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, JSON.stringify(stages));
+          } catch {}
+        }
+
+        // Auto-heal default lists that have Visit Scheduled to include "Opportunity" right before "Visit Scheduled"
+        const hasOpportunityStage = stages.some(p => p.name.toLowerCase() === 'opportunity');
+        const visitScheduledIdx = stages.findIndex(p => p.name.toLowerCase() === 'visit scheduled');
+        if (!hasOpportunityStage && visitScheduledIdx !== -1) {
+          stages.splice(visitScheduledIdx, 0, {
+            id: 'ps_opportunity',
+            name: 'Opportunity',
+            color: '#0ea5e9',
+            position: visitScheduledIdx + 1,
+            rotting: 5
           });
           stages = stages.map((st, i) => ({ ...st, position: i + 1 }));
           try {
@@ -179,6 +244,7 @@ export function migrateLeadStage(
     // Details Sent / WhatsApp
     'whatsapp': 'Details Sent',
     'details sent': 'Details Sent',
+    'details send': 'Details Sent',
     'brochure sent': 'Details Sent',
 
     // Interested / Prospect / Opportunity / Qualified
@@ -192,43 +258,78 @@ export function migrateLeadStage(
 
     // Visit Scheduled
     'visit scheduled': 'Visit Scheduled',
+    'site visit scheduled': 'Visit Scheduled',
     'site visit': 'Visit Scheduled',
     'scheduled': 'Visit Scheduled',
     'missed visit': 'Visit Scheduled',
     'missed site visit': 'Visit Scheduled',
 
-    // Post Visit / Conducted
-    'visit done': 'Post Visit',
-    'sv done': 'Post Visit',
-    'post visit': 'Post Visit',
-    'revisit': 'Post Visit',
-    'revisit based': 'Post Visit',
-    'conducted': 'Post Visit',
+    // Visit done / Conducted
+    'visit done': 'Visit done',
+    'site visit done': 'Visit done',
+    'visit completed': 'Visit done',
+    'site visit completed': 'Visit done',
+    'sv done': 'Visit done',
+    'post visit': 'Visit done',
+    'revisit': 'Visit done',
+    'revisit done': 'Visit done',
+    'revisit based': 'Visit done',
+    're-visit': 'Visit done',
+    'conducted': 'Visit done',
 
-    // Documentation
-    'documentation': 'Documentation',
-    'kyc': 'Documentation',
-    'agreement': 'Documentation',
+    // Legacy Documentation -> Booking
+    'documentation': 'Booking',
+    'kyc': 'Booking',
+    'agreement': 'Booking',
 
     // Deal Closed / Won / Booked
     'booked': 'Deal Closed',
     'booking': 'Deal Closed',
+    'booking done': 'Deal Closed',
+    'bookings done': 'Deal Closed',
     'deal closed': 'Deal Closed',
     'won': 'Deal Closed',
     'confirmed': 'Deal Closed',
     'tentative booking': 'Deal Closed',
     'closed': 'Deal Closed',
 
-    // Not Interested / Lost / Unqualified
+    // Not Interested / Lost / Unqualified / Deal Cancel
     'unqualified': 'Not Interested',
     'lost': 'Not Interested',
     'not interested': 'Not Interested',
     'dead / no response': 'Not Interested',
+    'deal cancel': 'Not Interested',
+    'deal cancelled': 'Not Interested',
+    'booking cancel': 'Not Interested',
     'cancelled': 'Not Interested',
     'booking cancelled': 'Not Interested',
     'rejected': 'Not Interested',
     'junk': 'Not Interested'
   };
+
+  const findConfiguredByNames = (candidates: string[]): PipelineStageConfig | undefined => {
+    for (const c of candidates) {
+      const found = configuredStages.find(s => s.name.trim().toLowerCase() === c);
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  // Revisit semantic match when a dedicated Revisit stage exists in configuredStages
+  if (lower.includes('revisit') || lower === 're-visit') {
+    const revisitMatch = configuredStages.find(s => s.name.toLowerCase().includes('revisit'));
+    if (revisitMatch) {
+      return revisitMatch.name;
+    }
+  }
+
+  // Cancel semantic match when a dedicated Deal Cancel / Cancelled stage exists in configuredStages
+  if (lower.includes('cancel')) {
+    const cancelMatch = findConfiguredByNames(['deal cancel', 'deal cancelled', 'booking cancel', 'booking cancelled', 'cancelled']);
+    if (cancelMatch) {
+      return cancelMatch.name;
+    }
+  }
 
   const targetCanonical = legacyToCanonicalMap[lower];
   if (targetCanonical) {
@@ -236,6 +337,24 @@ export function migrateLeadStage(
     const configuredTarget = configuredStages.find(s => s.name.toLowerCase() === targetCanonical.toLowerCase());
     if (configuredTarget) {
       return configuredTarget.name;
+    }
+
+    // Semantic aliases when configuredStages uses custom stage names (e.g., "Site Visit done", "Booking Done", "Details Send", "Deal Cancel")
+    const semanticGroups: Record<string, string[]> = {
+      'Details Sent': ['details send', 'details sent', 'whatsapp', 'brochure sent'],
+      'Interested': ['interested', 'opportunity', 'prospect', 'qualified'],
+      'Visit Scheduled': ['visit scheduled', 'site visit scheduled', 'site visit'],
+      'Visit done': ['site visit done', 'visit done', 'post visit', 'sv done', 'visit completed'],
+      'Booking': ['booking', 'bookings', 'booking done', 'bookings done'],
+      'Deal Closed': ['deal closed', 'booking done', 'bookings done', 'booking', 'booked', 'won'],
+      'Not Interested': ['not interested', 'lost', 'unqualified', 'deal cancel', 'deal cancelled']
+    };
+    const groupCandidates = semanticGroups[targetCanonical];
+    if (groupCandidates) {
+      const semanticMatch = findConfiguredByNames(groupCandidates);
+      if (semanticMatch) {
+        return semanticMatch.name;
+      }
     }
   }
 
@@ -249,6 +368,58 @@ export function migrateLeadStage(
 
   // 4. Default fallback: First stage in configured pipeline (e.g. 'New Lead')
   return configuredStages[0]?.name || 'New Lead';
+}
+
+/**
+ * Resolves a requested stage name to the matching configured pipeline stage name if one exists,
+ * preserving the requested stage name when no configured stage matches.
+ */
+export function resolveConfiguredStageName(
+  requestedStage: string | null | undefined,
+  configuredStages: PipelineStageConfig[] = getStoredPipelineStages()
+): string {
+  const clean = String(requestedStage || '').trim();
+  if (!clean) return configuredStages[0]?.name || 'New Lead';
+  const lower = clean.toLowerCase();
+
+  const exact = configuredStages.find(s => s.name.trim().toLowerCase() === lower);
+  if (exact) return exact.name;
+
+  if (lower.includes('revisit') || lower === 're-visit') {
+    const rev = configuredStages.find(s => s.name.toLowerCase().includes('revisit'));
+    if (rev) return rev.name;
+    return clean;
+  }
+
+  if (['visit done', 'site visit done', 'post visit', 'sv done', 'visit completed', 'site visit completed', 'conducted'].includes(lower)) {
+    const sv = configuredStages.find(s =>
+      ['site visit done', 'visit done', 'post visit', 'sv done', 'visit completed'].includes(s.name.trim().toLowerCase())
+    );
+    if (sv) return sv.name;
+    return clean;
+  }
+
+  if (['booking done', 'bookings done', 'booking', 'bookings', 'booked'].includes(lower)) {
+    const bk = configuredStages.find(s =>
+      ['booking done', 'bookings done', 'booking', 'bookings', 'booked'].includes(s.name.trim().toLowerCase())
+    );
+    if (bk) return bk.name;
+    return clean;
+  }
+
+  if (['follow-up', 'follow up', 'followup', 'followup scheduled', 'call scheduled'].includes(lower)) {
+    const fu = configuredStages.find(s => s.name.toLowerCase().includes('follow'));
+    if (fu) return fu.name;
+    return clean;
+  }
+
+  if (['details send', 'details sent'].includes(lower)) {
+    const ds = configuredStages.find(s => ['details send', 'details sent'].includes(s.name.trim().toLowerCase()));
+    if (ds) return ds.name;
+    return clean;
+  }
+
+  return clean;
 }
 
 /**

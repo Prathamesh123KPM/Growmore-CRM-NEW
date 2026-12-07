@@ -203,6 +203,16 @@ export function deduplicateIncomingLead(
       const previousLogs = Array.isArray(existing.changeLogs) ? existing.changeLogs : [];
       const previousSecondaries = Array.isArray(existing.secondaryEnquiries) ? existing.secondaryEnquiries : [];
 
+      // Guard: If this exact incomingLeadgenId was already recorded in secondary enquiries or logs, do not duplicate
+      if (incomingLeadgenId && previousSecondaries.some(s => s && s.leadgenId === incomingLeadgenId)) {
+        return {
+          action: 'DUPLICATE_LEADGEN_SKIPPED',
+          lead: existing,
+          existingLeadId: existing.id,
+          message: `Duplicate leadgen_id "${incomingLeadgenId}" already recorded in secondary enquiries for lead #${existing.id}.`
+        };
+      }
+
       const updatedExisting: Lead = {
         ...existing,
         isReEnquired: true,
@@ -213,7 +223,7 @@ export function deduplicateIncomingLead(
         subStatus: existing.status === 'Lost' || existing.status === 'Dead / No Response' || existing.status === 'Unqualified'
           ? 'Warm (Re-Enquired)'
           : (existing.subStatus || 'Warm'),
-        changeLogs: [reEnquiryLog, ...previousLogs],
+        changeLogs: [reEnquiryLog, ...previousLogs].slice(0, 50),
         secondaryEnquiries: [
           ...previousSecondaries,
           {

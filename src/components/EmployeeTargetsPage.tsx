@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import PageHeader from './pages/PageHeader';
 import { Target, Users, Search, Building2, CheckCircle2, Edit3, Save, X, Shield, Sparkles, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Staff, Lead } from '../types';
-import { INITIAL_STAFF, updateStoredStaff } from '../data';
+import { updateStoredStaff, useLiveStaff } from '../data';
 import { 
   getStoredEmployeeTargets, 
   saveStoredEmployeeTargets, 
@@ -11,7 +11,8 @@ import {
   saveStoredBranchTargets,
   subscribeToBranchTargets,
   calculateBranchEmployeeTargetSum,
-  getBranchTargetComparison
+  getBranchTargetComparison,
+  resolveEmployeeTarget
 } from '../services/targetService';
 import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from './BranchesView';
 import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../leadRouting';
@@ -184,7 +185,7 @@ export function EmployeeTargetsPage({
           delete cleaned[k];
         }
       });
-      setTargetsMap(prev => ({ ...prev, ...cleaned }));
+      setTargetsMap(cleaned);
     });
   }, []);
 
@@ -199,6 +200,7 @@ export function EmployeeTargetsPage({
 
   // Target Editing Modal State
   const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
+  const [targetUnit, setTargetUnit] = useState<'lakhs' | 'cr'>('lakhs');
   const [editSalesTarget, setEditSalesTarget] = useState<string | number>('25000000');
   const [editRevTarget, setEditRevTarget] = useState<string | number>('7500000');
   const [editUnitsTarget, setEditUnitsTarget] = useState<string | number>('4');
@@ -226,22 +228,19 @@ export function EmployeeTargetsPage({
   };
 
   const getStaffTargetForPeriod = (staffId: string): EmployeeTargetConfig => {
+    const periodKey = `${selectedYear}-${selectedMonthId}`;
     const sObj = fullStaffList.find(s => s.id === staffId);
-    if (isAccountStaff(sObj)) {
+    if (sObj) {
+      const resolved = resolveEmployeeTarget(sObj, targetsMap, periodKey);
       return {
-        staffId,
-        staffName: sObj?.name || '',
-        targetMonth: `${selectedYear}-${selectedMonthId}`,
-        salesTarget: 0,
-        revenueTarget: 0,
-        bookingUnitsTarget: 0,
-        siteVisitsTarget: 0,
-        callsTargetPerDay: 0,
-        cashCollectionsTarget: 0
+        ...resolved,
+        targetMonth: resolved.targetMonth || periodKey,
+        callsTargetPerDay: resolved.callsTargetPerDay ?? 40,
+        cashCollectionsTarget: resolved.cashCollectionsTarget ?? Math.round((resolved.salesTarget || resolved.revenueTarget || 0) * 0.3),
       };
     }
 
-    const key = `${selectedYear}-${selectedMonthId}_${staffId}`;
+    const key = `${periodKey}_${staffId}`;
     if (targetsMap[key]) return targetsMap[key];
     if (targetsMap[staffId]) return targetsMap[staffId];
 
@@ -249,7 +248,7 @@ export function EmployeeTargetsPage({
     return {
       staffId,
       staffName: '',
-      targetMonth: `${selectedYear}-${selectedMonthId}`,
+      targetMonth: periodKey,
       salesTarget: def.revenueTarget || 15000000,
       revenueTarget: def.revenueTarget || 15000000,
       bookingUnitsTarget: def.bookingUnitsTarget || 4,
@@ -270,11 +269,14 @@ export function EmployeeTargetsPage({
       return;
     }
     const currentT = getStaffTargetForPeriod(staff.id);
-    const sl = currentT.salesTarget || currentT.revenueTarget || 20000000;
-    const rv = currentT.cashCollectionsTarget || Math.round(sl * 0.3);
+    const sl = currentT.salesTarget ?? currentT.revenueTarget ?? 15000000;
+    const rv = currentT.cashCollectionsTarget ?? Math.round(sl * 0.3);
+    const nextUnit: 'lakhs' | 'cr' = sl >= 10000000 && sl % 1000000 === 0 ? 'cr' : 'lakhs';
+    const div = nextUnit === 'lakhs' ? 100000 : 10000000;
+    setTargetUnit(nextUnit);
     setEditingStaff(staff);
-    setEditSalesTarget(String(sl));
-    setEditRevTarget(String(rv));
+    setEditSalesTarget(String(Number((sl / div).toFixed(2))));
+    setEditRevTarget(String(Number((rv / div).toFixed(2))));
     setEditUnitsTarget(currentT.bookingUnitsTarget != null ? String(currentT.bookingUnitsTarget) : '4');
     setEditVisitsTarget(currentT.siteVisitsTarget != null ? String(currentT.siteVisitsTarget) : '15');
     setEditCallsTarget(currentT.callsTargetPerDay != null ? String(currentT.callsTargetPerDay) : '40');
@@ -284,11 +286,15 @@ export function EmployeeTargetsPage({
     e.preventDefault();
     if (!editingStaff) return;
 
-    const periodKey = `${selectedYear}-${selectedMonthId}_${editingStaff.id}`;
-    const nowKey = `${defaultYear}-${defaultMonthId}_${editingStaff.id}`;
+    const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
+    const currentPeriod = `${defaultYear}-${defaultMonthId}`;
+    const nameLower = (editingStaff.name || '').trim().toLowerCase();
+    const periodKey = `${selectedPeriod}_${editingStaff.id}`;
+    const periodNameKey = `${selectedPeriod}_${nameLower}`;
 
-    const numSales = Number(editSalesTarget) || Number(editRevTarget) || 0;
-    const numRev = Number(editRevTarget) || Math.round(numSales * 0.3);
+    const mult = targetUnit === 'lakhs' ? 100000 : 10000000;
+    const numSales = Math.round((Number(editSalesTarget) || 0) * mult);
+    const numRev = editRevTarget !== '' ? Math.round((Number(editRevTarget) || 0) * mult) : Math.round(numSales * 0.3);
     const numUnits = Number(editUnitsTarget) || 0;
     const numVisits = Number(editVisitsTarget) || 0;
     const numCalls = Number(editCallsTarget) || 0;
@@ -296,7 +302,7 @@ export function EmployeeTargetsPage({
     const updated: EmployeeTargetConfig = {
       staffId: editingStaff.id,
       staffName: editingStaff.name,
-      targetMonth: `${selectedYear}-${selectedMonthId}`,
+      targetMonth: selectedPeriod,
       salesTarget: numSales,
       revenueTarget: numSales,
       bookingUnitsTarget: numUnits,
@@ -305,62 +311,77 @@ export function EmployeeTargetsPage({
       cashCollectionsTarget: numRev
     };
 
-    const newMap = {
+    const newMap: Record<string, EmployeeTargetConfig> = {
       ...targetsMap,
       [periodKey]: updated,
-      [nowKey]: updated,
-      [editingStaff.id]: updated,
-      [(editingStaff.name || '').toLowerCase()]: updated
+      ...(nameLower ? { [periodNameKey]: updated } : {})
     };
+
+    if (selectedPeriod === currentPeriod) {
+      newMap[editingStaff.id] = updated;
+      if (nameLower) newMap[nameLower] = updated;
+    }
 
     saveTargets(newMap);
 
     // CRITICAL: Saving an employee target must NEVER overwrite the branch record.
     // Branch targets are stored separately from employee targets.
 
-    const updatedStaffMember = {
-      ...editingStaff,
-      salesTarget: numSales,
-      siteVisitsCount: numVisits,
-      targetLeads: numUnits,
-    };
-    if (onUpdateStaff) onUpdateStaff(updatedStaffMember);
-    updateStoredStaff(updatedStaffMember);
+    if (selectedPeriod === currentPeriod) {
+      const updatedStaffMember: Staff = {
+        ...editingStaff,
+        salesTarget: numSales,
+        siteVisitsCount: numVisits,
+        targetLeads: numUnits,
+      };
+      if (onUpdateStaff) onUpdateStaff(updatedStaffMember);
+      updateStoredStaff(updatedStaffMember);
+    }
 
     setToastMsg(`Target updated for ${editingStaff.name} (${activePeriodTitle})!`);
     setTimeout(() => setToastMsg(''), 3500);
     setEditingStaff(null);
   };
 
-  // Combine allStaff with INITIAL_STAFF to guarantee 100% complete employee list
-  const fullStaffList = useMemo(() => {
-    const existing = new Map(allStaff.map(s => [s.id, s]));
-    INITIAL_STAFF.forEach(s => {
-      if (!existing.has(s.id)) {
-        existing.set(s.id, s);
-      }
-    });
-    return Array.from(existing.values());
-  }, [allStaff]);
+  const liveStaff = useLiveStaff(allStaff && allStaff.length > 0 ? allStaff : undefined);
+  const fullStaffList = useMemo(() => liveStaff, [liveStaff]);
 
   const handleApplyBaselineAll = () => {
-    if (!window.confirm(`Apply baseline target (₹1.50 Cr Revenue, 4 Units, 15 Site Visits, 40 Calls/Day) to all sales employees for ${activePeriodTitle}?`)) return;
+    if (!window.confirm(`Apply baseline target (₹1.50 Cr Sales, 4 Units, 15 Site Visits, 40 Calls/Day) to all sales employees for ${activePeriodTitle}?`)) return;
 
+    const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
+    const currentPeriod = `${defaultYear}-${defaultMonthId}`;
     const newMap = { ...targetsMap };
     fullStaffList
       .filter(s => s.id !== 'emp_1' && !s.name.toLowerCase().includes('sandeep sharma') && !isAccountStaff(s))
       .forEach(s => {
-        const key = `${selectedYear}-${selectedMonthId}_${s.id}`;
-        newMap[key] = {
+        const nameLower = (s.name || '').trim().toLowerCase();
+        const key = `${selectedPeriod}_${s.id}`;
+        const baselineRecord: EmployeeTargetConfig = {
           staffId: s.id,
           staffName: s.name,
-          targetMonth: `${selectedYear}-${selectedMonthId}`,
+          targetMonth: selectedPeriod,
+          salesTarget: 15000000,
           revenueTarget: 15000000,
           bookingUnitsTarget: 4,
           siteVisitsTarget: 15,
           callsTargetPerDay: 40,
           cashCollectionsTarget: 4500000
         };
+        newMap[key] = baselineRecord;
+        if (nameLower) newMap[`${selectedPeriod}_${nameLower}`] = baselineRecord;
+        if (selectedPeriod === currentPeriod) {
+          newMap[s.id] = baselineRecord;
+          if (nameLower) newMap[nameLower] = baselineRecord;
+          const updatedStaffMember: Staff = {
+            ...s,
+            salesTarget: 15000000,
+            siteVisitsCount: 15,
+            targetLeads: 4,
+          };
+          if (onUpdateStaff) onUpdateStaff(updatedStaffMember);
+          updateStoredStaff(updatedStaffMember);
+        }
       });
 
     saveTargets(newMap);
@@ -377,7 +398,7 @@ export function EmployeeTargetsPage({
     });
 
     leads.forEach(l => {
-      const assignedName = (l.assignedTo || l.siteVisitConductedByName || '').toLowerCase();
+      const assignedName = ((l as any).bookedBySales || l.assignedTo || l.siteVisitConductedByName || '').toLowerCase();
       const matchStaff = fullStaffList.find(s => s.name.toLowerCase() === assignedName || s.id === l.assignedStaffId);
 
       if (matchStaff) {
@@ -425,7 +446,7 @@ export function EmployeeTargetsPage({
         const q = searchTerm.toLowerCase().trim();
         const name = s.name.toLowerCase();
         const role = (s.role || s.designation || '').toLowerCase();
-        const loc = (s.location || '').toLowerCase();
+        const loc = (s.branch || s.location || '').toLowerCase();
 
         // Non-superadmin branch manager is strictly scoped to their branch staff
         if (!isAdminSandeep && userAssignedBranch !== 'All') {
@@ -453,7 +474,7 @@ export function EmployeeTargetsPage({
 
     employeeStaff.forEach(s => {
       const t = getStaffTargetForPeriod(s.id);
-      totalRevenue += t.revenueTarget || 0;
+      totalRevenue += t.salesTarget || t.revenueTarget || 0;
       totalUnits += t.bookingUnitsTarget || 0;
       totalVisits += t.siteVisitsTarget || 0;
     });
@@ -504,242 +525,166 @@ export function EmployeeTargetsPage({
 
       {/* Page Header */}
       <PageHeader
-        title="Employee Target Assignment & Calendar Matrix"
-        subtitle="Set, allocate, and monitor monthly/yearly sales revenue targets, property unit quotas, site visits, and daily calls for all CRM staff"
+        title="Employee Target Assignment"
+        subtitle={`Allocate and monitor monthly or yearly sales, unit, and site visit targets for ${activePeriodTitle}`}
         breadcrumbs={[{ label: 'Settings' }, { label: 'Employee Targets' }]}
-        badge={{ text: 'Sandeep Admin Portal', variant: 'rose' }}
-        icon={<Target className="w-5 h-5 text-rose-500" />}
+        icon={<Target className="w-5 h-5 text-indigo-600" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
+              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+              <span className="text-slate-500 font-semibold">Year:</span>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                className="bg-transparent text-slate-900 font-extrabold text-xs focus:outline-none cursor-pointer"
+              >
+                {CALENDAR_YEARS.map(y => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              onClick={handleApplyBaselineAll}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+              <span>Apply Baseline ({activePeriodTitle})</span>
+            </button>
+          </div>
+        }
       />
 
-      {/* Target Period & Controls Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950 p-5 rounded-2xl border border-indigo-500/30 text-white flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center shrink-0">
-            <Shield className="w-6 h-6 text-indigo-400" />
+      {/* Compact Period Selector */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CALENDAR_MONTHS.map(m => {
+              const isActive = selectedMonthId === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSelectedMonthId(m.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/70'
+                  }`}
+                >
+                  {m.short}
+                </button>
+              );
+            })}
           </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUARTER_PERIODS.map(q => {
+              const isActive = selectedMonthId === q.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => setSelectedMonthId(q.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                  }`}
+                >
+                  {q.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 3 Clean Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-black tracking-tight text-white flex items-center gap-2">
-              <span>Admin Employee Target Allocation</span>
-              <span className="text-[10px] bg-indigo-500/30 text-indigo-300 px-2.5 py-0.5 rounded-full border border-indigo-500/40 font-mono">
-                Sandeep Sharma Admin
-              </span>
-            </h3>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Target period active: <strong className="text-amber-400 font-mono">{activePeriodTitle}</strong>. Targets automatically calculate live achievements across all branches.
-            </p>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Allocated Revenue Target</span>
+            <p className="text-xl font-black text-slate-900 font-mono mt-0.5">{formatRupees(totalAggregates.totalRevenue)}</p>
+            <span className="text-[11px] text-indigo-600 font-semibold block mt-0.5">{totalAggregates.totalStaff} Employees</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <Target className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Target Year Selector */}
-          <div className="flex items-center gap-2 bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
-            <Calendar className="w-4 h-4 text-amber-400" />
-            <span className="text-slate-400 font-medium">Year:</span>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(e.target.value)}
-              className="bg-transparent text-white font-black text-sm focus:outline-none cursor-pointer"
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Allocated Unit Bookings</span>
+            <p className="text-xl font-black text-[#00AFD1] font-mono mt-0.5">{totalAggregates.totalUnits} Units</p>
+            <span className="text-[11px] text-slate-500 font-medium block mt-0.5">Target property deals</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-cyan-50 text-[#00AFD1] flex items-center justify-center shrink-0">
+            <Building2 className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Site Visit Target</span>
+            <p className="text-xl font-black text-emerald-600 font-mono mt-0.5">{totalAggregates.totalVisits} Visits</p>
+            <span className="text-[11px] text-slate-500 font-medium block mt-0.5">Walkthrough quota</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
+      {/* Clean Branch Targets vs Employees Sum Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {branchComparisons.map((comp) => {
+          const isSelected = branchFilter === comp.branchName;
+          return (
+            <button
+              key={comp.branchName}
+              type="button"
+              onClick={() => setBranchFilter(prev => prev === comp.branchName ? 'All' : comp.branchName)}
+              className={`text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
+                isSelected
+                  ? 'border-indigo-600 bg-indigo-50/40 ring-2 ring-indigo-200 shadow-xs'
+                  : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
+              }`}
             >
-              {CALENDAR_YEARS.map(y => (
-                <option key={y} value={y} className="bg-slate-900 text-white">{y}</option>
-              ))}
-            </select>
-          </div>
-
-          <button
-            onClick={handleApplyBaselineAll}
-            className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-md"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>Apply Baseline for {activePeriodTitle}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 🗓️ MONTH & QUARTER CALENDAR STRIP */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-indigo-600" />
-            Select Month / Period Calendar ({selectedYear})
-          </span>
-          <span className="text-xs font-bold text-indigo-600 font-mono bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
-            Active: {activePeriodTitle}
-          </span>
-        </div>
-
-        {/* Months Bar */}
-        <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">
-          {CALENDAR_MONTHS.map(m => {
-            const isActive = selectedMonthId === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSelectedMonthId(m.id)}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer text-center flex flex-col items-center justify-center ${
-                  isActive
-                    ? 'bg-indigo-600 text-white shadow-md scale-105 ring-2 ring-indigo-300'
-                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/70'
-                }`}
-              >
-                <span className="text-[11px] font-black">{m.short}</span>
-                <span className={`text-[9px] font-mono mt-0.5 ${isActive ? 'text-indigo-200' : 'text-slate-400'}`}>
-                  {selectedYear}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                  {comp.branchName}
                 </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Quarters & Annual Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider mr-1">Quarters & Annual:</span>
-          {QUARTER_PERIODS.map(q => {
-            const isActive = selectedMonthId === q.id;
-            return (
-              <button
-                key={q.id}
-                type="button"
-                onClick={() => setSelectedMonthId(q.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-slate-900 text-white shadow-xs font-black'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
-                }`}
-              >
-                {q.name}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4 Key Aggregation Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-2xs space-y-1 hover:border-indigo-500 transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Total Allocated Revenue Target</span>
-          <p className="text-xl font-black text-slate-900 font-mono">{formatRupees(totalAggregates.totalRevenue)}</p>
-          <span className="text-[10px] text-indigo-600 font-bold block">Assigned across {totalAggregates.totalStaff} Employees</span>
-        </div>
-
-        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-2xs space-y-1 hover:border-[#00AFD1] transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Total Allocated Unit Bookings</span>
-          <p className="text-xl font-black text-[#00AFD1] font-mono">{totalAggregates.totalUnits} Units</p>
-          <span className="text-[10px] text-slate-400 font-bold block">Target property deals</span>
-        </div>
-
-        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-2xs space-y-1 hover:border-emerald-500 transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Total Site Visit Target</span>
-          <p className="text-xl font-black text-emerald-600 font-mono">{totalAggregates.totalVisits} Walkthroughs</p>
-          <span className="text-[10px] text-emerald-600 font-bold block">Client walkthrough quota</span>
-        </div>
-
-        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-2xs space-y-1 hover:border-purple-500 transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Target Period Calendar</span>
-          <p className="text-xl font-black text-purple-700 font-mono">{activePeriodTitle}</p>
-          <span className="text-[10px] text-slate-400 font-bold block">Active tracking period</span>
-        </div>
-      </div>
-
-      {/* 🏢 BRANCH TARGETS VS EMPLOYEES TARGET SUM (ISOLATED COMPARISON MATRIX) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center font-bold text-sm">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-black text-slate-900 tracking-tight flex items-center gap-2">
-                <span>Branch Targets vs Employees Target Sum</span>
-                <span className="text-[10px] bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-bold">
-                  Separate Storage
+                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                  comp.salesAllocatedPct >= 95 && comp.salesAllocatedPct <= 105
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : comp.salesAllocatedPct < 95
+                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                    : 'bg-blue-50 text-blue-700 border border-blue-200'
+                }`}>
+                  {comp.salesAllocatedPct}% Allocated
                 </span>
-              </h3>
-              <p className="text-xs text-slate-500 font-medium">
-                Official branch targets are stored separately from employee targets. Updating employee targets will never overwrite branch records.
-              </p>
-            </div>
-          </div>
-          <div className="text-xs text-slate-500 font-medium">
-            Active Period: <strong className="text-indigo-600 font-mono">{activePeriodTitle}</strong>
-          </div>
-        </div>
+              </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-          {branchComparisons.map((comp) => {
-            const isSelected = branchFilter === comp.branchName;
-            return (
-              <div 
-                key={comp.branchName}
-                onClick={() => setBranchFilter(prev => prev === comp.branchName ? 'All' : comp.branchName)}
-                className={`p-4 rounded-xl border transition-all cursor-pointer space-y-2.5 ${
-                  isSelected 
-                    ? 'border-indigo-600 bg-indigo-50/40 ring-2 ring-indigo-200 shadow-xs' 
-                    : 'border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-purple-600" />
-                    {comp.branchName} Branch
-                  </span>
-                  <span className={`text-[9.5px] font-black px-2 py-0.5 rounded-full ${
-                    comp.salesAllocatedPct >= 95 && comp.salesAllocatedPct <= 105
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      : comp.salesAllocatedPct < 95
-                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                      : 'bg-blue-100 text-blue-800 border border-blue-200'
-                  }`}>
-                    {comp.salesAllocatedPct}% Allocated
-                  </span>
+              <div className="flex items-baseline justify-between text-xs font-mono pt-1 border-t border-slate-100">
+                <div>
+                  <span className="text-[10px] font-sans text-slate-400 block">Branch Target</span>
+                  <strong className="text-slate-900">{formatINRCompact(comp.branchTarget.salesTarget)}</strong>
                 </div>
-
-                <div className="space-y-1.5 text-xs">
-                  {/* Sales Target Comparison */}
-                  <div className="bg-white p-2 rounded-lg border border-slate-200/70 space-y-0.5">
-                    <span className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider block">Gross Sales</span>
-                    <div className="flex items-center justify-between font-mono">
-                      <span className="text-slate-500 text-[11px]">Branch Target:</span>
-                      <strong className="text-purple-700 text-xs">{formatINRCompact(comp.branchTarget.salesTarget)}</strong>
-                    </div>
-                    <div className="flex items-center justify-between font-mono border-t border-slate-100 pt-0.5">
-                      <span className="text-slate-500 text-[11px]">Employees Sum:</span>
-                      <strong className="text-indigo-600 text-xs">{formatINRCompact(comp.employeeSum.totalSalesTarget)}</strong>
-                    </div>
-                  </div>
-
-                  {/* Deals & SVs Comparison */}
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
-                    <div className="bg-white p-1.5 rounded-lg border border-slate-200/70 text-center">
-                      <span className="text-[9px] font-bold text-slate-400 block font-sans uppercase">Deals Target</span>
-                      <div className="mt-0.5">
-                        <span className="text-blue-700 font-bold">{comp.branchTarget.bookingTarget}</span>
-                        <span className="text-slate-400 mx-1">/</span>
-                        <span className="text-indigo-600 font-bold">{comp.employeeSum.totalBookingUnitsTarget} Sum</span>
-                      </div>
-                    </div>
-                    <div className="bg-white p-1.5 rounded-lg border border-slate-200/70 text-center">
-                      <span className="text-[9px] font-bold text-slate-400 block font-sans uppercase">Site Visits</span>
-                      <div className="mt-0.5">
-                        <span className="text-purple-700 font-bold">{comp.branchTarget.svTarget}</span>
-                        <span className="text-slate-400 mx-1">/</span>
-                        <span className="text-indigo-600 font-bold">{comp.employeeSum.totalSiteVisitsTarget} Sum</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1 text-[10px] text-slate-500">
-                  <span>{comp.employeeSum.employeeCount} Staff Members</span>
-                  <span className="font-bold text-indigo-600 hover:underline">
-                    {isSelected ? '✓ Filtered' : 'Filter by branch →'}
-                  </span>
+                <div className="text-right">
+                  <span className="text-[10px] font-sans text-slate-400 block">Staff Sum ({comp.employeeSum.employeeCount})</span>
+                  <strong className="text-indigo-600">{formatINRCompact(comp.employeeSum.totalSalesTarget)}</strong>
                 </div>
               </div>
-            );
-          })}
-        </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                <span>Deals: <strong className="text-slate-800">{comp.employeeSum.totalBookingUnitsTarget}/{comp.branchTarget.bookingTarget}</strong></span>
+                <span>Visits: <strong className="text-slate-800">{comp.employeeSum.totalSiteVisitsTarget}/{comp.branchTarget.svTarget}</strong></span>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* Staff Filter Toolbar & Table Card */}
@@ -811,7 +756,7 @@ export function EmployeeTargetsPage({
                 const perf = staffPerformanceMap[staff.id] || { revenue: 0, units: 0, visits: 0, calls: 0 };
                 
                 const achievedInRupees = perf.revenue;
-                const rawTarget = Number(target.salesTarget || target.revenueTarget) || 15000000;
+                const rawTarget = Number(target.salesTarget ?? target.revenueTarget ?? 0);
                 const targetInRupees = rawTarget > 0 && rawTarget < 100
                   ? rawTarget * 10000000
                   : (rawTarget >= 100 && rawTarget <= 10000 ? rawTarget * 100000 : rawTarget);
@@ -838,14 +783,14 @@ export function EmployeeTargetsPage({
                       <p className="font-semibold text-slate-700 dark:text-slate-200">{staff.designation || staff.role}</p>
                       <p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1 mt-0.5">
                         <Building2 className="w-3 h-3 text-indigo-400" />
-                        {staff.location || 'Palghar (HO)'}
+                        {staff.branch || staff.location || 'Palghar (HO)'}
                       </p>
                     </td>
 
                     <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 dark:text-white">
-                      <div>{formatRupees(target.salesTarget || target.revenueTarget)}</div>
+                      <div>{formatRupees(target.salesTarget ?? target.revenueTarget ?? 0)}</div>
                       <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
-                        Rev: {formatRupees(target.cashCollectionsTarget || Math.round((target.revenueTarget || 0) * 0.3))}
+                        Rev: {formatRupees(target.cashCollectionsTarget ?? Math.round((target.salesTarget ?? target.revenueTarget ?? 0) * 0.3))}
                       </div>
                     </td>
 
@@ -914,7 +859,7 @@ export function EmployeeTargetsPage({
                 </div>
                 <div>
                   <h3 className="text-base font-black text-slate-900">Set Targets: {editingStaff.name}</h3>
-                  <p className="text-xs text-indigo-600 font-bold">Period: {activePeriodTitle} · {editingStaff.location}</p>
+                  <p className="text-xs text-indigo-600 font-bold">Period: {activePeriodTitle} · {editingStaff.branch || editingStaff.location}</p>
                 </div>
               </div>
 
@@ -952,48 +897,89 @@ export function EmployeeTargetsPage({
             )}
 
             <form onSubmit={handleSaveStaffTarget} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Target Calendar Period</label>
-                <input
-                  type="text"
-                  disabled
-                  value={activePeriodTitle}
-                  className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-bold"
-                />
+              <div className="flex items-end justify-between gap-3">
+                <div className="flex-1">
+                  <label className="block font-bold text-slate-700 mb-1">Target Calendar Period</label>
+                  <input
+                    type="text"
+                    disabled
+                    value={activePeriodTitle}
+                    className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Input Unit</label>
+                  <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (targetUnit !== 'lakhs') {
+                          setEditSalesTarget(v => v ? String(Number(((Number(v) || 0) * 100).toFixed(2))) : '0');
+                          setEditRevTarget(v => v ? String(Number(((Number(v) || 0) * 100).toFixed(2))) : '0');
+                          setTargetUnit('lakhs');
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                        targetUnit === 'lakhs' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Lakhs (L)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (targetUnit !== 'cr') {
+                          setEditSalesTarget(v => v ? String(Number(((Number(v) || 0) / 100).toFixed(2))) : '0');
+                          setEditRevTarget(v => v ? String(Number(((Number(v) || 0) / 100).toFixed(2))) : '0');
+                          setTargetUnit('cr');
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                        targetUnit === 'cr' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Crores (Cr)
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Sales Target (₹ Amount) *</label>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Sales Target ({targetUnit === 'lakhs' ? 'in ₹ Lakhs' : 'in ₹ Cr'}) *
+                  </label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    placeholder="e.g. 25000000"
+                    inputMode="decimal"
+                    placeholder={targetUnit === 'lakhs' ? 'e.g. 50 (50L) or 200 (2 Cr)' : 'e.g. 2.5'}
                     value={editSalesTarget}
                     onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9]/g, '');
+                      const val = e.target.value.replace(/[^0-9.]/g, '');
                       setEditSalesTarget(val);
-                      setEditRevTarget(String(Math.round((Number(val) || 0) * 0.3)));
+                      setEditRevTarget(val ? String(Number(((Number(val) || 0) * 0.3).toFixed(2))) : '');
                     }}
                     className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-bold font-mono focus:outline-none focus:border-indigo-500"
                   />
                   <span className="text-[10px] text-indigo-600 font-bold block mt-0.5">
-                    = {formatRupees(Number(editSalesTarget) || 0)}
+                    = {formatINRCompact((Number(editSalesTarget) || 0) * (targetUnit === 'lakhs' ? 100000 : 10000000))} ({formatRupees(Math.round((Number(editSalesTarget) || 0) * (targetUnit === 'lakhs' ? 100000 : 10000000)))})
                   </span>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Revenue Target (₹ Amount) *</label>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Revenue Target ({targetUnit === 'lakhs' ? 'in ₹ Lakhs' : 'in ₹ Cr'}) *
+                  </label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    placeholder="e.g. 7500000"
+                    inputMode="decimal"
+                    placeholder={targetUnit === 'lakhs' ? 'e.g. 15 (15L) or 60 (60L)' : 'e.g. 0.75'}
                     value={editRevTarget}
-                    onChange={(e) => setEditRevTarget(e.target.value.replace(/[^0-9]/g, ''))}
+                    onChange={(e) => setEditRevTarget(e.target.value.replace(/[^0-9.]/g, ''))}
                     className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-bold font-mono focus:outline-none focus:border-emerald-500"
                   />
                   <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">
-                    = {formatRupees(Number(editRevTarget) || 0)}
+                    = {formatINRCompact((Number(editRevTarget) || 0) * (targetUnit === 'lakhs' ? 100000 : 10000000))} ({formatRupees(Math.round((Number(editRevTarget) || 0) * (targetUnit === 'lakhs' ? 100000 : 10000000)))})
                   </span>
                 </div>
               </div>
@@ -1051,7 +1037,7 @@ export function EmployeeTargetsPage({
                   Estimated Cash Collection Target
                 </p>
                 <p className="text-xs text-emerald-700 font-mono font-bold">
-                  {formatRupees(Number(editRevTarget) || 0)} (Collection & Revenue Quota)
+                  {formatRupees(Math.round((Number(editRevTarget) || 0) * (targetUnit === 'lakhs' ? 100000 : 10000000)))} (Collection & Revenue Quota)
                 </p>
               </div>
 

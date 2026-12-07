@@ -15,6 +15,7 @@ export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentCha
 function loadInitialCachedLeads(): Lead[] {
   if (typeof window === 'undefined') return [];
   try {
+    if (!localStorage.getItem('boss_crm_clean_slate_20261127_v8')) return [];
     const raw = localStorage.getItem('boss_crm_leads_v105_authoritative') || localStorage.getItem('boss_crm_leads_cache_v1');
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -29,4 +30,12 @@ function loadInitialCachedLeads(): Lead[] {
 let state: CloudLeadState = { leads: loadInitialCachedLeads(), status: 'connecting' };
 export function getCloudLeadState(): CloudLeadState { return state; }
 export function getCloudLeads(): Lead[] { return state.leads; }
-export function publishCloudLeadState(next: CloudLeadState) { state = next; }
+export function publishCloudLeadState(next: CloudLeadState) {
+  state = next;
+  if (next.status === 'synced' && typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem('boss_crm_leads_v105_authoritative');
+      localStorage.removeItem('boss_crm_leads_cache_v1');
+    } catch {}
+  }
+}

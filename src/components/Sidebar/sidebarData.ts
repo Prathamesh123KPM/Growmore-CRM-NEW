@@ -145,7 +145,21 @@ export const ENTERPRISE_SIDEBAR_GROUPS: MenuGroup[] = [
       { id: 'duplicate_leads', label: 'Duplicate / Re-engaged', icon: UserX, route: 'leads/duplicate', roles: ['Super Admin', 'Director', 'Sales Manager', 'Branch Head'] },
       { id: 'lead_merge', label: 'Admin Lead Merge', icon: Layers, route: 'leads/merge', roles: ['Super Admin', 'Director', 'Sales Manager'], badge: { text: 'Fusion', variant: 'purple' } },
       { id: 'lead_assignment', label: 'Lead Routing', icon: UserCheck, route: 'leads/assignment', roles: ['Super Admin'] },
-      { id: 'lead_transfer', label: 'Route Transfer', icon: GitBranch, route: 'leads/transfer', roles: ['Super Admin', 'Director'], badge: { text: 'Sell.Do Flow', variant: 'purple' } },
+      {
+        id: 'lead_transfer_header',
+        label: 'Route Transfer',
+        isHeader: true,
+        icon: GitBranch,
+        route: 'leads/transfer',
+        roles: ['Super Admin', 'Director'],
+        children: [
+          { id: 'rt_priority', label: 'Routing Configuration', icon: Filter, route: 'leads/transfer?tab=priority', badge: { text: 'Sell.Do', variant: 'purple' }, roles: ['Super Admin', 'Director'] },
+          { id: 'rt_sources', label: 'Lead Sources', icon: Zap, route: 'leads/transfer?tab=sources', roles: ['Super Admin', 'Director'] },
+          { id: 'rt_projects', label: 'Select Projects', icon: Building2, route: 'leads/transfer?tab=projects', roles: ['Super Admin', 'Director'] },
+          { id: 'rt_staff', label: 'Select Staff', icon: Users, route: 'leads/transfer?tab=staff', roles: ['Super Admin', 'Director'] },
+          { id: 'rt_review', label: 'Review & Transfer', icon: CheckCircle2, route: 'leads/transfer?tab=review', roles: ['Super Admin', 'Director'] }
+        ]
+      },
       {
         id: 'active_campaigns_header',
         label: 'Active Campaigns',
@@ -159,51 +173,6 @@ export const ENTERPRISE_SIDEBAR_GROUPS: MenuGroup[] = [
           { id: 'housing_camps', label: 'Housing.com & Portals', icon: Building2, route: 'superadmin/active-campaigns', badge: { text: 'Portals', variant: 'cyan' }, roles: ['Super Admin', 'Director', 'Sales Manager', 'Branch Head', 'Sales Executive', 'Telecaller', 'Accountant'] },
           { id: 'google_ads_camps', label: 'Google & WhatsApp Ads', icon: Zap, route: 'superadmin/active-campaigns', badge: { text: 'Search', variant: 'emerald' }, roles: ['Super Admin', 'Director', 'Sales Manager', 'Branch Head', 'Sales Executive', 'Telecaller', 'Accountant'] }
         ]
-      },
-      
-      // SMART LISTS
-      {
-        id: 'smart_lists_header',
-        label: 'Smart Lists',
-        isHeader: true,
-        icon: Filter,
-        route: '',
-        children: [
-          { id: 'quick_find', label: 'Quick Find', icon: Filter, route: 'leads/quick-find' },
-          { id: 'new_enquiries', label: 'New Enquiries', icon: UserPlus, route: 'leads/new-enquiries' },
-          { id: 'missed_calls', label: 'Missed Calls', icon: PhoneMissed, route: 'leads/missed-calls' },
-          { id: 'untouched_leads', label: 'Untouched Leads', icon: Clock, route: 'leads/untouched' },
-          { id: 'missed_followups', label: 'Missed Followups', icon: Bell, route: 'leads/missed-followups' }
-        ]
-      },
-
-      // PIPELINE STAGES
-      {
-        id: 'pipeline_stages_header',
-        label: 'Pipeline Stages',
-        isHeader: true,
-        icon: TrendingUp,
-        route: '',
-        get children() {
-          const stages = getStoredPipelineStages();
-          return stages.map(s => {
-            const lower = s.name.toLowerCase();
-            const icon = lower.includes('closed') || lower.includes('deal') ? Award :
-              lower.includes('visit') ? Compass :
-              lower.includes('attempt') || lower.includes('ring') ? PhoneCall :
-              lower.includes('detail') || lower.includes('sent') ? FileText :
-              lower.includes('interest') ? CheckCircle2 :
-              lower.includes('doc') ? FileSpreadsheet :
-              lower.includes('not interest') || lower.includes('lost') ? UserX :
-              CircleDot;
-            return {
-              id: `pipe_${s.id || s.name}`,
-              label: s.name,
-              icon,
-              route: `leads?stage=${encodeURIComponent(s.name)}`
-            };
-          });
-        }
       }
     ]
   },
@@ -314,9 +283,8 @@ export const ENTERPRISE_SIDEBAR_GROUPS: MenuGroup[] = [
       { id: 'users_staff', label: 'Users & Staff', icon: Users, route: 'settings/users', roles: ['Super Admin'] },
       { id: 'staff_profile_direct', label: 'Employee URL Pages', icon: UserCheck, route: 'staff-profile&staffId=emp_1', badge: { text: '19 Pages', variant: 'indigo' }, roles: ['Super Admin'] },
       { id: 'roles_permissions', label: 'Roles & Permissions', icon: Shield, route: 'settings/roles', roles: ['Super Admin'] },
-      { id: 'pipeline_config', label: 'Pipeline Stages', icon: TrendingUp, route: 'settings/pipeline-stages', roles: ['Super Admin'] },
       { id: 'form_mapping_config', label: 'Form ID Mapping', icon: TableIcon, route: 'settings/form-mapping', badge: { text: 'Ingest', variant: 'cyan' }, roles: ['Super Admin', 'Director', 'Sales Manager'] },
-      { id: 'integrations_config', label: 'Integrations & Webhooks', icon: Radio, route: 'settings/integrations', roles: ['Super Admin'] }
+      { id: 'download_leads', label: 'Download Leads', icon: Download, route: 'settings/download-leads', badge: { text: 'Admin', variant: 'emerald' }, roles: ['Super Admin'] }
     ]
   }
 ];

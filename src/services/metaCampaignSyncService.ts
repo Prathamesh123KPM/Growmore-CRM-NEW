@@ -32,6 +32,8 @@ class MetaCampaignSyncService {
   private timerId: any = null;
   private intervalMs: number = 12000; // 12 seconds interval
   private lastSyncTime: number = 0;
+  private consecutiveFailures: number = 0;
+  private nextAllowedSyncAt: number = 0;
   private previousStatuses: Map<string, 'ACTIVE' | 'PAUSED' | 'INACTIVE'> = new Map();
   private listeners: Set<MetaCampaignSyncListener> = new Set();
   private notificationListeners: Set<(change: CampaignStatusChange) => void> = new Set();
@@ -98,11 +100,24 @@ class MetaCampaignSyncService {
     if (this.isSyncing && !force) {
       return { campaigns: [], changes: [] };
     }
+    if (!force && Date.now() < this.nextAllowedSyncAt) {
+      return { campaigns: [], changes: [] };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { campaigns: [], changes: [] };
+    }
 
     this.isSyncing = true;
     try {
       const token = getMetaAccessToken();
       const campaigns = await fetchLiveCampaignsFromMeta(token, undefined, false);
+      if (campaigns.length > 0) {
+        this.consecutiveFailures = 0;
+        this.nextAllowedSyncAt = 0;
+      } else {
+        this.consecutiveFailures++;
+        this.nextAllowedSyncAt = Date.now() + Math.min(300000, 30000 * this.consecutiveFailures);
+      }
 
       const changes: CampaignStatusChange[] = [];
       const nowStr = new Date().toISOString();
@@ -160,7 +175,9 @@ class MetaCampaignSyncService {
 
       return { campaigns, changes };
     } catch (err) {
-      console.error('[MetaCampaignSync] Error during live sync:', err);
+      this.consecutiveFailures++;
+      this.nextAllowedSyncAt = Date.now() + Math.min(300000, 30000 * this.consecutiveFailures);
+      console.warn('[MetaCampaignSync] Background sync notice:', (err as any)?.message || err);
       return { campaigns: [], changes: [] };
     } finally {
       this.isSyncing = false;

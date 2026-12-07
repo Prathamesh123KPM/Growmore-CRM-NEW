@@ -85,7 +85,7 @@ test('No Feature Activity untouched leads count matches between dashboard and sm
   const testLeads = [
     // 2 active leads from yesterday onwards (inactive > 24h) -> untouched
     { id: 'T1', name: 'Lead 1', createdDate: yest.toISOString(), status: 'Prospect', followUpHistory: [] },
-    { id: 'T2', name: 'Lead 2', createdDate: yest.toISOString(), status: 'New', followUpHistory: [] },
+    { id: 'T2', name: 'Lead 2', createdDate: yest.toISOString(), status: 'Attempted', followUpHistory: [] },
     // 1 old lead from 30 days ago -> historical untouched
     { id: 'T3', name: 'Lead 3', createdDate: oldDate.toISOString(), status: 'Prospect', followUpHistory: [] },
   ];

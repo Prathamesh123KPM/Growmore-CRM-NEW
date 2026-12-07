@@ -37,8 +37,14 @@ export default defineConfig(() => {
             if (id.includes('/pages/reports/')) {
               return 'crm-reports';
             }
-            if (id.includes('/components/LeadsView') || id.includes('/pages/leads/') || id.includes('/pages/conversations/')) {
-              return 'crm-leads';
+            if (id.includes('/components/LeadsView')) {
+              return 'crm-leads-view';
+            }
+            if (id.includes('/pages/leads/')) {
+              return 'crm-leads-pages';
+            }
+            if (id.includes('/pages/conversations/')) {
+              return 'crm-conversations';
             }
             if (id.includes('/pages/tasks/')) {
               return 'crm-tasks';

@@ -317,12 +317,12 @@ export {
 };
 
 /**
- * Formats a lead ID into a permanent, readable sequence ID like 'L-0001'.
+ * Formats a lead ID into a permanent, readable sequential digit code starting from 1 (e.g. '1', '2', '3851').
  * Keeps internal / Meta IDs hidden from normal view.
- * The display ID is assigned once and NEVER changes across pages, sorting, or smart lists.
+ * The digit code is assigned sequentially and NEVER changes across pages, sorting, or smart lists.
  */
 export function formatLeadId(leadOrId?: any, _fallbackSeq?: number): string {
-  if (!leadOrId && _fallbackSeq === undefined) return 'L-0001';
+  if (!leadOrId && _fallbackSeq === undefined) return '1';
   return getOrAssignLeadDisplayId(leadOrId);
 }
 
@@ -448,5 +448,88 @@ export function stripHtml(raw?: string | null): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Lead Acquisition Channel Types:
+ * - '99acres': Delivered via 99acres portal direct webhook integration
+ * - 'meta': Ingested via Meta Ads (Facebook / Instagram / Graph API)
+ * - 'custom': Manually created, walk-in, referral, bulk-upload, channel partner, direct
+ */
+export type LeadChannel = '99acres' | 'meta' | 'custom';
+
+/**
+ * Checks if a lead originated from 99acres real estate portal
+ */
+export function is99AcresLead(lead?: any): boolean {
+  if (!lead) return false;
+  const s = String(lead.source || '').toLowerCase();
+  const c = String(lead.campaign || lead.campaignName || '').toLowerCase();
+  const ls = String(lead.leadSource || '').toLowerCase();
+  const p = String(lead.portal || '').toLowerCase();
+  const n = String(lead.notes || '').toLowerCase();
+  const d = String(lead.details || '').toLowerCase();
+  return (
+    s.includes('99acres') || s.includes('99 acres') || s.includes('99') ||
+    c.includes('99acres') || c.includes('99 acres') ||
+    ls.includes('99acres') || ls.includes('99 acres') ||
+    p.includes('99acres') || p.includes('99 acres') ||
+    n.includes('99acres') || n.includes('99 acres') ||
+    d.includes('99acres') || d.includes('99 acres')
+  );
+}
+
+/**
+ * Checks if a lead originated from Meta Ads (Facebook / Instagram / Graph API)
+ */
+export function isMetaLead(lead?: any): boolean {
+  if (!lead) return false;
+  if (is99AcresLead(lead)) return false;
+
+  // 1. Meta-specific identifiers from Graph API & webhooks
+  if (
+    lead.leadgenId ||
+    lead.formId ||
+    lead.form_id ||
+    lead.adId ||
+    lead.ad_id ||
+    lead.adsetId ||
+    lead.adset_id ||
+    lead.campaign_id ||
+    lead.campaignId
+  ) {
+    return true;
+  }
+
+  // 2. Meta source / campaign strings
+  const s = String(lead.source || '').toLowerCase();
+  const c = String(lead.campaign || lead.campaignName || '').toLowerCase();
+  const ls = String(lead.leadSource || '').toLowerCase();
+  const p = String(lead.portal || '').toLowerCase();
+
+  return (
+    s.includes('facebook') || s.includes('meta') || s.includes('instagram') ||
+    c.includes('facebook') || c.includes('meta') || c.includes('instagram') ||
+    ls.includes('facebook') || ls.includes('meta') || ls.includes('instagram') ||
+    p.includes('facebook') || p.includes('meta') || p.includes('instagram')
+  );
+}
+
+/**
+ * Checks if a lead was custom added (Walk-in, Referral, Bulk Upload, Direct, Manual entry)
+ */
+export function isCustomAddedLead(lead?: any): boolean {
+  if (!lead) return false;
+  return !is99AcresLead(lead) && !isMetaLead(lead);
+}
+
+/**
+ * Resolves the primary lead acquisition channel ('99acres' | 'meta' | 'custom')
+ */
+export function getLeadChannel(lead?: any): LeadChannel {
+  if (is99AcresLead(lead)) return '99acres';
+  if (isMetaLead(lead)) return 'meta';
+  return 'custom';
+}
+
 
 

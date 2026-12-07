@@ -56,7 +56,7 @@ test('2. Dashboard immediately reflects full CRM lead pool on initial load, not 
         id: `lead_pool_${i + 1}`,
         name: `Prospect ${i + 1}`,
         phone: `98200${String(10000 + i).slice(-5)}`,
-        status: i === 0 ? 'Booked' : 'New Lead',
+        status: i === 0 ? 'Booked' : 'Attempted',
         branch: ['Boisar', 'Palghar', 'Virar', 'Saphale'][i % 4],
         assignedStaffId: 'emp_3',
         assignedTo: 'Pooja Pandey',

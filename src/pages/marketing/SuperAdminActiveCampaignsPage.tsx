@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Lead, Staff } from '../../types';
-import { RAW_STAFF_LIST } from '../../data';
+import { useLiveStaff } from '../../data';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
 import { syncCampaignAssignmentsToFirebase } from '../../firebaseSync';
 import { META_CAMPAIGNS_METRICS, ACCESSIBLE_AD_ACCOUNTS } from '../../metaAnalytics';
@@ -79,6 +79,7 @@ export function SuperAdminActiveCampaignsPage({
   onUpdateLead,
   allStaff = []
 }: SuperAdminActiveCampaignsPageProps) {
+  const liveStaff = useLiveStaff(allStaff);
   const isSuperAdmin = currentUser?.id === 'emp_1' || (currentUser?.name || '').toLowerCase().includes('sandeep sharma') || currentUser?.role === 'Super Admin' || currentUser?.role === 'Director';
   const isImpersonating = typeof window !== 'undefined' && !!localStorage.getItem('boss_crm_impersonating_from');
   const isBranchHead = isActualBranchHead(currentUser) || currentUser?.role === 'Sales Manager' || currentUser?.role === 'Branch Head';
@@ -364,7 +365,7 @@ export function SuperAdminActiveCampaignsPage({
 
   // Handle Assigning Campaign to All Staff with 1-Hour or Custom Duration (Pointer 12)
   const handleAssignCampaignBranchHead = (campaignName: string, selectedStaffId: string, durationMinutes: number = 60) => {
-    const staffPool = allStaff || RAW_STAFF_LIST;
+    const staffPool = liveStaff;
     const target = staffPool.find(s => s.id === selectedStaffId);
     if (!target) return;
 
@@ -1164,11 +1165,11 @@ export function SuperAdminActiveCampaignsPage({
                             <option value="emp_6">Nandani Yadav — Saphale Head</option>
                           </optgroup>
                           <optgroup label="All Operational Staff (1-Hr Shift Transfer)">
-                            {(allStaff || RAW_STAFF_LIST)
+                            {liveStaff
                               .filter(s => s.role !== 'Super Admin' && s.role !== 'Director' && !s.name.includes('Sandeep') && !s.name.includes('Hemlata') && !['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(s.id))
                               .map(s => (
                                 <option key={s.id} value={s.id}>
-                                  {s.name} ({s.location || s.role})
+                                  {s.name} ({s.branch || s.location || s.role})
                                 </option>
                               ))}
                           </optgroup>

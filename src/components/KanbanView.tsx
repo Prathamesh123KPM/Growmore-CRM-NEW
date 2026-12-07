@@ -53,9 +53,10 @@ export default function KanbanView({
 
   // Moves a lead to a new status
   const moveLeadStatus = (lead: Lead, newStatus: LeadStatus) => {
-    const isSV = newStatus.toLowerCase().includes('visit');
-    const isRevisit = newStatus.toLowerCase().includes('revisit');
-    const isBooked = newStatus === 'Deal Closed' || newStatus === 'Booked' || (newStatus as string) === 'Won';
+    const lower = String(newStatus || '').toLowerCase().trim();
+    const isRevisit = lower.includes('revisit');
+    const isSV = (lower.includes('visit') && !lower.includes('scheduled')) || lower.includes('post visit') || lower.includes('sv done') || isRevisit;
+    const isBooked = lower === 'deal closed' || lower === 'booked' || lower === 'booking done' || lower === 'bookings done' || lower === 'booking' || lower === 'won';
     const updated: Lead = {
       ...lead,
       status: newStatus,
@@ -97,7 +98,8 @@ export default function KanbanView({
     columns.forEach(col => { acc[col.id] = []; });
 
     leads.forEach(lead => {
-      const isSVCompleted = lead.status === 'Visit done' || lead.status === 'Post Visit' || lead.siteVisitDone === true;
+      const stLower = String(lead.status || '').toLowerCase().trim();
+      const isSVCompleted = stLower === 'visit done' || stLower === 'site visit done' || stLower === 'post visit' || stLower === 'revisit' || stLower === 'revisit done' || lead.siteVisitDone === true;
       if (isSVCompleted) {
         const isConductorOrAssigned = matchesLeadVisitParticipant(lead, currentUser);
         const isSuperAdminOrDirector = currentUser.role === 'Super Admin' || currentUser.role === 'Director';

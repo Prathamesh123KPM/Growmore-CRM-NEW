@@ -4,8 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
 import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
 import type { LeadSyncStatus } from './services/cloudLeadState';
-import { motion, AnimatePresence } from 'motion/react';
-import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database } from 'lucide-react';
+import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity, Flame } from 'lucide-react';
 import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView } from './utils/navigationHistory';
 
 // Models, typings, and seeded databases
@@ -32,11 +31,12 @@ import { debounceSaveLeads, preserveLegacyCrmCache, pruneLegacyStorageKeys, getA
 import FollowUpReminderToast from './components/FollowUpReminderToast';
 import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
 import { getStoredEmployeeTargets, subscribeToEmployeeTargets } from './services/targetService';
-import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue } from './leadRouting';
+import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, saveStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue, isAdminStaff, isLeadAssignedToUser } from './leadRouting';
+import { SearchableSelect } from './components/common/SearchableSelect';
 import { isLeadToday, isLeadTodayOrLast24Hours, isLeadWorkedOnOrContacted, isLeadYesterdayOnwards } from './utils/dateUtils';
 import { sanitizeLeadInsertTimestamps, fixExistingFutureDatedLeads } from './utils/metaTimestampUtils';
 import { deduplicateIncomingLead, processIncomingLeadsBatch } from './utils/leadDedupeAndMergeUtils';
-import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries24h, resolveMissedLeadState, scopeLeadsByRoleAndBranch } from './services/crmMetricsService';
+import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries24h, resolveMissedLeadState, scopeLeadsByRoleAndBranch, isLeadMissedCall, isOverdueFollowup, isLeadNewEnquiry, isLeadNoFutureActivity } from './services/crmMetricsService';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
@@ -89,6 +89,7 @@ const BulkUploadLeadsModal = lazyNamed(() => import('./components/BulkUploadLead
 const EmployeeTargetsPage = lazyNamed(() => import('./components/EmployeeTargetsPage'), 'EmployeeTargetsPage');
 const WhatsAppSelectionModal = React.lazy(() => import('./components/shared/WhatsAppSelectionModal'));
 const ProfilePictureUploadModal = lazyNamed(() => import('./components/shared/ProfilePictureUploadModal'), 'ProfilePictureUploadModal');
+const EgressDiagnosticsModal = React.lazy(() => import('./components/EgressDiagnosticsModal'));
 
 // Lazy-Loaded Subpages
 const CustomDashboardsPage = lazyNamed(() => import('./pages/dashboard/DashboardPages'), 'CustomDashboardsPage');
@@ -177,7 +178,7 @@ const BugDashboardPage = lazyNamed(() => import('./pages/bugs/BugDashboardPage')
 export default function App() {
   // Mobile drawer and desktop sidebar collapse states
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [isTopBarUploadOpen, setIsTopBarUploadOpen] = useState(false);
   const [isGlobalBulkUploadOpen, setIsGlobalBulkUploadOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -275,13 +276,22 @@ export default function App() {
       }
     } catch (e) { }
 
-    return baseStaffList.map(s => {
+    const deletedIds = new Set<string>((() => {
+      try {
+        const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    })());
+
+    return baseStaffList.filter(s => s && !deletedIds.has(s.id)).map(s => {
       const keyWithMonth = `${curMonthKey}_${s.id}`;
       const nameLower = (s.name || '').toLowerCase();
-      const targetCfg = empTargets[keyWithMonth] || empTargets[s.id] || empTargets[nameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[s.id];
-      const salesTarget = targetCfg ? (targetCfg.revenueTarget || targetCfg.salesTarget || s.salesTarget || 15000000) : (s.salesTarget || 15000000);
-      const siteVisitsTarget = targetCfg ? (targetCfg.siteVisitsTarget || s.siteVisitsCount || 15) : (s.siteVisitsCount || 15);
-      const targetUnits = targetCfg ? (targetCfg.bookingUnitsTarget || s.targetLeads || 4) : (s.targetLeads || 4);
+      const targetCfg = empTargets[keyWithMonth] || empTargets[s.id] || empTargets[`${curMonthKey}_${nameLower}`] || empTargets[nameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[s.id];
+      const salesTarget = targetCfg ? (targetCfg.salesTarget ?? targetCfg.revenueTarget ?? s.salesTarget ?? 15000000) : (s.salesTarget ?? 15000000);
+      const siteVisitsTarget = targetCfg ? (targetCfg.siteVisitsTarget ?? s.siteVisitsCount ?? 15) : (s.siteVisitsCount ?? 15);
+      const targetUnits = targetCfg ? (targetCfg.bookingUnitsTarget ?? s.targetLeads ?? 4) : (s.targetLeads ?? 4);
 
       return {
         ...s,
@@ -302,13 +312,13 @@ export default function App() {
       setStaff(prevStaff => prevStaff.map(s => {
         const keyWithMonth = `${curMonthKey}_${s.id}`;
         const nameLower = (s.name || '').toLowerCase();
-        const targetCfg = updatedTargets[keyWithMonth] || updatedTargets[s.id] || updatedTargets[nameLower];
+        const targetCfg = updatedTargets[keyWithMonth] || updatedTargets[s.id] || updatedTargets[`${curMonthKey}_${nameLower}`] || updatedTargets[nameLower];
         if (targetCfg) {
           return {
             ...s,
-            salesTarget: targetCfg.revenueTarget || targetCfg.salesTarget || s.salesTarget,
-            siteVisitsCount: targetCfg.siteVisitsTarget || s.siteVisitsCount,
-            targetLeads: targetCfg.bookingUnitsTarget || s.targetLeads,
+            salesTarget: targetCfg.salesTarget ?? targetCfg.revenueTarget ?? s.salesTarget,
+            siteVisitsCount: targetCfg.siteVisitsTarget ?? s.siteVisitsCount,
+            targetLeads: targetCfg.bookingUnitsTarget ?? s.targetLeads,
           };
         }
         return s;
@@ -385,7 +395,7 @@ export default function App() {
     if (!isOwnerAdmin) return [];
     return (leads || []).filter(l =>
       l.bookingApprovalStatus === 'Pending Approval' ||
-      (!l.bookingApprovalStatus && (l.status === 'Booked' || (l.status as string) === 'Won' || (l.status as string) === 'Deal Closed'))
+      (!l.bookingApprovalStatus && (l.status === 'Booked' || (l.status as string) === 'Booking Done' || (l.status as string) === 'Booking' || (l.status as string) === 'Won' || (l.status as string) === 'Deal Closed'))
     );
   }, [leads, isOwnerAdmin]);
 
@@ -395,11 +405,27 @@ export default function App() {
   }, [leads, currentUser]);
 
   // Unified CRM metrics for badges and headers (scoped strictly to user's role and branch)
-  const crmMissedCallsCount = React.useMemo(() => getMissedCalls(userScopedLeads).count, [userScopedLeads]);
-  const crmMissedFollowupsCount = React.useMemo(() => getMissedFollowups(userScopedLeads).count, [userScopedLeads]);
-  const crmNewEnquiriesCount = React.useMemo(() => getNewEnquiries24h(userScopedLeads).count, [userScopedLeads]);
-  const crmUntouchedCount = React.useMemo(() => {
-    return getUntouchedLeads(userScopedLeads).count;
+  const { crmMissedCallsCount, crmMissedFollowupsCount, crmNewEnquiriesCount, crmUntouchedCount } = React.useMemo(() => {
+    let missedCalls = 0;
+    let missedFollowups = 0;
+    let newEnquiries = 0;
+    let untouched = 0;
+    const now = new Date();
+
+    for (let i = 0; i < userScopedLeads.length; i++) {
+      const lead = userScopedLeads[i];
+      if (isLeadMissedCall(lead)) missedCalls++;
+      if (isOverdueFollowup(lead, now)) missedFollowups++;
+      if (isLeadNewEnquiry(lead, now)) newEnquiries++;
+      if (isLeadNoFutureActivity(lead, now)) untouched++;
+    }
+
+    return {
+      crmMissedCallsCount: missedCalls,
+      crmMissedFollowupsCount: missedFollowups,
+      crmNewEnquiriesCount: newEnquiries,
+      crmUntouchedCount: untouched,
+    };
   }, [userScopedLeads]);
 
   // Notification Drawer & Booking Approvals State for Admin
@@ -515,6 +541,7 @@ export default function App() {
 
   // Admin Booking Permission Request Modal State
   const [isApprovalsModalOpen, setIsApprovalsModalOpen] = useState(false);
+  const [isEgressModalOpen, setIsEgressModalOpen] = useState(false);
 
   // ── 1-CLICK AUTHORITATIVE CLOUD SYNCHRONIZATION (CROSS-DEVICE GUARANTEE) ──
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
@@ -574,11 +601,18 @@ export default function App() {
   }, [currentView]);
 
   const handleUpdateStaff = (updatedStaff: Staff) => {
-    const migrated = migrateStaffMember(updatedStaff);
+    const branchVal = updatedStaff.location || updatedStaff.branch || 'Palghar';
+    const migrated = migrateStaffMember({
+      ...updatedStaff,
+      location: branchVal,
+      branch: branchVal
+    });
     setStaff(prev => {
       const next = prev.map(s => s.id === migrated.id ? migrated : s);
       try {
         localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('growmore_staff_updated', { detail: migrated }));
+        window.dispatchEvent(new Event('storage'));
       } catch (e) { }
       syncStaffToFirebase(next);
       return next;
@@ -586,30 +620,155 @@ export default function App() {
   };
 
   const handleAddStaff = (newStaffMember: Staff) => {
+    const branchVal = newStaffMember.location || newStaffMember.branch || 'Palghar';
     const member = migrateStaffMember({
       ...newStaffMember,
-      id: newStaffMember.id || `emp_${Date.now()}`
+      id: newStaffMember.id || `emp_${Date.now()}`,
+      location: branchVal,
+      branch: branchVal
     });
     setStaff(prev => {
-      const next = [member, ...prev];
+      const exists = prev.some(s => s.id === member.id);
+      const next = exists
+        ? prev.map(s => s.id === member.id ? member : s)
+        : [member, ...prev];
       try {
         localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('growmore_staff_updated', { detail: member }));
+        window.dispatchEvent(new Event('storage'));
       } catch (e) { }
       syncStaffToFirebase(next);
       return next;
     });
   };
 
+  const [dismissStaffModalTarget, setDismissStaffModalTarget] = useState<Staff | null>(null);
+  const [dismissTransferStaffId, setDismissTransferStaffId] = useState<string>('');
+
   const handleDeleteStaff = (staffId: string) => {
-    deleteStaffFromFirebase(staffId);
+    const target = staff.find(s => s.id === staffId);
+    if (!target) return;
+    setDismissStaffModalTarget(target);
+    setDismissTransferStaffId('');
+  };
+
+  const confirmDismissStaffAndTransfer = () => {
+    if (!dismissStaffModalTarget) return;
+    const dismissed = dismissStaffModalTarget;
+    const replacement = staff.find(s => s.id === dismissTransferStaffId) || null;
+
+    // 1. Transfer all leads assigned to the dismissed staff to the selected replacement staff
+    const affectedLeads: Lead[] = [];
+    const nowStr = formatDate(new Date());
+    setLeads(prev => {
+      const next = prev.map(l => {
+        const isOwned =
+          l.assignedStaffId === dismissed.id ||
+          l.telecallerStaffId === dismissed.id ||
+          isLeadAssignedToUser(l, dismissed);
+        if (!isOwned) return l;
+
+        if (!replacement) {
+          const unassignedLead: Lead = {
+            ...l,
+            assignedStaffId: '',
+            assignedTo: 'Unassigned',
+            telecallerStaffId: l.telecallerStaffId === dismissed.id ? '' : l.telecallerStaffId,
+            telecallerName: l.telecallerStaffId === dismissed.id ? '' : l.telecallerName,
+            changeLogs: [{
+              id: `log_dismiss_${Date.now()}_${l.id}`,
+              timestamp: nowStr,
+              user: currentUser.name,
+              role: currentUser.role,
+              action: 'Staff Dismissed — Lead Unassigned',
+              details: `Previous owner ${dismissed.name} was dismissed permanently by ${currentUser.name}.`
+            }, ...(l.changeLogs || [])]
+          };
+          affectedLeads.push(unassignedLead);
+          return unassignedLead;
+        }
+
+        const isRepTelecaller =
+          replacement.role === 'Telecaller' ||
+          (replacement.designation || '').toLowerCase().includes('telecaller') ||
+          replacement.id === 'emp_9' ||
+          isNeetuOrNitu(replacement.name);
+
+        const transferredLead: Lead = {
+          ...l,
+          assignedStaffId: replacement.id,
+          assignedTo: replacement.name,
+          telecallerStaffId: isRepTelecaller ? replacement.id : (l.telecallerStaffId === dismissed.id ? replacement.id : l.telecallerStaffId),
+          telecallerName: isRepTelecaller ? replacement.name : (l.telecallerStaffId === dismissed.id ? replacement.name : l.telecallerName),
+          branch: replacement.location || l.branch,
+          isManuallyAssigned: true,
+          transferLocked: true,
+          changeLogs: [{
+            id: `log_dismiss_${Date.now()}_${l.id}`,
+            timestamp: nowStr,
+            user: currentUser.name,
+            role: currentUser.role,
+            action: 'Staff Dismissed — Lead Transferred',
+            details: `All leads of dismissed staff ${dismissed.name} transferred to ${replacement.name} by ${currentUser.name}.`
+          }, ...(l.changeLogs || [])]
+        };
+        affectedLeads.push(transferredLead);
+        return transferredLead;
+      });
+      debounceSaveLeads(next);
+      return next;
+    });
+
+    affectedLeads.forEach(ul => {
+      syncLeadToFirebase(ul);
+    });
+
+    // 2. Permanently record dismissed staff ID and remove from staff list + cloud
+    try {
+      const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
+      const existing: string[] = raw ? JSON.parse(raw) : [];
+      if (!existing.includes(dismissed.id)) {
+        localStorage.setItem('boss_crm_deleted_staff_ids_v1', JSON.stringify([...existing, dismissed.id]));
+      }
+    } catch {}
+
+    deleteStaffFromFirebase(dismissed.id);
     setStaff(prev => {
-      const next = prev.filter(s => s.id !== staffId);
+      const next = prev.filter(s => s.id !== dismissed.id);
       try {
         localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
-      } catch (e) { }
+      } catch {}
       syncStaffToFirebase(next);
       return next;
     });
+
+    // 3. Clean up dismissed staff from routing rules
+    try {
+      const rules = getStoredRoutingRules();
+      const updatedRules = rules.map(r => {
+        const hadInList = Array.isArray(r.assignedStaffIds) && r.assignedStaffIds.includes(dismissed.id);
+        const isPrimary = r.assignedStaffId === dismissed.id;
+        if (!hadInList && !isPrimary) return r;
+
+        let nextIds = (r.assignedStaffIds || (r.assignedStaffId ? [r.assignedStaffId] : [])).filter(id => id !== dismissed.id);
+        let nextNames = (r.assignedStaffNames || (r.assignedStaffName ? [r.assignedStaffName] : [])).filter(n => n !== dismissed.name);
+        if (replacement && !nextIds.includes(replacement.id)) {
+          nextIds = [...nextIds, replacement.id];
+          nextNames = [...nextNames, replacement.name];
+        }
+        return {
+          ...r,
+          assignedStaffIds: nextIds,
+          assignedStaffNames: nextNames,
+          assignedStaffId: nextIds[0] || '',
+          assignedStaffName: nextNames.join(', ') || 'Unassigned'
+        };
+      });
+      saveStoredRoutingRules(updatedRules);
+    } catch {}
+
+    setDismissStaffModalTarget(null);
+    setDismissTransferStaffId('');
   };
 
   // Initialize KPM Global Error Tracker Listeners on mount
@@ -736,8 +895,37 @@ export default function App() {
     if (!isAuthenticated) return;
     return subscribeToFirebaseStaff(cloudStaff => {
       if (!cloudStaff.length) return;
-      setStaff(cloudStaff.map(member => migrateStaffMember(member)));
-      if (!cloudStaff.some(member => member.id === currentUserId)) {
+      let deletedSet = new Set<string>();
+      try {
+        const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
+        if (raw) deletedSet = new Set(JSON.parse(raw));
+      } catch {}
+      const activeCloudStaff = cloudStaff.filter(member => member && !deletedSet.has(member.id));
+      const empTargets = getStoredEmployeeTargets();
+      const now = new Date();
+      const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const hydratedCloudStaff = activeCloudStaff.map(rawMember => {
+        const member = migrateStaffMember({
+          ...rawMember,
+          branch: rawMember.branch || rawMember.location
+        });
+        const keyWithMonth = `${curMonthKey}_${member.id}`;
+        const nameLower = (member.name || '').toLowerCase();
+        const targetCfg = empTargets[keyWithMonth] || empTargets[member.id] || empTargets[nameLower];
+        if (!targetCfg) return member;
+        return {
+          ...member,
+          salesTarget: targetCfg.revenueTarget || targetCfg.salesTarget || member.salesTarget,
+          siteVisitsCount: targetCfg.siteVisitsTarget ?? member.siteVisitsCount,
+          targetLeads: targetCfg.bookingUnitsTarget ?? member.targetLeads,
+        };
+      });
+      setStaff(hydratedCloudStaff);
+      try {
+        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(hydratedCloudStaff));
+        window.dispatchEvent(new CustomEvent('growmore_staff_updated'));
+      } catch {}
+      if (!activeCloudStaff.some(member => member.id === currentUserId)) {
         setIsAuthenticated(false);
         localStorage.removeItem('boss_crm_authenticated');
       }
@@ -759,7 +947,7 @@ export default function App() {
     unsubscribe = subscribeToCloudLeads(state => {
       // Do not overwrite leads with empty array during initial connection
       if (state.leads.length > 0 || state.status === 'synced') {
-        setLeads(state.leads);
+        setLeads(state.leads.length > 0 ? ensureLeadDisplayIds(state.leads) : state.leads);
       }
       setLeadSyncStatus(state.status);
       if (state.status === 'synced') {
@@ -799,8 +987,9 @@ export default function App() {
         setLeads(prev => {
           const batchResult = processIncomingLeadsBatch(newLeads, prev, { actorName: 'Auto-Fetch Ingestion' });
           if (batchResult.insertedCount === 0 && batchResult.reEnquiredCount === 0) return prev;
-          debounceSaveLeads(batchResult.allLeads);
-          return batchResult.allLeads;
+          const sequenced = ensureLeadDisplayIds(batchResult.allLeads);
+          debounceSaveLeads(sequenced);
+          return sequenced;
         });
       },
       30 // 30-second continuous background check
@@ -1046,16 +1235,35 @@ export default function App() {
       return applyAutomaticLeadRouting(l, activeRules) as Lead;
     });
 
+    const changedLeads: Lead[] = [];
     setLeads(prev => {
-      const existingIds = new Set(prev.map(l => l.id));
-      const toAdd = routed.filter(l => !existingIds.has(l.id));
-      const combined = [...toAdd, ...prev];
-      debounceSaveLeads(combined);
-      return combined;
+      let working = [...prev];
+      const newlyAdded: Lead[] = [];
+
+      for (const incoming of routed) {
+        const res = deduplicateIncomingLead(incoming, working, {
+          actorName: currentUser.name || 'Bulk Upload'
+        });
+        if (res.action === 'DUPLICATE_LEADGEN_SKIPPED') continue;
+        if (res.action === 'RE_ENQUIRY_ATTACHED') {
+          const updated = res.updatedMasterLead || res.lead;
+          working = working.map(l => (l.id === updated.id ? updated : l));
+          changedLeads.push(updated);
+        } else if (!working.some(l => l.id === incoming.id)) {
+          working = [incoming, ...working];
+          newlyAdded.push(incoming);
+          changedLeads.push(incoming);
+        }
+      }
+
+      debounceSaveLeads(working);
+      return working;
     });
 
-    syncAllLeadsToFirebase(routed);
-    routed.forEach(l => dispatchMetaLeadCapi(l));
+    if (changedLeads.length > 0) {
+      syncAllLeadsToFirebase(changedLeads);
+      changedLeads.forEach(l => dispatchMetaLeadCapi(l));
+    }
   };
 
   const handleClearAllAssignedLeadsAndCampaigns = () => {
@@ -1105,15 +1313,31 @@ export default function App() {
   // records available for recovery rather than overwriting them on load/logout.
 
   if (!isAuthenticated || currentView === 'login') {
-    return <LoginPage allStaff={staff} onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <React.Suspense fallback={<RouteLoadingFallback />}>
+        <LoginPage allStaff={staff} onLoginSuccess={handleLoginSuccess} />
+      </React.Suspense>
+    );
   }
 
   return (
-    <div className={`h-screen overflow-hidden font-sans flex flex-col md:flex-row antialiased transition-colors duration-200 ${themeMode === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
+    <div className={`min-h-screen overflow-x-hidden font-sans flex flex-col md:flex-row antialiased transition-colors duration-200 ${themeMode === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
       }`}>
-      {(leadSyncStatus !== 'synced' || leadSyncError) && (
-        <div role="status" className="fixed bottom-24 md:bottom-4 left-4 right-4 md:right-auto z-[100] rounded-xl bg-slate-900 px-4 py-2 text-xs text-white shadow-lg">
-          {leadSyncError || (leadSyncStatus === 'offline' ? 'Offline or reconnecting — showing cached cloud data. Changes are not confirmed until connected.' : leadSyncStatus === 'pending' ? 'Saving changes to the shared database…' : 'Connecting to the shared database…')}
+      {((leadSyncStatus === 'offline' || leadSyncStatus === 'pending' || (leadSyncStatus === 'connecting' && leads.length === 0)) || leadSyncError) && (
+        <div role="status" className="fixed bottom-24 md:bottom-4 left-4 right-4 md:right-auto max-w-lg z-[100] rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white shadow-lg flex items-center justify-between gap-3">
+          <span className="truncate sm:whitespace-normal break-words">
+            {leadSyncError || (leadSyncStatus === 'offline' ? 'Offline or reconnecting — showing cached cloud data. Changes are not confirmed until connected.' : leadSyncStatus === 'pending' ? 'Saving changes to the shared database…' : 'Connecting to the shared database…')}
+          </span>
+          {leadSyncError && (
+            <button
+              type="button"
+              onClick={() => setLeadSyncError(null)}
+              aria-label="Dismiss sync notice"
+              className="shrink-0 rounded-md px-1.5 py-0.5 text-slate-300 hover:bg-slate-800 hover:text-white font-bold"
+            >
+              ×
+            </button>
+          )}
         </div>
       )}
       {/* Global Bottom-Left Follow-up Reminder Pop-up Toast */}
@@ -1149,7 +1373,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-all duration-300 ${currentView === 'kpm' ? 'ml-0' : (isSidebarCollapsed ? 'md:ml-[70px]' : 'md:ml-[310px]')}`}>
+      <div className={`flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-300 ${currentView === 'kpm' ? 'ml-0' : (isSidebarCollapsed ? 'md:ml-[70px]' : 'md:ml-[310px]')}`}>
 
         {/* Impersonation Top Banner */}
         {isImpersonating && (
@@ -1185,8 +1409,8 @@ export default function App() {
         )}
 
         {/* Top Header */}
-        <header className="h-14 px-3 sm:px-4 md:px-5 flex items-center justify-between sticky top-0 z-30 transition-all duration-200 glass-header text-slate-900 dark:text-slate-100 max-w-full overflow-hidden">
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <header className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sticky top-0 z-30 transition-all duration-200 glass-header text-slate-900 dark:text-slate-100 max-w-full">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setIsSidebarOpen(true)}
               className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
@@ -1199,27 +1423,33 @@ export default function App() {
             <button
               type="button"
               onClick={() => goBackInCRM()}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 bg-white/70 hover:bg-white/95 dark:bg-slate-800/60 dark:hover:bg-slate-800 backdrop-blur-md text-slate-700 dark:text-slate-200 font-bold text-xs shadow-xs transition-all active:scale-95 cursor-pointer group shrink-0"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 bg-white/70 hover:bg-white/95 dark:bg-slate-800/60 dark:hover:bg-slate-800 backdrop-blur-md text-slate-700 dark:text-slate-200 font-bold text-xs shadow-xs transition-all active:scale-95 cursor-pointer group shrink-0"
               title="Go back to last page"
             >
               <ArrowLeft className="w-4 h-4 text-[#00AFD1] transition-transform group-hover:-translate-x-0.5 shrink-0" />
-              <span className="hidden min-[400px]:inline">Back</span>
+              <span className="hidden sm:inline">Back</span>
             </button>
 
             <div className="flex items-center gap-2 shrink-0">
               <img src="/gm-logo.png" alt="Growmore Logo" className="w-8 h-8 object-contain rounded-lg bg-white/90 p-0.5 border border-white/60 shadow-xs" />
-              <span className="hidden 2xl:inline-block text-[11px] font-mono font-bold text-[#00AFD1] bg-[#00AFD1]/10 px-2.5 py-1 rounded-md border border-[#00AFD1]/20 shrink-0">
-                DATABASE: GROWMORE_PROD
-              </span>
+              <button
+                type="button"
+                onClick={() => setIsEgressModalOpen(true)}
+                className="hidden 2xl:inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-500 hover:text-amber-600 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md border border-amber-500/30 transition-all cursor-pointer shrink-0 shadow-2xs group"
+                title="Database: Firebase Firestore (growmore-6e6b7) + Supabase (Click to open diagnostics)"
+              >
+                <Flame className="w-3.5 h-3.5 text-amber-500 group-hover:scale-110 transition-transform" />
+                <span>DATABASE: FIREBASE (growmore-6e6b7)</span>
+              </button>
             </div>
           </div>
 
           {/* Global Search Bar (Ctrl+K / ⌘K) */}
-          <div className="min-w-0 flex-1 max-w-xs md:max-w-sm xl:max-w-md mx-2 sm:mx-3 hidden md:block">
+          <div className="min-w-0 flex-1 max-w-[200px] lg:max-w-[260px] xl:max-w-xs 2xl:max-w-md mx-1 sm:mx-2 hidden md:block">
             <button
               type="button"
               onClick={() => setIsGlobalSearchOpen(true)}
-              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all cursor-pointer shadow-2xs group min-w-0 ${
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs transition-all cursor-pointer shadow-2xs group min-w-0 ${
                 themeMode === 'dark'
                   ? 'bg-slate-900/60 backdrop-blur-md hover:bg-slate-800/80 border-slate-700/60 text-slate-300 hover:text-slate-100'
                   : 'bg-white/65 backdrop-blur-md hover:bg-white/95 border-slate-200/80 text-slate-600 hover:text-slate-900 shadow-xs'
@@ -1228,7 +1458,7 @@ export default function App() {
             >
               <span className="flex items-center gap-2 truncate min-w-0">
                 <Search className="w-3.5 h-3.5 text-[#00AFD1] group-hover:scale-110 transition-transform shrink-0" />
-                <span className="truncate font-medium">Search leads by name, phone, ID, or menus...</span>
+                <span className="truncate font-medium">Search leads, ID, or menus...</span>
               </span>
               <span className="hidden sm:flex items-center gap-0.5 shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/80 dark:border-slate-700 font-bold group-hover:border-[#00AFD1]/50 transition-colors">
                 <span className="text-[11px]">⌘</span>K
@@ -1236,7 +1466,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Mobile Global Search Button */}
             <button
               type="button"
@@ -1250,7 +1480,7 @@ export default function App() {
             <button
               type="button"
               onClick={toggleTheme}
-              className={`flex items-center gap-1.5 p-2 xl:px-2.5 xl:py-1.5 rounded-xl border transition-all text-xs font-bold cursor-pointer shrink-0 ${themeMode === 'dark'
+              className={`flex items-center gap-1.5 p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl border transition-all text-xs font-bold cursor-pointer shrink-0 ${themeMode === 'dark'
                   ? 'bg-slate-800/60 border-slate-700/60 text-slate-200 hover:bg-slate-800'
                   : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
                 }`}
@@ -1259,12 +1489,12 @@ export default function App() {
               {themeMode === 'dark' ? (
                 <>
                   <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="hidden xl:inline">Light Mode</span>
+                  <span className="hidden 2xl:inline">Light Mode</span>
                 </>
               ) : (
                 <>
                   <Moon className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" />
-                  <span className="hidden xl:inline">Dark Mode</span>
+                  <span className="hidden 2xl:inline">Dark Mode</span>
                 </>
               )}
             </button>
@@ -1401,7 +1631,7 @@ export default function App() {
               type="button"
               onClick={handleForceCloudSync}
               disabled={isSyncingCloud}
-              className={`p-2 xl:px-2.5 xl:py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+              className={`p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
                 themeMode === 'dark'
                   ? 'bg-slate-800/60 border-slate-700/60 text-slate-300 hover:text-cyan-400 hover:border-cyan-500/40 hover:bg-slate-800'
                   : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-cyan-700 hover:border-cyan-400 hover:bg-cyan-50'
@@ -1409,7 +1639,7 @@ export default function App() {
               title="Force Sync with Authoritative Cloud Database & Purge Device Cache"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[#00AFD1] shrink-0 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-              <span className="hidden xl:inline text-xs font-semibold">
+              <span className="hidden 2xl:inline text-xs font-semibold">
                 {isSyncingCloud ? 'Syncing...' : 'Sync Cloud'}
               </span>
             </button>
@@ -1590,15 +1820,8 @@ export default function App() {
         </header>
 
         {/* Dynamic Route Content Stage */}
-        <main className="flex-1 p-3.5 sm:p-6 overflow-y-auto overflow-x-hidden min-w-0 min-h-0">
-          <AnimatePresence initial={false}>
-            <motion.div
-              key={currentView}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.08, ease: "easeOut" }}
-            >
+        <main className="flex-1 p-3.5 sm:p-6 overflow-x-hidden min-w-0">
+          <div key={currentView} className="animate-in fade-in duration-100">
               <React.Suspense fallback={<RouteLoadingFallback />}>
                 <KpmErrorBoundary fallbackModuleName={currentView}>
                 {/* ── DASHBOARD PAGES ── */}
@@ -1631,7 +1854,33 @@ export default function App() {
                     onClearInitialActiveLead={() => setAppActiveLeadId(undefined)}
                     onAddLead={(newLeadData) => {
                       const sanitized = sanitizeLeadInsertTimestamps(newLeadData);
+                      const dedupeResult = deduplicateIncomingLead(sanitized as Lead, leads, {
+                        actorName: currentUser.name || 'CRM Staff'
+                      });
+
+                      if (dedupeResult.action === 'DUPLICATE_LEADGEN_SKIPPED') {
+                        return;
+                      }
+
+                      if (dedupeResult.action === 'RE_ENQUIRY_ATTACHED') {
+                        const updated = dedupeResult.updatedMasterLead || dedupeResult.lead;
+                        setLeads(prev => {
+                          const next = prev.map(l => l.id === updated.id ? updated : l);
+                          debounceSaveLeads(next);
+                          return next;
+                        });
+                        syncLeadToFirebase(updated);
+                        return;
+                      }
+
                       const raw = sanitized as any;
+                      const maxSeq = (leads || []).reduce((max, l) => {
+                        const s = (l.seqNumber && l.seqNumber > 0 && l.seqNumber < 100000) ? l.seqNumber : 0;
+                        const d = (l.displayId && /^\d{1,5}$/.test(String(l.displayId).trim())) ? parseInt(String(l.displayId).trim(), 10) : 0;
+                        return Math.max(max, s, d);
+                      }, 0);
+                      const seqNum = typeof raw.seqNumber === 'number' && raw.seqNumber > 0 && raw.seqNumber <= maxSeq + 50 ? raw.seqNumber : (Math.max(maxSeq, (leads || []).length) + 1);
+                      const seqStr = String(seqNum);
                       const isManual = Boolean(
                         raw.isManuallyAssigned ||
                         raw.transferLocked ||
@@ -1640,7 +1889,11 @@ export default function App() {
                       );
                       let created: Lead = {
                         ...sanitized,
-                        id: raw.id || `fb_${Date.now()}`,
+                        id: raw.id && !/^fb_\d{6,}/.test(raw.id) && !/^L-\d{6,}/.test(raw.id) ? raw.id : seqStr,
+                        displayId: seqStr,
+                        displayIdCompact: seqStr,
+                        seqNumber: seqNum,
+                        seqStr: seqStr,
                         createdDate: raw.createdDate || new Date().toISOString().split('T')[0],
                         isManuallyAssigned: isManual ? true : raw.isManuallyAssigned,
                         transferLocked: isManual ? true : raw.transferLocked,
@@ -1859,7 +2112,7 @@ export default function App() {
                     </div>
                   )
                 )}
-                {currentView === 'bookings' && <BookingsPage currentUser={currentUser} leads={leads} />}
+                {currentView === 'bookings' && <BookingsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
                 {(currentView === 'bookings/details' || currentView === 'bookings-details') && (
                   <BookingDetailsView
                     leads={leads}
@@ -1969,7 +2222,7 @@ export default function App() {
                     allStaff={staff}
                     leads={leads}
                     onViewChange={changeView}
-                    onUpdateStaff={(updatedStaff) => setStaff(prev => prev.map(s => s.id === updatedStaff.id ? updatedStaff : s))}
+                    onUpdateStaff={handleUpdateStaff}
                   />
                 )}
                 {(currentView === 'branches' || currentView.startsWith('branches/')) && (
@@ -1980,7 +2233,7 @@ export default function App() {
                     onAddBranch={(newB) => setBranches(prev => [{ ...newB, id: `br_${Date.now()}` }, ...prev])}
                     onUpdateBranch={(upB) => setBranches(prev => prev.map(b => b.id === upB.id ? upB : b))}
                     onDeleteBranch={(delId) => setBranches(prev => prev.filter(b => b.id !== delId))}
-                    onUpdateStaff={(upS) => setStaff(prev => prev.map(s => s.id === upS.id ? upS : s))}
+                    onUpdateStaff={handleUpdateStaff}
                     currentUser={currentUser}
                     currentView={currentView}
                     onViewChange={changeView}
@@ -2028,7 +2281,7 @@ export default function App() {
                     leads={leads}
                     currentUser={currentUser}
                     onViewChange={changeView}
-                    onUpdateStaff={(upS) => setStaff(prev => prev.map(s => s.id === upS.id ? upS : s))}
+                    onUpdateStaff={handleUpdateStaff}
                   />
                 )}
                 {(currentView === 'settings' || (currentView.startsWith('settings/') && currentView !== 'settings/employee-targets' && currentView !== 'settings/users')) && (
@@ -2133,9 +2386,8 @@ export default function App() {
 
               </KpmErrorBoundary>
             </React.Suspense>
-          </motion.div>
-        </AnimatePresence>
-      </main>
+          </div>
+        </main>
 
         {/* ── Native Mobile App Bottom Navigation Bar & Floating Action Button ── */}
         {currentUser && currentView !== 'login' && (
@@ -2172,6 +2424,13 @@ export default function App() {
           allStaff={staff}
           existingLeads={leads}
         />
+        {/* Supabase Egress & Data Transfer Diagnostics Modal */}
+        {isEgressModalOpen && (
+          <EgressDiagnosticsModal
+            isOpen={isEgressModalOpen}
+            onClose={() => setIsEgressModalOpen(false)}
+          />
+        )}
       </React.Suspense>
 
       {/* Global Command Search (Ctrl+K / ⌘K) Modal */}
@@ -2190,6 +2449,96 @@ export default function App() {
           />
         </React.Suspense>
       )}
+      {/* Dismiss Staff & Transfer Leads Modal */}
+      {dismissStaffModalTarget && (() => {
+        const dismissedLeadsCount = leads.filter(l =>
+          l.assignedStaffId === dismissStaffModalTarget.id ||
+          l.telecallerStaffId === dismissStaffModalTarget.id ||
+          isLeadAssignedToUser(l, dismissStaffModalTarget)
+        ).length;
+        const eligibleReplacements = staff.filter(s => !isAdminStaff(s) && s.id !== dismissStaffModalTarget.id);
+
+        return (
+          <div
+            className="fixed inset-0 z-[99999] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150 font-sans"
+            onClick={() => setDismissStaffModalTarget(null)}
+          >
+            <div
+              className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-slate-900"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 bg-rose-50 border-b border-rose-100 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">
+                    Permanent Staff Dismissal
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 mt-0.5">
+                    Dismiss {dismissStaffModalTarget.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissStaffModalTarget(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 font-medium leading-relaxed">
+                  <strong>{dismissStaffModalTarget.name}</strong> will be permanently removed from the CRM.
+                  {dismissedLeadsCount > 0 ? (
+                    <span> All <strong>{dismissedLeadsCount}</strong> lead(s) assigned to this staff must be transferred to another employee.</span>
+                  ) : (
+                    <span> This staff member currently has <strong>0</strong> assigned leads.</span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-slate-700">
+                    Transfer all leads to {dismissedLeadsCount > 0 && <span className="text-rose-500">*</span>}
+                  </label>
+                  <SearchableSelect
+                    label="New Assigned Staff"
+                    showAllOption={false}
+                    placeholder="Select employee to receive leads..."
+                    value={dismissTransferStaffId}
+                    onChange={setDismissTransferStaffId}
+                    className="w-full"
+                    buttonClassName="w-full justify-between bg-white"
+                    options={eligibleReplacements.map(s => ({
+                      id: s.id,
+                      label: `${s.name} (${s.location || s.role})`,
+                      sub: s.designation || s.role
+                    }))}
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDismissStaffModalTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={dismissedLeadsCount > 0 && !dismissTransferStaffId}
+                  onClick={confirmDismissStaffAndTransfer}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold shadow-xs cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {dismissedLeadsCount > 0
+                    ? `Dismiss & Transfer ${dismissedLeadsCount} Leads`
+                    : 'Dismiss Staff Permanently'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

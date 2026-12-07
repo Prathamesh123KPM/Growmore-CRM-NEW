@@ -195,7 +195,9 @@ export interface Lead {
   bookingTokenAmount?: string | number;
   agreementValue?: string | number | Record<string, any>;
   propertyValue?: string | number;
+  bookingRevenue?: number | string;
   revenue?: number | string;
+  revenueAmount?: number | string;
   commission?: number | string;
 
   // Booking Permission & Approval Workflow for Admin Sandeep Sharma

@@ -206,6 +206,8 @@ export function getStoredEmployeeTargets(): Record<string, any> {
   return {};
 }
 
+let lastLocalEmployeeTargetSaveAt = 0;
+
 /**
  * Save updated employee targets locally, broadcast cross-tab, AND sync to Firebase Cloud Firestore.
  * 
@@ -214,6 +216,7 @@ export function getStoredEmployeeTargets(): Record<string, any> {
 export function saveStoredEmployeeTargets(updatedMap: Record<string, any>): void {
   if (typeof window === 'undefined') return;
   try {
+    lastLocalEmployeeTargetSaveAt = Date.now();
     const str = JSON.stringify(updatedMap);
     localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, str);
 
@@ -261,7 +264,11 @@ export function subscribeToEmployeeTargets(callback: (targets: Record<string, an
 
   const unsubscribeFirebase = subscribeToFirebaseEmployeeTargets((fbTargets) => {
     if (fbTargets && typeof fbTargets === 'object') {
-      const merged = { ...getStoredEmployeeTargets(), ...fbTargets };
+      const localTargets = getStoredEmployeeTargets();
+      // Prevent an in-flight/stale cloud snapshot right after a local save from reverting edited targets
+      const merged = (Date.now() - lastLocalEmployeeTargetSaveAt < 5000)
+        ? { ...fbTargets, ...localTargets }
+        : { ...localTargets, ...fbTargets };
       try {
         localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, JSON.stringify(merged));
       } catch (e) {}

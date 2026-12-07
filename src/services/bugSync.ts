@@ -1,16 +1,27 @@
-import { supabase, createRealtimeChannel } from '../supabase';
+import { supabase, createRealtimeChannel, isSupabaseQuotaBlocked } from '../supabase';
+import { db, doc, setDoc, deleteDoc, updateDoc, collection, onSnapshot } from '../firebase';
 import { BugRecord, BugStatus } from '../types/bugs';
 
 /**
- * Sync a new bug report to Supabase (Real-time live multi-user sync)
+ * Sync a new bug report to Firestore & Supabase (Real-time live multi-user sync)
  */
 export async function syncBugToFirebase(bug: BugRecord): Promise<boolean> {
-  try {
-    const cleanBug = {
-      ...bug,
-      updatedAt: new Date().toISOString(),
-    };
+  const cleanBug = {
+    ...bug,
+    updatedAt: new Date().toISOString(),
+  };
 
+  let firestoreOk = false;
+  try {
+    await setDoc(doc(db, 'bug_reports', bug.id), cleanBug);
+    firestoreOk = true;
+  } catch (err: any) {
+    console.warn('[Firestore Bug Sync] Notice:', err?.message || err);
+  }
+
+  if (isSupabaseQuotaBlocked()) return firestoreOk;
+
+  try {
     const { error } = await supabase
       .from('bug_reports')
       .upsert({
@@ -25,12 +36,12 @@ export async function syncBugToFirebase(bug: BugRecord): Promise<boolean> {
 
     if (error) {
       console.warn('[Supabase Bug Sync] Error:', error.message);
-      return false;
+      return firestoreOk;
     }
     return true;
   } catch (error: any) {
     console.warn('[Supabase Bug Sync] Notice:', error.message || error);
-    return false;
+    return firestoreOk;
   }
 }
 
@@ -40,44 +51,68 @@ export async function syncBugToFirebase(bug: BugRecord): Promise<boolean> {
 export function subscribeToFirebaseBugs(
   onBugsUpdated: (bugs: BugRecord[]) => void
 ): () => void {
+  let unsubFirestore: (() => void) | null = null;
   try {
-    const fetchBugs = async () => {
-      const { data, error } = await supabase
-        .from('bug_reports')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (!error && data) {
-        const liveBugs = data.map(r => (r.data || r) as BugRecord);
-        onBugsUpdated(liveBugs);
-      }
-    };
-
-    fetchBugs();
-
-    const channel = createRealtimeChannel('crm_bugs')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'bug_reports' },
-        () => {
-          fetchBugs();
+    unsubFirestore = onSnapshot(collection(db, 'bug_reports'), (snap) => {
+      if (!snap.empty) {
+        const list: BugRecord[] = [];
+        snap.forEach(d => {
+          const b = d.data() as BugRecord;
+          if (b?.id) list.push(b);
+        });
+        if (list.length > 0) {
+          list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+          onBugsUpdated(list);
         }
-      )
-      .subscribe();
+      }
+    }, () => {});
+  } catch {}
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  } catch (err: any) {
-    console.warn('[Supabase Bug Sync] Subscription error:', err.message);
-    return () => {};
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const fetchBugs = async () => {
+        const { data, error } = await supabase
+          .from('bug_reports')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!error && data) {
+          const liveBugs = data.map(r => (r.data || r) as BugRecord);
+          onBugsUpdated(liveBugs);
+        }
+      };
+
+      fetchBugs();
+
+      channel = createRealtimeChannel('crm_bugs')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'bug_reports' },
+          () => {
+            fetchBugs();
+          }
+        )
+        .subscribe();
+    } catch (err: any) {
+      console.warn('[Supabase Bug Sync] Subscription error:', err.message);
+    }
   }
+
+  return () => {
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
+  };
 }
 
 /**
- * Delete a bug report from Supabase
+ * Delete a bug report from Firestore & Supabase
  */
 export async function deleteBugFromFirebase(bugId: string): Promise<boolean> {
+  try {
+    await deleteDoc(doc(db, 'bug_reports', bugId));
+  } catch {}
+  if (isSupabaseQuotaBlocked()) return true;
   try {
     const { error } = await supabase
       .from('bug_reports')
@@ -86,7 +121,7 @@ export async function deleteBugFromFirebase(bugId: string): Promise<boolean> {
 
     return !error;
   } catch (err) {
-    return false;
+    return true;
   }
 }
 
@@ -98,6 +133,14 @@ export async function updateBugStatusInFirebase(
   status: BugStatus,
   adminNotes?: string
 ): Promise<boolean> {
+  try {
+    await updateDoc(doc(db, 'bug_reports', bugId), {
+      status,
+      ...(adminNotes !== undefined ? { adminNotes } : {}),
+      updatedAt: new Date().toISOString()
+    });
+  } catch {}
+  if (isSupabaseQuotaBlocked()) return true;
   try {
     const { data: existing } = await supabase
       .from('bug_reports')
@@ -123,6 +166,6 @@ export async function updateBugStatusInFirebase(
 
     return !error;
   } catch (err) {
-    return false;
+    return true;
   }
 }

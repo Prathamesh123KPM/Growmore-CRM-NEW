@@ -47,16 +47,15 @@ export function isLeadBooked(lead: any): boolean {
   return st === 'booked' || st === 'deal closed' || st === 'won' || st === 'booking done' || lead.bookingApprovalStatus === 'Approved';
 }
 
-// ── 2. NEW ENQUIRIES IN THE LAST 24H ──
+// ── 2. NEW ENQUIRIES (UNWORKED NEW LEADS) ──
 /**
- * A New Enquiry is strictly an inbound lead that:
- * 1. Arrived in the last 24 hours
- * 2. Has NOT yet been worked on or contacted by an executive
- * 3. Is NOT booked or won
+ * A New Enquiry is any inbound lead that:
+ * 1. Is still in a fresh/new stage and has NOT yet been worked on or contacted
+ * 2. Is NOT booked or won
  */
-export function isLeadNewEnquiry(lead: any, now: Date = new Date()): boolean {
+export function isLeadNewEnquiry(lead: any, _now: Date = new Date()): boolean {
   if (!lead || isLeadBooked(lead)) return false;
-  return isLeadReceivedLast24Hours(lead, now) && !isLeadWorkedOnOrContacted(lead);
+  return !isLeadWorkedOnOrContacted(lead);
 }
 
 export function getNewEnquiries24h(leads: any[], now: Date = new Date()) {
@@ -188,7 +187,8 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
 
     // Also clear siteVisitScheduledAt if lead transitioned to another non-visit stage
     let resolvedSiteVisitScheduledAt = lead.siteVisitScheduledAt;
-    if (resolvedSiteVisitScheduledAt && finalStatus !== 'Visit Scheduled' && finalStatus !== 'Site Visit') {
+    const finalStatusLower = String(finalStatus || '').toLowerCase().trim();
+    if (resolvedSiteVisitScheduledAt && finalStatusLower !== 'visit scheduled' && finalStatusLower !== 'site visit' && finalStatusLower !== 'site visit scheduled') {
       resolvedSiteVisitScheduledAt = undefined;
     }
 
@@ -436,6 +436,10 @@ export function isLeadNoFutureActivity(l: any, now: any = new Date()): boolean {
   const safeNow = (now instanceof Date && !isNaN(now.getTime())) ? now : new Date();
 
   const st = String(l.status || '').trim().toLowerCase();
+  // Exclude new leads whose stage has not been changed yet (they belong in New Enquiries)
+  if (st === '' || st === 'new' || st === 'new lead' || st === 'untouched' || st === 'enquiry') {
+    return false;
+  }
   // Exclude booked / won / closed deals
   if (st === 'booked' || st === 'deal closed' || st === 'won' || st === 'booking done' || l.bookingApprovalStatus === 'Approved') {
     return false;
@@ -809,7 +813,17 @@ export function isLeadBookingConfirmed(item: any): boolean {
   const stage = String(item.bookingConfirmationStage || item.stage || '').toLowerCase().trim();
   const bookStatus = String(item.bookingStatus || '').toLowerCase().trim();
 
-  if (st === 'booking cancelled' || st === 'cancelled' || appStatus === 'cancelled' || appStatus === 'rejected' || stage === 'cancelled') {
+  if (
+    st === 'booking cancelled' ||
+    st === 'cancelled' ||
+    appStatus === 'cancelled' ||
+    appStatus === 'rejected' ||
+    stage === 'cancelled' ||
+    bookStatus === 'booking cancelled' ||
+    bookStatus === 'cancelled' ||
+    Boolean(item.cancellationReason) ||
+    Boolean(item.cancelledAt)
+  ) {
     return false;
   }
   if (
@@ -831,7 +845,7 @@ export function isLeadBookingConfirmed(item: any): boolean {
     appStatus === 'approved' ||
     st === 'booking approved' ||
     st === 'completed' ||
-    ((st === 'booked' || st === 'won' || st === 'deal closed' || st === 'booking done') && appStatus !== 'pending' && appStatus !== 'pending approval')
+    ((st === 'booked' || st === 'won' || st === 'deal closed') && appStatus !== 'pending' && appStatus !== 'pending approval')
   );
 }
 
@@ -845,7 +859,20 @@ export function isLeadBookingPending(item: any): boolean {
   const stage = String(item.bookingConfirmationStage || item.stage || '').toLowerCase().trim();
   const bookStatus = String(item.bookingStatus || '').toLowerCase().trim();
 
-  if (st === 'booking cancelled' || st === 'cancelled' || appStatus === 'cancelled' || appStatus === 'rejected' || stage === 'cancelled') {
+  if (
+    st === 'booking cancelled' ||
+    st === 'cancelled' ||
+    appStatus === 'cancelled' ||
+    appStatus === 'rejected' ||
+    stage === 'cancelled' ||
+    bookStatus === 'booking cancelled' ||
+    bookStatus === 'cancelled' ||
+    Boolean(item.cancellationReason) ||
+    Boolean(item.cancelledAt)
+  ) {
+    return false;
+  }
+  if (appStatus === 'approved' || appStatus === 'confirmed') {
     return false;
   }
   return (
@@ -866,6 +893,7 @@ export function isLeadBookingPending(item: any): boolean {
 export function isLeadSiteVisitConducted(l: any): boolean {
   if (!l || isLeadBookingConfirmed(l)) return false;
   const st = String(l.status || '').toLowerCase().trim();
+  const sg = String(l.stage || '').toLowerCase().trim();
   if (st === 'visit scheduled' || st === 'scheduled' || st === 'missed visit' || st === 'missed site visit' || st === 'cancelled') {
     return false;
   }
@@ -876,6 +904,10 @@ export function isLeadSiteVisitConducted(l: any): boolean {
     st === 'site visit done' ||
     st === 'post visit' ||
     st === 'visit completed' ||
+    st === 'site visit completed' ||
+    sg === 'visit done' ||
+    sg === 'site visit done' ||
+    sg === 'post visit' ||
     Boolean(l.siteVisitCompletedAt)
   );
 }

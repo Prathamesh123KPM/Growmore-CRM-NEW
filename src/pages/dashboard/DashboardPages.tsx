@@ -11,7 +11,7 @@ import {
   FileText, CreditCard, Search, Camera, ShieldCheck, Check, X, Bell, Info, CalendarDays, MessageSquare, ExternalLink, BookOpen
 } from 'lucide-react';
 import { Badge } from '../../components/shared/Badge';
-import { RAW_STAFF_LIST, createInitialsAvatar } from '../../data';
+import { RAW_STAFF_LIST, createInitialsAvatar, useLiveStaff } from '../../data';
 import { getStoredMasterProjects, getUserScopedProjects, getActiveCRMStaff } from '../../projectsData';
 import { isLeadWhatsAppContacted, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
@@ -29,6 +29,7 @@ import {
   getMissedFollowups,
   getOverdueFollowups,
   isOverdueFollowup,
+  isLeadSiteVisitConducted,
   getMissedCalls,
   getDuplicateMetrics,
   getUntouchedLeads,
@@ -106,7 +107,7 @@ import { Staff, Lead } from '../../types';
 export function DashboardPage({
   currentUser,
   leads = [],
-  allStaff = RAW_STAFF_LIST,
+  allStaff,
   onViewChange,
   onUpdateLead,
   onUpdateStaff
@@ -118,6 +119,7 @@ export function DashboardPage({
   onUpdateLead?: (lead: Lead) => void;
   onUpdateStaff?: (staff: Staff) => void;
 }) {
+  const liveStaff = useLiveStaff(allStaff);
   const [activeAgendaTab, setActiveAgendaTab] = useState<'agenda' | 'upcoming' | 'tasks'>('agenda');
   const [activePill, setActivePill] = useState<'visits' | 'followups' | 'upcoming' | 'missed'>('followups');
   const [missedSubFilter, setMissedSubFilter] = useState<'all' | 'followups' | 'visits'>('all');
@@ -134,19 +136,15 @@ export function DashboardPage({
   }, [leads]);
 
   const findAvatar = (name: string, fallback: string) => {
-    const staffSource = (allStaff && allStaff.length > 0) ? allStaff : RAW_STAFF_LIST;
-    const found = staffSource.find(s => s.name.toLowerCase() === name.toLowerCase());
+    const found = liveStaff.find(s => s.name.toLowerCase() === name.toLowerCase());
     return found?.avatar || fallback;
   };
 
-  // Dynamic Pending Booking Approvals for Admin & Director
+  // Dynamic Pending Booking Approvals for Admin & Director (aligned with sharedMetrics.bookingsWon.pendingApprovalsCount)
   const pendingBookingApprovals = useMemo(() => {
     const isOwnerOrSuperAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (currentUser.name || '').toLowerCase().includes('sandeep') || (currentUser.name || '').toLowerCase().includes('hemlata');
     if (!isOwnerOrSuperAdmin) return [];
-    return effectiveLeads.filter(l =>
-      l.bookingApprovalStatus === 'Pending Approval' ||
-      (!l.bookingApprovalStatus && (l.status === 'Booked' || (l.status as string) === 'Won' || (l.status as string) === 'Deal Closed'))
-    );
+    return effectiveLeads.filter(l => isBookingPendingApproval(l));
   }, [effectiveLeads, currentUser]);
 
 
@@ -155,7 +153,10 @@ export function DashboardPage({
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
+      stage: 'Booked',
       bookingApprovalStatus: 'Approved',
+      bookingConfirmationStage: 'Confirmed',
+      bookingStatus: 'Conducted',
       changeLogs: [
         ...(lead.changeLogs || []),
         {
@@ -226,10 +227,11 @@ export function DashboardPage({
   // Quick Target Edit Modal for Super Admin
   const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
   const [targetEditBranch, setTargetEditBranch] = useState('Boisar');
+  const [targetEditUnit, setTargetEditUnit] = useState<'lakhs' | 'cr'>('lakhs');
   const [targetEditSv, setTargetEditSv] = useState<number | string>(55);
   const [targetEditBooking, setTargetEditBooking] = useState<number | string>(10);
-  const [targetEditSalesCr, setTargetEditSalesCr] = useState<number | string>(5);
-  const [targetEditRevenueCr, setTargetEditRevenueCr] = useState<number | string>(1.5);
+  const [targetEditSalesCr, setTargetEditSalesCr] = useState<number | string>(500);
+  const [targetEditRevenueCr, setTargetEditRevenueCr] = useState<number | string>(150);
 
   const handleOpenTargetModal = (bName?: string) => {
     let branchKey = bName;
@@ -237,17 +239,19 @@ export function DashboardPage({
       branchKey = effectiveBranch && effectiveBranch !== 'Head Office' ? effectiveBranch : 'Boisar';
     }
     const currentT = branchTargetsMap[branchKey] || DEFAULT_BRANCH_TARGETS[branchKey] || { svTarget: 50, bookingTarget: 10, salesTarget: 50000000, revenueTarget: 15000000 };
+    const div = targetEditUnit === 'lakhs' ? 100000 : 10000000;
     setTargetEditBranch(branchKey);
     setTargetEditSv(currentT.svTarget);
     setTargetEditBooking(currentT.bookingTarget);
-    setTargetEditSalesCr(Number((currentT.salesTarget / 10000000).toFixed(2)));
-    setTargetEditRevenueCr(Number(((currentT.revenueTarget || 0) / 10000000).toFixed(2)));
+    setTargetEditSalesCr(Number((currentT.salesTarget / div).toFixed(2)));
+    setTargetEditRevenueCr(Number(((currentT.revenueTarget || 0) / div).toFixed(2)));
     setIsTargetModalOpen(true);
   };
 
   const handleSaveDashboardTarget = () => {
-    const slM = Math.round((Number(targetEditSalesCr) || 0) * 10000000);
-    const rvM = Math.round((Number(targetEditRevenueCr) || 0) * 10000000);
+    const mult = targetEditUnit === 'lakhs' ? 100000 : 10000000;
+    const slM = Math.round((Number(targetEditSalesCr) || 0) * mult);
+    const rvM = Math.round((Number(targetEditRevenueCr) || 0) * mult);
     const svM = Number(targetEditSv) || 0;
     const bkM = Number(targetEditBooking) || 0;
 
@@ -338,10 +342,10 @@ export function DashboardPage({
     const pct = Math.round((achievedInRupees / (targetInRupees || 1)) * 100);
     const achievedStr = `${formatINRCompact(achievedInRupees)} (${pct}%)`;
 
-    const activeStaff = RAW_STAFF_LIST.filter(s => {
+    const activeStaff = liveStaff.filter(s => {
       if (s.name === 'Sandeep Sharma' || s.id === 'emp_1') return false; // Exclude Sandeep Sharma owner
       if (bKey === 'Head Office') return true;
-      const loc = (s.location || '').toLowerCase();
+      const loc = (s.branch || s.location || '').toLowerCase();
       return loc.includes(bKey.toLowerCase());
     }).length || (bKey === 'Boisar' ? 4 : 3);
 
@@ -361,8 +365,7 @@ export function DashboardPage({
   // Branch Head details dictionary with real dynamic data calculation
   const branchHeadsInfo = useMemo(() => {
     const findAvatar = (name: string, fallback: string) => {
-      const staffSource = (allStaff && allStaff.length > 0) ? allStaff : RAW_STAFF_LIST;
-      const found = staffSource.find(s => s.name.toLowerCase() === name.toLowerCase());
+      const found = liveStaff.find(s => s.name.toLowerCase() === name.toLowerCase());
       return found?.avatar || fallback;
     };
 
@@ -800,11 +803,15 @@ export function DashboardPage({
         }
       }
 
-      // 3. Check in lastFollowUp
-      if (!scheduledTime && l.lastFollowUp) {
-        const dt = (l.lastFollowUp as any).nextFollowUpDate || (l.lastFollowUp as any).scheduledTime;
-        if (dt && isScheduledForTargetDate(dt, agendaTargetDate)) {
-          scheduledTime = dt;
+      // 3. Check in lastFollowUp (only if lead still has a pending nextFollowUpDate and lastFollowUp isn't already conducted/resolved)
+      if (!scheduledTime && l.lastFollowUp && l.nextFollowUpDate) {
+        const lastFuStatus = String((l.lastFollowUp as any).status || '').toLowerCase();
+        const isLastFuResolved = Boolean((l.lastFollowUp as any).resolved) || ['conducted', 'completed', 'cancelled', 'lost', 'unqualified', 'did not respond'].includes(lastFuStatus);
+        if (!isLastFuResolved) {
+          const dt = (l.lastFollowUp as any).nextFollowUpDate || (l.lastFollowUp as any).scheduledTime;
+          if (dt && isScheduledForTargetDate(dt, agendaTargetDate)) {
+            scheduledTime = dt;
+          }
         }
       }
 
@@ -813,7 +820,10 @@ export function DashboardPage({
         const displayId = formatLeadId(l);
         const isExceeded = isDateExceeded(scheduledTime);
         const st = (l.status || '') as string;
-        const isDoneOrProgressed = st === 'Conducted' || st === 'Completed' || st === 'Visit done' || st === 'Post Visit' || st === 'Deal Closed' || st === 'Won';
+        const stLower = st.toLowerCase();
+        const isDoneOrProgressed =
+          ['conducted', 'completed', 'visit done', 'post visit', 'deal closed', 'won', 'booked', 'booking done', 'bookings done', 'lost', 'unqualified', 'not interested', 'did not respond', 'cancelled'].includes(stLower) ||
+          !isOverdueFollowup(l);
         const isMissed = !isDoneOrProgressed && (st === 'Missed Followup' || st === 'Missed' || isExceeded);
 
         cards.push({
@@ -878,6 +888,10 @@ export function DashboardPage({
 
     const fromCombined = combinedVisits.filter(v => {
       if (!v || v.status === 'Booked' || v.status === 'Conducted' || (v.status as any) === 'Completed' || (v.status as any) === 'Done' || !isVisitAllowedInSchedule(v)) return false;
+      const matchedLead = sourceLeads.find(l => l.id === v.leadId || (v.leadName && l.name && l.name.toLowerCase() === v.leadName.toLowerCase()));
+      if (matchedLead && (matchedLead.siteVisitDone === true || isLeadSiteVisitConducted(matchedLead) || isSiteVisitCompleted(matchedLead))) {
+        return false;
+      }
 
       if (v.status === 'Missed') return true;
       const vDate = v.scheduledOn || v.date;
@@ -1326,7 +1340,7 @@ export function DashboardPage({
   // Dynamic user display metadata: Show logged-in employee's OWN identity!
   const displayMeta = useMemo(() => {
     // 1. Resolve logged-in user profile
-    const activeUser = currentUser || getActiveCRMStaff() || RAW_STAFF_LIST[0];
+    const activeUser = currentUser || getActiveCRMStaff() || liveStaff[0] || RAW_STAFF_LIST[0];
     const isOwnerOrSuperAdmin = activeUser.role === 'Super Admin' || activeUser.role === 'Director' || activeUser.id === 'emp_1' || activeUser.id === 'emp_2' || (activeUser.name || '').toLowerCase().includes('hemlata') || (activeUser.name || '').toLowerCase().includes('sandeep');
 
     // Role-based badge styling (WCAG AA Compliant)
@@ -1430,16 +1444,13 @@ export function DashboardPage({
     };
   }, [currentUser, branchMeta, branchHeadsInfo, effectiveBranch, isBranchHead, effectiveLeads, employeeTargetsMap]);
 
-  const activeDashboardUser = currentUser || getActiveCRMStaff() || RAW_STAFF_LIST[0];
+  const activeDashboardUser = currentUser || getActiveCRMStaff() || liveStaff[0] || RAW_STAFF_LIST[0];
   const isSandeepSharma = activeDashboardUser?.id === 'emp_1' || (activeDashboardUser?.name || '').toLowerCase().includes('sandeep sharma');
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
 
-      {/* ── UNASSIGNED LEADS & 15-MINUTE SLA ALERT BANNER (STRICTLY RESTRICTED TO SANDEEP SHARMA) ── */}
-      {isSandeepSharma && (
-        <UnassignedLeadsAlertBanner currentUser={activeDashboardUser} leads={effectiveLeads} allStaff={allStaff} onViewChange={onViewChange} />
-      )}
+      {/* SLA alert banner removed */}
 
       {/* ── TOP USER IDENTITY & BRANCH INFO CARD ── */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
@@ -1541,19 +1552,12 @@ export function DashboardPage({
             ) : null;
 
             if (isUserBranchHead) {
-              // Branch Heads (Palghar, Boisar, Virar, Saphale) lead their entire branch workspace!
-              // Prioritize the branch's configured target, or custom explicit target if set:
-              if (explicitEmpCfg && (explicitEmpCfg.revenueTarget || explicitEmpCfg.siteVisitsTarget)) {
-                targetSv = Number(explicitEmpCfg.siteVisitsTarget) || (bCfg?.svTarget || 55);
-                targetBk = Number(explicitEmpCfg.bookingUnitsTarget) || (bCfg?.bookingTarget || 10);
-                targetSalesVal = Number(explicitEmpCfg.revenueTarget || explicitEmpCfg.salesTarget) || (bCfg?.salesTarget || 50000000);
-                targetRevVal = Number(explicitEmpCfg.cashCollectionsTarget) || (bCfg?.revenueTarget || Math.round(targetSalesVal * 0.3));
-              } else {
-                targetSv = bCfg?.svTarget || 55;
-                targetBk = bCfg?.bookingTarget || 10;
-                targetSalesVal = bCfg?.salesTarget || 50000000;
-                targetRevVal = bCfg?.revenueTarget || Math.round((bCfg?.salesTarget || 50000000) * 0.3);
-              }
+              // Branch Heads (Palghar, Boisar, Virar, Saphale) see their Branch Target in the header pills,
+              // and their separate Personal Target + All Branches Total Target in the breakdown strip below.
+              targetSv = bCfg?.svTarget || 55;
+              targetBk = bCfg?.bookingTarget || 10;
+              targetSalesVal = bCfg?.salesTarget || 50000000;
+              targetRevVal = bCfg?.revenueTarget || Math.round((bCfg?.salesTarget || 50000000) * 0.3);
             } else if (!isAdmin && currentUser) {
               const isAccountRole = currentUser.role === 'Accountant' ||
                 currentUser.id === 'emp_accounts' ||
@@ -1608,18 +1612,18 @@ export function DashboardPage({
             const salesTargetStr = formatINRCompact(targetSalesVal);
 
             return (
-              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 self-stretch lg:self-auto justify-between lg:justify-end w-full lg:w-auto">
+              <div className={`grid grid-cols-2 sm:grid-cols-3 ${isAdmin ? 'xl:grid-cols-5 lg:grid-cols-5' : 'xl:grid-cols-4 lg:grid-cols-4'} items-stretch gap-2 self-stretch lg:self-auto w-full lg:w-auto`}>
 
                 {/* 1. Site Visit (SV) */}
                 <div
                   onClick={() => canEditTarget && handleOpenTargetModal(effectiveBranch === 'Head Office' ? 'Boisar' : effectiveBranch)}
-                  className={`bg-purple-50/80 border border-purple-200 px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-purple-400 hover:shadow-xs transition-all' : ''}`}
+                  className={`h-full min-h-[56px] flex flex-col justify-between bg-purple-50/80 border border-purple-200 px-3 py-2 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-purple-400 hover:shadow-xs transition-all' : ''}`}
                   title={canEditTarget ? "Click to configure branch & sales targets" : undefined}
                 >
-                  <span className="text-[9px] sm:text-[9.5px] font-black text-purple-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1">
-                    <Compass className="w-3 h-3 text-purple-600 inline" /> SITE VISIT (SV)
+                  <span className="text-[9px] sm:text-[9.5px] font-black text-purple-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1 whitespace-nowrap">
+                    <Compass className="w-3 h-3 text-purple-600 inline shrink-0" /> SITE VISIT (SV)
                   </span>
-                  <span className="text-xs font-black text-purple-900 font-mono">
+                  <span className="text-xs font-black text-purple-900 font-mono whitespace-nowrap">
                     {siteVisitDoneCount} <span className="text-purple-600/80 font-normal">/ {targetSv} SVs</span>
                   </span>
                 </div>
@@ -1627,19 +1631,19 @@ export function DashboardPage({
                 {/* 2. Closed Bookings */}
                 <div
                   onClick={() => canEditTarget && handleOpenTargetModal(effectiveBranch === 'Head Office' ? 'Boisar' : effectiveBranch)}
-                  className={`bg-blue-50/80 border border-blue-200 px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-blue-400 hover:shadow-xs transition-all' : ''}`}
+                  className={`h-full min-h-[56px] flex flex-col justify-between bg-blue-50/80 border border-blue-200 px-3 py-2 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-blue-400 hover:shadow-xs transition-all' : ''}`}
                   title={canEditTarget ? "Click to configure branch & sales targets" : undefined}
                 >
-                  <span className="text-[9px] sm:text-[9.5px] font-black text-blue-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1">
-                    <FileText className="w-3 h-3 text-blue-600 inline" /> CLOSED BOOKINGS
+                  <span className="text-[9px] sm:text-[9.5px] font-black text-blue-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1 whitespace-nowrap">
+                    <FileText className="w-3 h-3 text-blue-600 inline shrink-0" /> CLOSED BOOKINGS
                   </span>
                   <div className="flex items-baseline justify-between sm:justify-end gap-2">
-                    <span className="text-xs font-black text-blue-900 font-mono">
+                    <span className="text-xs font-black text-blue-900 font-mono whitespace-nowrap">
                       {bookedCount} <span className="text-blue-600/80 font-normal">/ {targetBk} Deals</span>
                     </span>
                     {pendingBookingCount > 0 && (
                       <span className="text-[9px] font-bold text-amber-700 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-md">
-                        {pendingBookingCount} Pending approval
+                        {pendingBookingCount} Pending
                       </span>
                     )}
                   </div>
@@ -1648,13 +1652,13 @@ export function DashboardPage({
                 {/* 3. Sales Target (Visible to Sales Executive, Sales Manager, Branch Head, and Admin) */}
                 <div
                   onClick={() => canEditTarget && handleOpenTargetModal(effectiveBranch === 'Head Office' ? 'Boisar' : effectiveBranch)}
-                  className={`bg-cyan-50/80 border border-cyan-200 px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:text-right shadow-2xs col-span-2 sm:col-auto ${canEditTarget ? 'cursor-pointer hover:border-cyan-400 hover:shadow-xs transition-all' : ''}`}
+                  className={`h-full min-h-[56px] flex flex-col justify-between bg-cyan-50/80 border border-cyan-200 px-3 py-2 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-cyan-400 hover:shadow-xs transition-all' : ''}`}
                   title={canEditTarget ? "Click to configure branch & sales targets" : undefined}
                 >
-                  <span className="text-[9px] sm:text-[9.5px] font-black text-cyan-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1">
-                    <TrendingUp className="w-3 h-3 text-cyan-600 inline" /> SALES TARGET
+                  <span className="text-[9px] sm:text-[9.5px] font-black text-cyan-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1 whitespace-nowrap">
+                    <TrendingUp className="w-3 h-3 text-cyan-600 inline shrink-0" /> SALES TARGET
                   </span>
-                  <span className="text-xs font-black text-cyan-900 font-mono">
+                  <span className="text-xs font-black text-cyan-900 font-mono whitespace-nowrap">
                     {salesAchievedStr} <span className="text-cyan-600/80 font-normal">/ {salesTargetStr}</span>
                   </span>
                 </div>
@@ -1662,13 +1666,13 @@ export function DashboardPage({
                 {/* 4. Revenue Target (Visible to Sales Executive, Sales Manager, Branch Head, and Admin) */}
                 <div
                   onClick={() => canEditTarget && handleOpenTargetModal(effectiveBranch === 'Head Office' ? 'Boisar' : effectiveBranch)}
-                  className={`bg-emerald-50/80 border border-emerald-200 px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:text-right shadow-2xs col-span-2 sm:col-auto ${canEditTarget ? 'cursor-pointer hover:border-emerald-400 hover:shadow-xs transition-all' : ''}`}
+                  className={`h-full min-h-[56px] flex flex-col justify-between bg-emerald-50/80 border border-emerald-200 px-3 py-2 rounded-xl text-left sm:text-right shadow-2xs ${canEditTarget ? 'cursor-pointer hover:border-emerald-400 hover:shadow-xs transition-all' : ''}`}
                   title={canEditTarget ? "Click to configure branch & sales targets" : undefined}
                 >
-                  <span className="text-[9px] sm:text-[9.5px] font-black text-emerald-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1">
-                    <DollarSign className="w-3 h-3 text-emerald-600 inline" /> REVENUE TARGET
+                  <span className="text-[9px] sm:text-[9.5px] font-black text-emerald-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1 whitespace-nowrap">
+                    <DollarSign className="w-3 h-3 text-emerald-600 inline shrink-0" /> REVENUE TARGET
                   </span>
-                  <span className="text-xs font-black text-emerald-900 font-mono">
+                  <span className="text-xs font-black text-emerald-900 font-mono whitespace-nowrap">
                     {revCollectedStr} <span className="text-emerald-600/80 font-normal">/ {revTargetStr}</span>
                   </span>
                 </div>
@@ -1681,16 +1685,16 @@ export function DashboardPage({
                       window.history.pushState({}, '', '?view=bookings/admin-approvals');
                       window.dispatchEvent(new Event('popstate'));
                     }}
-                    className={`border px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:text-right shadow-2xs col-span-2 sm:col-auto cursor-pointer hover:shadow-xs transition-all ${pendingBookingApprovals.length > 0
+                    className={`h-full min-h-[56px] flex flex-col justify-between border px-3 py-2 rounded-xl text-left sm:text-right shadow-2xs col-span-2 sm:col-span-1 cursor-pointer hover:shadow-xs transition-all ${pendingBookingApprovals.length > 0
                         ? 'bg-rose-50/90 border-rose-300 hover:border-rose-400'
                         : 'bg-slate-50/80 border-slate-200 hover:border-slate-300'
                       }`}
                     title="Click to view and process Booking Approvals"
                   >
-                    <span className="text-[9px] sm:text-[9.5px] font-black text-rose-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1">
-                      <ShieldCheck className="w-3 h-3 text-rose-600 inline" /> BOOKING APPROVALS
+                    <span className="text-[9px] sm:text-[9.5px] font-black text-rose-800 uppercase tracking-widest block flex items-center sm:justify-end gap-1 whitespace-nowrap">
+                      <ShieldCheck className="w-3 h-3 text-rose-600 inline shrink-0" /> BOOKING APPROVALS
                     </span>
-                    <span className="text-xs font-black font-mono flex items-center sm:justify-end gap-1.5">
+                    <span className="text-xs font-black font-mono flex items-center sm:justify-end gap-1.5 whitespace-nowrap">
                       {pendingBookingApprovals.length > 0 ? (
                         <>
                           <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block" />
@@ -1707,6 +1711,85 @@ export function DashboardPage({
             );
           })()}
         </div>
+
+        {/* Branch Head Separate Personal Target + Total of All Branch Targets Strip */}
+        {!isAdmin && (isBranchHead || currentUser?.role === 'Branch Head' || currentUser?.designation?.toLowerCase().includes('branch head') || ['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(currentUser?.id || '')) && (() => {
+          const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
+          const allBranchesSv = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget || DEFAULT_BRANCH_TARGETS[k]?.svTarget || 50), 0);
+          const allBranchesBk = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget || DEFAULT_BRANCH_TARGETS[k]?.bookingTarget || 10), 0);
+          const allBranchesSales = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget || DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000), 0);
+          const allBranchesRev = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget || DEFAULT_BRANCH_TARGETS[k]?.revenueTarget || Math.round((DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000) * 0.3)), 0);
+
+          const now = new Date();
+          const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+          const keyWithMonth = currentUser ? `${curMonthKey}_${currentUser.id}` : '';
+          const userNameLower = (currentUser?.name || '').trim().toLowerCase();
+          const personalCfg = (currentUser && (
+            employeeTargetsMap[keyWithMonth] ||
+            employeeTargetsMap[currentUser.id] ||
+            employeeTargetsMap[userNameLower] ||
+            employeeTargetsMap[`${curMonthKey}_${userNameLower}`] ||
+            Object.values(employeeTargetsMap).find((item: any) =>
+              item && (item.staffId === currentUser.id || (item.staffName && item.staffName.trim().toLowerCase() === userNameLower))
+            ) ||
+            (DEFAULT_EMPLOYEE_TARGETS as any)[currentUser.id] ||
+            (DEFAULT_EMPLOYEE_TARGETS as any)[userNameLower]
+          )) || {};
+
+          const personalSvTarget = Number(personalCfg.siteVisitsTarget) || 15;
+          const personalBkTarget = Number(personalCfg.bookingUnitsTarget) || 4;
+          const personalSalesTarget = Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000;
+          const personalRevTarget = Number(personalCfg.cashCollectionsTarget) || Math.round(personalSalesTarget * 0.3);
+
+          const myOwnLeads = effectiveLeads.filter(l => {
+            const aId = (l.assignedStaffId || '').trim();
+            const aName = (l.assignedTo || '').trim().toLowerCase();
+            return (currentUser?.id && aId === currentUser.id) || (userNameLower && aName.includes(userNameLower));
+          });
+          const mySvDone = myOwnLeads.filter(l => isLeadSiteVisitConducted(l) && !isBookedLead(l)).length;
+          const myConfirmedBookings = myOwnLeads.filter(isBookingConfirmed);
+          const myBkDone = myConfirmedBookings.length;
+          const mySalesDone = myConfirmedBookings.reduce((sum, l) => sum + parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget), 0);
+          const myRevDone = myConfirmedBookings.reduce((sum, l) => sum + getBookingRevenue(l), 0);
+
+          return (
+            <div className="pt-2.5 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+              {/* Personal Target (Separate from Branch Target) */}
+              <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <UserCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-900">
+                    My Personal Target ({currentUser?.name})
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono font-bold text-indigo-950">
+                  <span>SV: {mySvDone}/{personalSvTarget}</span>
+                  <span>Deals: {myBkDone}/{personalBkTarget}</span>
+                  <span>Sales: {formatINRCompact(mySalesDone)}/{formatINRCompact(personalSalesTarget)}</span>
+                  <span>Rev: {formatINRCompact(myRevDone)}/{formatINRCompact(personalRevTarget)}</span>
+                </div>
+              </div>
+
+              {/* Total of All Branch Targets (Visible ONLY to Super Admin Sandeep Sharma) */}
+              {isAdmin && (
+                <div className="bg-slate-50 border border-slate-200/90 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" />
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
+                      All Branches Total Target (4 Branches)
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono font-bold text-slate-900">
+                    <span>SV: {allBranchesSv}</span>
+                    <span>Deals: {allBranchesBk}</span>
+                    <span>Sales: {formatINRCompact(allBranchesSales)}</span>
+                    <span>Rev: {formatINRCompact(allBranchesRev)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Branch Switcher Bar (Admin Only) or Workspace Scope Badge */}
         <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -2667,10 +2750,11 @@ export function DashboardPage({
                     const cur = branchTargetsMap[b] || DEFAULT_BRANCH_TARGETS[b];
                     setTargetEditBranch(b);
                     if (cur) {
+                      const div = targetEditUnit === 'lakhs' ? 100000 : 10000000;
                       setTargetEditSv(cur.svTarget);
                       setTargetEditBooking(cur.bookingTarget);
-                      setTargetEditSalesCr(Number((cur.salesTarget / 10000000).toFixed(2)));
-                      setTargetEditRevenueCr(Number(((cur.revenueTarget || 0) / 10000000).toFixed(2)));
+                      setTargetEditSalesCr(Number((cur.salesTarget / div).toFixed(2)));
+                      setTargetEditRevenueCr(Number(((cur.revenueTarget || 0) / div).toFixed(2)));
                     }
                   }}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-600 cursor-pointer"
@@ -2682,32 +2766,79 @@ export function DashboardPage({
                 </select>
               </div>
 
+              {/* Unit Toggle: Lakhs (L) vs Crores (Cr) */}
+              <div className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                <span className="text-xs font-bold text-slate-700">Amount Input Unit</span>
+                <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetEditUnit !== 'lakhs') {
+                        setTargetEditSalesCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditRevenueCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditUnit('lakhs');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-all ${
+                      targetEditUnit === 'lakhs' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Lakhs (L)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetEditUnit !== 'cr') {
+                        setTargetEditSalesCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditRevenueCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditUnit('cr');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-all ${
+                      targetEditUnit === 'cr' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Crores (Cr)
+                  </button>
+                </div>
+              </div>
+
               {/* Monthly Sales Target */}
               <div>
-                <label className="block text-xs font-bold text-cyan-900 mb-1">Monthly Sales Target (in ₹ Cr)</label>
+                <label className="block text-xs font-bold text-cyan-900 mb-1">
+                  Monthly Sales Target ({targetEditUnit === 'lakhs' ? 'in ₹ Lakhs' : 'in ₹ Cr'})
+                </label>
                 <input
                   type="number"
-                  step="0.1"
+                  step="any"
                   min="0"
                   value={targetEditSalesCr}
                   onChange={(e) => setTargetEditSalesCr(e.target.value)}
                   className="w-full px-3 py-2 bg-cyan-50/50 border border-cyan-200 rounded-xl text-xs font-bold text-cyan-950 focus:outline-none focus:border-cyan-500"
-                  placeholder="e.g. 5.0"
+                  placeholder={targetEditUnit === 'lakhs' ? 'e.g. 500 (5 Cr) or 50 (50 L)' : 'e.g. 5.0'}
                 />
+                <span className="text-[10px] text-cyan-700 font-bold mt-0.5 block">
+                  = {formatINRCompact((Number(targetEditSalesCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))}
+                </span>
               </div>
 
               {/* Monthly Revenue Target */}
               <div>
-                <label className="block text-xs font-bold text-emerald-900 mb-1">Monthly Revenue Target (Collection in ₹ Cr)</label>
+                <label className="block text-xs font-bold text-emerald-900 mb-1">
+                  Monthly Revenue Target ({targetEditUnit === 'lakhs' ? 'Collection in ₹ Lakhs' : 'Collection in ₹ Cr'})
+                </label>
                 <input
                   type="number"
-                  step="0.1"
+                  step="any"
                   min="0"
                   value={targetEditRevenueCr}
                   onChange={(e) => setTargetEditRevenueCr(e.target.value)}
                   className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-950 focus:outline-none focus:border-emerald-500"
-                  placeholder="e.g. 1.5"
+                  placeholder={targetEditUnit === 'lakhs' ? 'e.g. 150 (1.5 Cr) or 30 (30 L)' : 'e.g. 1.5'}
                 />
+                <span className="text-[10px] text-emerald-700 font-bold mt-0.5 block">
+                  = {formatINRCompact((Number(targetEditRevenueCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))}
+                </span>
               </div>
 
               {/* Monthly SV Target & Booking Deals Target */}
@@ -2759,9 +2890,9 @@ export function DashboardPage({
 
       {/* Profile Picture Upload Modal */}
       {(() => {
-        const staffToUpdate = (allStaff && allStaff.length > 0 ? allStaff : RAW_STAFF_LIST).find(
+        const staffToUpdate = liveStaff.find(
           s => s.name.toLowerCase() === displayMeta.name.toLowerCase() || s.id === currentUser?.id
-        ) || currentUser || (allStaff && allStaff[0]) || RAW_STAFF_LIST[0];
+        ) || currentUser || liveStaff[0] || RAW_STAFF_LIST[0];
 
         return (
           <ProfilePictureUploadModal
@@ -3379,7 +3510,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
 
       const total = filteredLeads.length || 1;
       return Array.from(staffCountsMap.entries())
-        .filter(([_, count]) => count > 0 || keyStaffNames.slice(0, 5).includes(_))
+        .filter(([_, count]) => count > 0)
         .map(([name, count]) => ({
           name,
           count,
@@ -3705,7 +3836,12 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                         <span>Unique Leads ({formatNumber(filteredLeads.length)})</span>
                       </div>
                       <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1 sidebar-scrollbar">
-                        {salesBreakdownList.map((item) => (
+                        {salesBreakdownList.length === 0 ? (
+                          <div className="py-6 text-center text-xs text-slate-400 font-semibold border border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+                            No leads recorded for this period.
+                          </div>
+                        ) : (
+                          salesBreakdownList.map((item) => (
                           <div
                             key={item.name}
                             onClick={() => {
@@ -3717,11 +3853,12 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                           >
                             <span className="font-bold text-slate-800 group-hover:text-[#6b52d1] w-32 truncate">{item.name}</span>
                             <div className="flex-1 mx-3 bg-slate-100 h-3.5 rounded-full overflow-hidden relative">
-                              <div className="h-full bg-gradient-to-r from-[#6b52d1] to-[#8b72e1] group-hover:from-[#583dc9] group-hover:to-[#785ed5] rounded-full transition-all duration-300" style={{ width: `${Math.max(6, item.pct)}%` }} />
+                              <div className="h-full bg-gradient-to-r from-[#6b52d1] to-[#8b72e1] group-hover:from-[#583dc9] group-hover:to-[#785ed5] rounded-full transition-all duration-300" style={{ width: `${item.count > 0 ? Math.max(6, item.pct) : 0}%` }} />
                             </div>
                             <span className="font-bold text-slate-900 group-hover:text-[#6b52d1] font-mono text-xs w-10 text-right">{item.count}</span>
                           </div>
-                        ))}
+                          ))
+                        )}
                       </div>
                     </div>
                   </div>
@@ -3745,7 +3882,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                       <div className="space-y-2">
                         {(() => {
                           const total = filteredLeads.length || 1;
-                          return pipelineStages.map(st => {
+                          const stageItems = pipelineStages.map(st => {
                             const count = filteredLeads.filter(l => {
                               const s = (l.status || '').toLowerCase();
                               const target = st.name.toLowerCase();
@@ -3753,6 +3890,16 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                               if (target === 'deal closed' || target === 'booked') return isBookedLead(l);
                               return false;
                             }).length;
+                            return { st, count };
+                          }).filter(item => item.count > 0);
+                          if (stageItems.length === 0) {
+                            return (
+                              <div className="py-6 text-center text-xs text-slate-400 font-semibold border border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+                                No stage activity recorded for this period.
+                              </div>
+                            );
+                          }
+                          return stageItems.map(({ st, count }) => {
                             const pct = ((count / total) * 100).toFixed(1);
                             const isDealClosed = st.name.toLowerCase().includes('deal closed') || st.name.toLowerCase().includes('booked');
                             const route = isDealClosed ? '?view=bookings/details' : `?view=leads&stage=${encodeURIComponent(st.name)}`;

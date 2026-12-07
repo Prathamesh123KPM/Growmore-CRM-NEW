@@ -3,6 +3,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import PageHeader from '../../components/pages/PageHeader';
 import { Building2, Layers, ShieldCheck, FileCheck, FileText, Sliders, Box, Plus, Flame, Sparkles, Filter, X, Check, MapPin, DollarSign, TrendingUp, Trophy, Edit3, Edit, Lock, Eye, Compass, Hash, Table as TableIcon } from 'lucide-react';
 import { Badge } from '../../components/shared/Badge';
+import { isBookingConfirmed } from '../../leadRouting';
+import { isLeadBookingConfirmed } from '../../services/crmMetricsService';
 import {
   MASTER_PROJECTS_LIST,
   TOP_PERFORMING_PROJECTS,
@@ -14,6 +16,10 @@ import {
   getEmployeeLocation,
   getStoredProjectReras,
   saveProjectReras,
+  getStoredProjectLayouts,
+  saveProjectLayouts,
+  formatProjectLayout,
+  ProjectBhkLayouts,
   getProjectReraNumber,
   updateProjectFullDetails,
   isUserAdmin,
@@ -205,6 +211,7 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
   const [projectsList, setProjectsList] = useState<string[]>(() => getStoredMasterProjects());
   const [projectLocationsMap, setProjectLocationsMap] = useState<Record<string, string>>(() => getStoredProjectLocations());
   const [projectRerasMap, setProjectRerasMap] = useState<Record<string, string>>(() => getStoredProjectReras());
+  const [projectLayoutsMap, setProjectLayoutsMap] = useState<Record<string, ProjectBhkLayouts>>(() => getStoredProjectLayouts());
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(48);
@@ -228,13 +235,15 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectAddress, setNewProjectAddress] = useState('');
-  const [newProjectLocation, setNewProjectLocation] = useState(isOwnerOrAdmin ? 'Boisar' : empLocation);
+  const defaultProjectLocation = isOwnerOrAdmin ? 'Boisar East' : `${empLocation} East`;
+  const [newProjectLocation, setNewProjectLocation] = useState(defaultProjectLocation);
 
   useEffect(() => {
     setNewProjectLocation(isOwnerOrAdmin ? 'Boisar' : empLocation);
   }, [currentUser, isOwnerOrAdmin, empLocation]);
   const [newProjectPriceRange, setNewProjectPriceRange] = useState('₹25 Lakhs - ₹45 Lakhs');
   const [newProjectRera, setNewProjectRera] = useState('');
+  const [newProjectLayout, setNewProjectLayout] = useState('');
   const [locationZone, setLocationZone] = useState<'East' | 'West' | 'Central'>('East');
   const [isMarkedTopPerforming, setIsMarkedTopPerforming] = useState(false);
   const [customTopProjects, setCustomTopProjects] = useState<string[]>([]);
@@ -247,37 +256,56 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
   const [editingLocInput, setEditingLocInput] = useState<string>('Boisar');
   const [editingCustomLocInput, setEditingCustomLocInput] = useState<string>('');
   const [editingReraInput, setEditingReraInput] = useState<string>('');
+  const [editingLayoutInput, setEditingLayoutInput] = useState<string>('');
   const [editingIsTop, setEditingIsTop] = useState<boolean>(false);
 
   const availableLocations = ['Boisar', 'Virar', 'Palghar', 'Saphale', 'Naigaon', 'Vasai', 'Nalasopara', 'Head Office'];
 
-  const allTopProjects = useMemo(() => {
-    return Array.from(new Set([...TOP_PERFORMING_PROJECTS, ...customTopProjects]));
-  }, [customTopProjects]);
+  const cloudLeads = useCloudLeads();
 
   const projectBookingsCount = useMemo(() => {
     const map: Record<string, number> = {};
+    const addProjectCount = (rawProj: string) => {
+      const p = String(rawProj || '').trim();
+      if (!p) return;
+      map[p] = (map[p] || 0) + 1;
+      const pLower = p.toLowerCase();
+      if (pLower !== p) map[pLower] = (map[pLower] || 0) + 1;
+      if (pLower.includes('bafna')) map['Bafna Bungalows'] = (map['Bafna Bungalows'] || 0) + 1;
+      if (pLower.includes('mahavir kalp')) map['Mahavir Kalp'] = (map['Mahavir Kalp'] || 0) + 1;
+    };
+
     try {
-      const raw = localStorage.getItem('boss_crm_bookings_v2') || localStorage.getItem('boss_crm_bookings_v1');
-      if (raw) {
-        const list = JSON.parse(raw);
-        if (Array.isArray(list)) {
-          list.forEach((b: any) => {
-            const p = b.projectName || b.project || '';
-            if (p) {
-              const pNorm = p.toLowerCase().trim();
-              map[p] = (map[p] || 0) + 1;
-              if (pNorm.includes('bafna')) map['Bafna Bungalows'] = (map['Bafna Bungalows'] || 0) + 1;
-              if (pNorm.includes('mahavir kalp')) map['Mahavir Kalp'] = (map['Mahavir Kalp'] || 0) + 1;
-            }
-          });
+      (cloudLeads || []).forEach((l: any) => {
+        if (isLeadBookingConfirmed(l) || isBookingConfirmed(l)) {
+          addProjectCount(l.projectInterested || l.project || '');
         }
-      }
+      });
     } catch (e) {}
     return map;
-  }, []);
+  }, [cloudLeads]);
 
-  const cloudLeads = useCloudLeads();
+  const getProjectBookingCount = (projName: string) => {
+    return projectBookingsCount[projName] || projectBookingsCount[projName.toLowerCase().trim()] || 0;
+  };
+
+  const scopedBaseProjects = useMemo(() => {
+    if (isOwnerOrAdmin) return projectsList;
+    return projectsList.filter(p => {
+      const pLoc = (projectLocationsMap[p] || getProjectLocation(p) || '').toLowerCase();
+      return pLoc === empLocation.toLowerCase() || pLoc.includes(empLocation.toLowerCase());
+    });
+  }, [projectsList, projectLocationsMap, isOwnerOrAdmin, empLocation]);
+
+  const allTopProjects = useMemo(() => {
+    return [...scopedBaseProjects]
+      .filter(p => getProjectBookingCount(p) > 0)
+      .sort((a, b) => getProjectBookingCount(b) - getProjectBookingCount(a))
+      .slice(0, 15);
+  }, [scopedBaseProjects, projectBookingsCount]);
+
+  const scopedTopProjects = allTopProjects;
+
   const projectInquiriesCount = useMemo(() => {
     const map: Record<string, number> = {};
     try {
@@ -297,31 +325,20 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
     return map;
   }, [cloudLeads]);
 
-  const scopedBaseProjects = useMemo(() => {
-    if (isOwnerOrAdmin) return projectsList;
-    return projectsList.filter(p => {
-      const pLoc = (projectLocationsMap[p] || getProjectLocation(p) || '').toLowerCase();
-      return pLoc === empLocation.toLowerCase() || pLoc.includes(empLocation.toLowerCase());
-    });
-  }, [projectsList, projectLocationsMap, isOwnerOrAdmin, empLocation]);
-
-  const scopedTopProjects = useMemo(() => {
-    return scopedBaseProjects.filter(p => allTopProjects.some(tp => p.toLowerCase().includes(tp.toLowerCase()) || tp.toLowerCase().includes(p.toLowerCase())));
-  }, [scopedBaseProjects, allTopProjects]);
-
   const filteredProjects = useMemo(() => {
+    if (activeFilter === 'Top Performing') {
+      return allTopProjects.filter(p => p.toLowerCase().includes(searchQuery.toLowerCase()));
+    }
+
     return scopedBaseProjects.filter(p => {
       const matchesSearch = p.toLowerCase().includes(searchQuery.toLowerCase());
       if (!matchesSearch) return false;
 
       const pLoc = (projectLocationsMap[p] || getProjectLocation(p)).toLowerCase();
 
-      if (activeFilter === 'Top Performing') {
-        return allTopProjects.some(tp => p.toLowerCase().includes(tp.toLowerCase()) || tp.toLowerCase().includes(p.toLowerCase()));
-      }
-
       if (isOwnerOrAdmin && activeFilter !== 'All') {
-        return pLoc === activeFilter.toLowerCase();
+        const af = activeFilter.toLowerCase();
+        return pLoc === af || pLoc.startsWith(af + ' ') || pLoc.includes(af);
       }
 
       return true;
@@ -340,6 +357,8 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
       alert('Permission Denied: Staff members cannot add new projects. Only System Admin and Branch Heads are authorized to add projects.');
       return;
     }
+    setNewProjectLocation(defaultProjectLocation);
+    setLocationZone('East');
     setIsAddModalOpen(true);
   };
 
@@ -364,14 +383,24 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
       setProjectRerasMap(currentReras);
     }
 
+    if (newProjectLayout.trim()) {
+      const currentLayouts = getStoredProjectLayouts();
+      currentLayouts[trimmed] = newProjectLayout.trim();
+      saveProjectLayouts(currentLayouts);
+      setProjectLayoutsMap(currentLayouts);
+    }
+
     if (isMarkedTopPerforming) {
       setCustomTopProjects(prev => Array.from(new Set([...prev, trimmed])));
     }
 
     setIsAddModalOpen(false);
     setNewProjectName('');
+    setNewProjectLocation(defaultProjectLocation);
+    setLocationZone('East');
     setNewProjectAddress('');
     setNewProjectRera('');
+    setNewProjectLayout('');
     setIsMarkedTopPerforming(false);
 
     setAddedNotice(`🎉 Successfully added "${trimmed}" to Master Real Estate Projects (${newProjectLocation})!`);
@@ -395,6 +424,7 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
     }
     const currentRera = projectRerasMap[pName] || getProjectReraNumber(pName, idx);
     setEditingReraInput(currentRera);
+    setEditingLayoutInput(formatProjectLayout(projectLayoutsMap[pName]));
     const isTop = allTopProjects.some(tp => pName.toLowerCase().includes(tp.toLowerCase()) || tp.toLowerCase().includes(pName.toLowerCase()));
     setEditingIsTop(isTop);
     setIsEditModalOpen(true);
@@ -422,6 +452,18 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
     setProjectsList(result.projects);
     setProjectLocationsMap(result.locations);
     setProjectRerasMap(result.reras);
+
+    const updatedLayouts = { ...getStoredProjectLayouts() };
+    if (editingOriginalName !== newName && updatedLayouts[editingOriginalName]) {
+      delete updatedLayouts[editingOriginalName];
+    }
+    if (editingLayoutInput.trim()) {
+      updatedLayouts[newName] = editingLayoutInput.trim();
+    } else {
+      delete updatedLayouts[newName];
+    }
+    saveProjectLayouts(updatedLayouts);
+    setProjectLayoutsMap(updatedLayouts);
 
     if (editingIsTop) {
       setCustomTopProjects(prev => Array.from(new Set([...prev.filter(p => p !== editingOriginalName), newName])));
@@ -698,7 +740,7 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                   </tr>
                 ) : (
                   paginatedProjects.map((projectName, idx) => {
-                    const isTop = allTopProjects.some(tp => projectName.toLowerCase().includes(tp.toLowerCase()) || tp.toLowerCase().includes(projectName.toLowerCase()));
+                    const isTop = allTopProjects.includes(projectName);
                     const projLocation = projectLocationsMap[projectName] || getProjectLocation(projectName);
                     const projRera = projectRerasMap[projectName] || getProjectReraNumber(projectName, idx);
                     const itemNum = (currentPage - 1) * (itemsPerPage >= 999 ? 0 : itemsPerPage) + idx + 1;
@@ -730,11 +772,11 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                           </span>
                         </td>
                         <td className="px-5 py-3.5 text-slate-600 text-[11px]">
-                          1BHK • 2BHK • 3BHK
+                          {formatProjectLayout(projectLayoutsMap[projectName]) || '1BHK • 2BHK • 3BHK'}
                         </td>
                         <td className="px-5 py-3.5">
                           {(() => {
-                            const bookingsCount = projectBookingsCount[projectName] || 0;
+                            const bookingsCount = getProjectBookingCount(projectName);
                             const inqCount = projectInquiriesCount[projectName] || 0;
                             return (
                               <Badge variant={isTop || bookingsCount > 0 ? 'warning' : 'cyan'}>
@@ -772,7 +814,7 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 text-xs">
           {paginatedProjects.map((projectName, idx) => {
-            const isTop = allTopProjects.some(tp => projectName.toLowerCase().includes(tp.toLowerCase()) || tp.toLowerCase().includes(projectName.toLowerCase()));
+            const isTop = allTopProjects.includes(projectName);
             const projLocation = projectLocationsMap[projectName] || getProjectLocation(projectName);
             const projRera = projectRerasMap[projectName] || getProjectReraNumber(projectName, idx);
 
@@ -833,13 +875,13 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                     <span className="flex items-center gap-1">
                       <Trophy className="w-3 h-3 text-amber-600" />
                       {(() => {
-                        const bCount = projectBookingsCount[projectName] || 0;
+                        const bCount = getProjectBookingCount(projectName);
                         return bCount > 0 ? 'Confirmed Bookings' : 'High Sales Velocity';
                       })()}
                     </span>
                     <span className="text-amber-700 font-mono">
                       {(() => {
-                        const bCount = projectBookingsCount[projectName] || 0;
+                        const bCount = getProjectBookingCount(projectName);
                         const inqCount = projectInquiriesCount[projectName] || 0;
                         if (bCount > 0) return `${bCount} Booking${bCount > 1 ? 's' : ''}`;
                         if (inqCount > 0) return `${inqCount} Inquiries`;
@@ -928,9 +970,8 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                     type="button"
                     onClick={() => {
                       setLocationZone('East');
-                      if (!newProjectLocation.toLowerCase().includes('east')) {
-                        const base = newProjectLocation.replace(/ (west|central)$/i, '');
-                        setNewProjectLocation(`${base} East`);
+                      if (/\s+west$/i.test(newProjectLocation)) {
+                        setNewProjectLocation(newProjectLocation.replace(/\s+west$/i, ' East'));
                       }
                     }}
                     className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
@@ -947,9 +988,8 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                     type="button"
                     onClick={() => {
                       setLocationZone('West');
-                      if (!newProjectLocation.toLowerCase().includes('west')) {
-                        const base = newProjectLocation.replace(/ (east|central)$/i, '');
-                        setNewProjectLocation(`${base} West`);
+                      if (/\s+east$/i.test(newProjectLocation)) {
+                        setNewProjectLocation(newProjectLocation.replace(/\s+east$/i, ' West'));
                       }
                     }}
                     className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
@@ -966,10 +1006,6 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                     type="button"
                     onClick={() => {
                       setLocationZone('Central');
-                      if (!newProjectLocation.toLowerCase().includes('central')) {
-                        const base = newProjectLocation.replace(/ (east|west)$/i, '');
-                        setNewProjectLocation(`${base} Central`);
-                      }
                     }}
                     className={`py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
                       locationZone === 'Central'
@@ -1068,6 +1104,19 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                   value={newProjectRera}
                   onChange={(e) => setNewProjectRera(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-mono text-slate-900 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
+                  Layout / Configuration (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 1 BHK, 2 BHK, 3 BHK, Bungalow, Row House..."
+                  value={newProjectLayout}
+                  onChange={(e) => setNewProjectLayout(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-semibold text-slate-900 focus:outline-none focus:border-purple-500"
                 />
               </div>
 
@@ -1195,6 +1244,17 @@ export function ProjectsPage({ currentUser }: { currentUser?: any }) {
                   />
                 </div>
               )}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Layout / Configuration (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 1 BHK, 2 BHK, 3 BHK, Bungalow, Row House..."
+                  value={editingLayoutInput}
+                  onChange={(e) => setEditingLayoutInput(e.target.value)}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 font-semibold focus:outline-none focus:border-purple-500"
+                />
+              </div>
 
               <div className="bg-amber-50/80 p-3.5 rounded-2xl border border-amber-200 flex items-center justify-between">
                 <div className="flex items-center gap-2">

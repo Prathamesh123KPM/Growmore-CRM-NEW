@@ -60,17 +60,18 @@ const listeners: Record<string, Function[]> = {};
 test('Pipeline Stages Service: returns default canonical stages when storage is empty', () => {
   mockLocalStorage.clear();
   const stages = getStoredPipelineStages();
-  assert.equal(stages.length, 10);
+  assert.equal(stages.length, 11);
   assert.equal(stages[0].name, 'New Lead');
   assert.equal(stages[1].name, 'Attempted');
   assert.equal(stages[2].name, 'Details Sent');
   assert.equal(stages[3].name, 'Interested');
   assert.equal(stages[4].name, 'Follow-up');
-  assert.equal(stages[5].name, 'Visit Scheduled');
-  assert.equal(stages[6].name, 'Post Visit');
-  assert.equal(stages[7].name, 'Documentation');
-  assert.equal(stages[8].name, 'Deal Closed');
-  assert.equal(stages[9].name, 'Not Interested');
+  assert.equal(stages[5].name, 'Opportunity');
+  assert.equal(stages[6].name, 'Visit Scheduled');
+  assert.equal(stages[7].name, 'Visit done');
+  assert.equal(stages[8].name, 'Booking');
+  assert.equal(stages[9].name, 'Deal Closed');
+  assert.equal(stages[10].name, 'Not Interested');
 });
 
 test('Pipeline Stages Service: saveStoredPipelineStages updates positions and triggers subscriber', () => {
@@ -107,19 +108,19 @@ test('Pipeline Stages Service: migrateLeadStage maps legacy statuses accurately 
 
   // Test legacy status mappings
   assert.equal(migrateLeadStage('Prospect', stages), 'Interested');
-  assert.equal(migrateLeadStage('Opportunity', stages), 'Interested');
+  assert.equal(migrateLeadStage('Opportunity', stages), 'Opportunity');
   assert.equal(migrateLeadStage('Ringing', stages), 'Attempted');
   assert.equal(migrateLeadStage('Whatsapp', stages), 'Details Sent');
   assert.equal(migrateLeadStage('WhatsApp', stages), 'Details Sent');
-  assert.equal(migrateLeadStage('Visit done', stages), 'Post Visit');
-  assert.equal(migrateLeadStage('Revisit', stages), 'Post Visit');
+  assert.equal(migrateLeadStage('Visit done', stages), 'Visit done');
+  assert.equal(migrateLeadStage('Revisit', stages), 'Visit done');
   assert.equal(migrateLeadStage('Site Visit', stages), 'Visit Scheduled');
   assert.equal(migrateLeadStage('Booked', stages), 'Deal Closed');
-  assert.equal(migrateLeadStage('Booking', stages), 'Deal Closed');
+  assert.equal(migrateLeadStage('Booking', stages), 'Booking');
   assert.equal(migrateLeadStage('Unqualified', stages), 'Not Interested');
   assert.equal(migrateLeadStage('Lost', stages), 'Not Interested');
   assert.equal(migrateLeadStage('New Lead', stages), 'New Lead');
-  assert.equal(migrateLeadStage('Documentation', stages), 'Documentation');
+  assert.equal(migrateLeadStage('Documentation', stages), 'Booking');
 });
 
 test('Pipeline Stages Service: migrateLead preserves booking confirmation and approval metadata', () => {
@@ -168,7 +169,7 @@ test('Pipeline Stages Service: migrateAllLeads migrates full batch of leads', ()
   assert.equal(migrated[0].status, 'Interested');
   assert.equal(migrated[1].status, 'Attempted');
   assert.equal(migrated[2].status, 'Details Sent');
-  assert.equal(migrated[3].status, 'Post Visit');
+  assert.equal(migrated[3].status, 'Visit done');
   assert.equal(migrated[4].status, 'Deal Closed');
   assert.equal(migrated[5].status, 'Not Interested');
   assert.equal(migrated[6].status, 'New Lead');

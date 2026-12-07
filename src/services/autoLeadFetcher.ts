@@ -15,6 +15,34 @@ import { deduplicateIncomingLead } from '../utils/leadDedupeAndMergeUtils';
 import { getProjectLocation } from '../projectsData';
 import { getCanonicalProjectForForm } from './formProjectMappingService';
 
+const CURRENT_TAB_ID = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `tab_${Date.now()}_${Math.random()}`;
+const LEADER_CLAIM_KEY = 'crm_autofetch_leader_claim';
+const LEADER_LEASE_MS = 45000;
+
+function isLeaderTab(): boolean {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return true;
+  const now = Date.now();
+  const raw = localStorage.getItem(LEADER_CLAIM_KEY);
+  if (raw) {
+    try {
+      const claim = JSON.parse(raw);
+      if (claim.tabId && claim.expiresAt > now) {
+        if (claim.tabId === CURRENT_TAB_ID) {
+          claim.expiresAt = now + LEADER_LEASE_MS;
+          localStorage.setItem(LEADER_CLAIM_KEY, JSON.stringify(claim));
+          return true;
+        }
+        return false;
+      }
+    } catch {
+      // ignore JSON parse error
+    }
+  }
+  const claim = { tabId: CURRENT_TAB_ID, expiresAt: now + LEADER_LEASE_MS };
+  localStorage.setItem(LEADER_CLAIM_KEY, JSON.stringify(claim));
+  return true;
+}
+
 export interface AutoFetchStatus {
   isRunning: boolean;
   lastRunTime: Date | null;
@@ -37,6 +65,8 @@ class AutoLeadFetcherService {
   private intervalSeconds: number = 30; // Auto-fetch every 30 seconds
   private timerId: any = null;
   private initialized: boolean = false;
+  private nextAllowedFetchAt: number = 0;
+  private consecutiveNetworkFailures: number = 0;
 
   private statusListeners: Set<StatusListener> = new Set();
   private newLeadsListeners: Set<NewLeadsListener> = new Set();
@@ -180,6 +210,16 @@ class AutoLeadFetcherService {
    * Core execution routine to fetch from Meta Graph API & Webhooks
    */
   public async executeFetch(isManual: boolean = false): Promise<{ newCount: number; error: string | null }> {
+    if (!isManual && !isLeaderTab()) {
+      return { newCount: 0, error: null };
+    }
+    if (!isManual && Date.now() < this.nextAllowedFetchAt) {
+      return { newCount: 0, error: null };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { newCount: 0, error: null };
+    }
+
     if (this.isRunning) {
       return { newCount: 0, error: 'Fetch already in progress' };
     }
@@ -201,6 +241,13 @@ class AutoLeadFetcherService {
 
       // Fetch active lead forms from Meta Graph API
       const allForms = await fetchLiveMetaLeadForms(activeAccessToken);
+      if (!allForms || !Array.isArray(allForms) || allForms.length === 0) {
+        this.consecutiveNetworkFailures++;
+        this.nextAllowedFetchAt = Date.now() + Math.min(300000, 30000 * this.consecutiveNetworkFailures);
+      } else {
+        this.consecutiveNetworkFailures = 0;
+        this.nextAllowedFetchAt = 0;
+      }
       
       if (allForms && Array.isArray(allForms) && allForms.length > 0) {
         // Filter out zero-submission archived forms to prevent connection saturation
@@ -469,6 +516,8 @@ class AutoLeadFetcherService {
       }
     } catch (err: any) {
       const errMsg = err?.message || 'Error communicating with Meta API';
+      this.consecutiveNetworkFailures++;
+      this.nextAllowedFetchAt = Date.now() + Math.min(300000, 30000 * this.consecutiveNetworkFailures);
       console.warn('[Auto-Fetch] Background fetch notice:', errMsg);
       this.lastError = errMsg;
       // Alert admins immediately if token invalid or expired (do not fail silently)

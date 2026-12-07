@@ -3,13 +3,17 @@ import {
   Filter, Sliders, CheckCircle2, AlertCircle, ArrowUp, ArrowDown, Plus, Trash2, X,
   Users, Building2, Sparkles, Share2, Eye, RefreshCw, GitBranch, Clock, ChevronRight,
   Check, Search, Info, Shield, Layers, HelpCircle, ArrowRight, UserCheck, Flame, Zap,
-  Megaphone, Globe, MessageSquare, MapPin, Radio, CheckSquare, Square
+  Megaphone, Globe, MessageSquare, MapPin, Radio, CheckSquare, Square, Pencil
 } from 'lucide-react';
 import { Lead, Staff, LeadLog } from '../../types';
-import { LeadRoutingRule, isAdminStaff, isActualBranchHead, getStoredRoutingRules, saveStoredRoutingRules } from '../../leadRouting';
+import { LeadRoutingRule, isAdminStaff, isActualBranchHead, getStoredRoutingRules, saveStoredRoutingRules, getStoredStaffAvailability, saveStoredStaffAvailability, StaffAvailabilityEntry } from '../../leadRouting';
 import { getStoredMasterProjects, getProjectLocation } from '../../projectsData';
 import { formatDate } from '../../utils/formatUtils';
 import { syncAllLeadsToFirebase } from '../../firebaseSync';
+import NewRoutingRuleDrawer from './NewRoutingRuleDrawer';
+import { SearchableSelect } from '../common/SearchableSelect';
+import { getStoredActiveCampaigns, fetchLiveCampaignsFromMeta } from '../../services/metaApiService';
+import { META_CAMPAIGNS_METRICS } from '../../metaAnalytics';
 
 /**
  * Persists selected projects and sources into the authoritative CRM routing engine
@@ -301,8 +305,20 @@ export default function RouteTransferMatchingPriority({
   onNavigateTab,
   showToast
 }: RouteTransferMatchingPriorityProps) {
-  // Stepper state: 1: Priority, 2: Rules, 3: Projects, 4: Employees, 5: Review & Transfer
-  const [currentStep, setCurrentStep] = useState<number>(1);
+  // Stepper state synced with URL ?tab= (priority [default], rules, sources, projects, staff, review)
+  const getStepFromUrl = () => {
+    if (typeof window === 'undefined') return { step: 1, subTab: 'rules' as const };
+    const params = new URLSearchParams(window.location.search);
+    const tab = (params.get('tab') || '').toLowerCase();
+    if (tab === 'rules') return { step: 2, subTab: 'rules' as const };
+    if (tab === 'sources') return { step: 2, subTab: 'sources' as const };
+    if (tab === 'projects') return { step: 3, subTab: 'rules' as const };
+    if (tab === 'staff') return { step: 4, subTab: 'rules' as const };
+    if (tab === 'review') return { step: 5, subTab: 'rules' as const };
+    return { step: 1, subTab: 'rules' as const };
+  };
+
+  const [currentStep, setCurrentStep] = useState<number>(() => getStepFromUrl().step);
 
   // ── Step 1: Matching Priorities State ─────────────────────────────────────
   const [priorities, setPriorities] = useState<MatchingPriorityRow[]>(() => {
@@ -338,13 +354,67 @@ export default function RouteTransferMatchingPriority({
     // Default: All known sources active
     return KNOWN_LEAD_SOURCES.map(s => s.id);
   });
-  const [step2SubTab, setStep2SubTab] = useState<'sources' | 'rules'>('sources');
+  const [step2SubTab, setStep2SubTab] = useState<'sources' | 'rules'>(() => getStepFromUrl().subTab);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const next = getStepFromUrl();
+      setCurrentStep(next.step);
+      if (next.step === 2) setStep2SubTab(next.subTab);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [sourceSearchQuery, setSourceSearchQuery] = useState('');
 
+  // Local editable routing rules synced with localStorage & prop
+  const [localRoutingRules, setLocalRoutingRules] = useState<LeadRoutingRule[]>(() => {
+    const stored = getStoredRoutingRules();
+    return stored.length > 0 ? stored : routingRules;
+  });
+
+  useEffect(() => {
+    if (routingRules && routingRules.length > 0) {
+      setLocalRoutingRules(prev => {
+        const stored = getStoredRoutingRules();
+        return stored.length > 0 ? stored : routingRules;
+      });
+    }
+  }, [routingRules]);
+
+  const [isRuleDrawerOpen, setIsRuleDrawerOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<LeadRoutingRule | null>(null);
+  const [showRuleFilterBar, setShowRuleFilterBar] = useState(true);
+  const [showLegacyRules, setShowLegacyRules] = useState(false);
+
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>(() => {
-    return routingRules.filter(r => r.status === 'Active').map(r => r.id);
+    const initial = getStoredRoutingRules().length > 0 ? getStoredRoutingRules() : routingRules;
+    return initial.filter(r => r.status === 'Active').map(r => r.id);
   });
   const [ruleSearchQuery, setRuleSearchQuery] = useState('');
+  const [ruleProjectFilter, setRuleProjectFilter] = useState('All');
+  const [ruleCampaignFilter, setRuleCampaignFilter] = useState('All');
+  const [ruleEmployeeFilter, setRuleEmployeeFilter] = useState('All');
+  const [staffAvailability, setStaffAvailability] = useState<Record<string, StaffAvailabilityEntry>>(() => getStoredStaffAvailability());
+  const [availabilitySearch, setAvailabilitySearch] = useState('');
+  const [fallbackModalStaff, setFallbackModalStaff] = useState<Staff | null>(null);
+  const [fallbackTargetStaffId, setFallbackTargetStaffId] = useState<string>('');
+  const [fallbackSearchQuery, setFallbackSearchQuery] = useState<string>('');
+  const [liveMetaCampaignNames, setLiveMetaCampaignNames] = useState<string[]>(() =>
+    getStoredActiveCampaigns().map(c => c.name).filter(Boolean)
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetchLiveCampaignsFromMeta()
+      .then(list => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setLiveMetaCampaignNames(list.map(c => c.name).filter(Boolean));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Dynamic source counts derived from actual database leads
   const allAvailableSources = useMemo(() => {
@@ -636,7 +706,7 @@ export default function RouteTransferMatchingPriority({
   // ── THE MATCHING ENGINE ──────────────────────────────────────────────────
   // Evaluates leads against the configured priorities in exact order (Priority 1 first, then 2, etc.)
   const { matchedLeads, priorityBreakdown, totalEligibleCount, unassignedEligibleCount, assignedEligibleCount } = useMemo(() => {
-    const selectedRulesObj = routingRules.filter(r => selectedRuleIds.includes(r.id));
+    const selectedRulesObj = localRoutingRules.filter(r => selectedRuleIds.includes(r.id));
     const selectedProjectsSet = new Set(selectedProjects.map(cleanStr));
     const selectedSourcesSet = new Set(selectedSources);
 
@@ -768,7 +838,97 @@ export default function RouteTransferMatchingPriority({
       unassignedEligibleCount: unassignedEligible,
       assignedEligibleCount: assignedEligible
     };
-  }, [leads, priorities, selectedSources, selectedRuleIds, selectedProjects, transferScope, routingRules]);
+  }, [leads, priorities, selectedSources, selectedRuleIds, selectedProjects, transferScope, localRoutingRules]);
+
+  // Unique Campaigns, Sub Sources & Locations for NewRoutingRuleDrawer
+  const availableCampaigns = useMemo(() => {
+    const set = new Set<string>();
+    liveMetaCampaignNames.forEach(c => { if (c) set.add(c.trim()); });
+    META_CAMPAIGNS_METRICS.forEach(c => { if (c.name) set.add(c.name.trim()); });
+    leads.forEach(l => {
+      const c = (l.campaign || (l as any).campaignName || '').trim();
+      if (c) set.add(c);
+    });
+    localRoutingRules.forEach(r => {
+      (r.campaigns || []).forEach(c => { if (c) set.add(c); });
+      if (r.campaignOrProject && !r.campaignOrProject.toLowerCase().includes('all')) {
+        set.add(r.campaignOrProject);
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads, localRoutingRules, liveMetaCampaignNames]);
+
+  const availableSubSources = useMemo(() => {
+    const set = new Set<string>();
+    leads.forEach(l => {
+      const ss = ((l as any).subSource || (l as any).formName || '').trim();
+      if (ss) set.add(ss);
+    });
+    localRoutingRules.forEach(r => {
+      (r.subSources || []).forEach(s => { if (s) set.add(s); });
+    });
+    return Array.from(set).sort();
+  }, [leads, localRoutingRules]);
+
+  const availableLocations = useMemo(() => {
+    const set = new Set<string>(['Palghar', 'Boisar', 'Virar', 'Saphale', 'Head Office']);
+    masterProjects.forEach(p => {
+      const loc = getProjectLocation(p);
+      if (loc) set.add(loc);
+    });
+    leads.forEach(l => {
+      const loc = ((l as any).location || (l as any).branch || '').trim();
+      if (loc) set.add(loc);
+    });
+    return Array.from(set).sort();
+  }, [masterProjects, leads]);
+
+  const handleSaveRoutingRule = (rule: LeadRoutingRule) => {
+    setLocalRoutingRules(prev => {
+      const exists = prev.some(r => r.id === rule.id);
+      const next = exists ? prev.map(r => (r.id === rule.id ? rule : r)) : [rule, ...prev];
+      saveStoredRoutingRules(next);
+      return next;
+    });
+    if (!selectedRuleIds.includes(rule.id)) {
+      setSelectedRuleIds(prev => [...prev, rule.id]);
+    }
+    showToast(`✅ Routing Rule "${rule.routeName}" saved!`);
+  };
+
+  const handleDeleteRoutingRule = (ruleId: string) => {
+    setLocalRoutingRules(prev => {
+      const next = prev.filter(r => r.id !== ruleId);
+      saveStoredRoutingRules(next);
+      return next;
+    });
+    setSelectedRuleIds(prev => prev.filter(id => id !== ruleId));
+    showToast('🗑️ Routing Rule deleted.');
+  };
+
+  const handleDeleteSelectedRoutingRules = () => {
+    if (selectedRuleIds.length === 0) return;
+    const count = selectedRuleIds.length;
+    if (!window.confirm(`Are you sure you want to delete ${count} selected routing rule(s)?`)) return;
+    const idSet = new Set(selectedRuleIds);
+    setLocalRoutingRules(prev => {
+      const next = prev.filter(r => !idSet.has(r.id));
+      saveStoredRoutingRules(next);
+      return next;
+    });
+    setSelectedRuleIds([]);
+    showToast(`🗑️ Deleted ${count} selected routing rule(s).`);
+  };
+
+  const handleToggleRuleStatus = (ruleId: string) => {
+    setLocalRoutingRules(prev => {
+      const next = prev.map(r =>
+        r.id === ruleId ? { ...r, status: r.status === 'Active' ? ('Inactive' as const) : ('Active' as const) } : r
+      );
+      saveStoredRoutingRules(next);
+      return next;
+    });
+  };
 
   // Filtered Preview Leads
   const previewLeads = useMemo(() => {
@@ -890,92 +1050,412 @@ export default function RouteTransferMatchingPriority({
     }
   };
 
-  return (
-    <div className="space-y-6 animate-in fade-in duration-200 font-sans text-slate-900">
-      {/* ── SELL.DO STYLE TOP BREADCRUMB & HEADER ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
-            <span>Home</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span>Settings Management</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span>Routing Setup</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <span className="text-[#00AFD1] font-bold">Routing Configuration & Transfer</span>
-          </div>
-          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-            <Sliders className="w-5 h-5 text-[#00AFD1]" />
-            <span>Matching Priority System · Route Transfer</span>
-            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-              Sell.Do Workflow
-            </span>
-          </h2>
-        </div>
+  // Reusable Sell.Do style Routing Rules section (shown on first page below Priority + in Rules view)
+  const renderRoutingRulesSection = () => {
+    const baseRules = showLegacyRules
+      ? localRoutingRules
+      : localRoutingRules.filter(r => r.id.startsWith('route_rule_'));
 
-        <div className="flex items-center gap-2">
-          {onNavigateTab && (
+    const ruleProjectOptions = Array.from(
+      new Set([
+        ...masterProjects,
+        ...baseRules.flatMap(r => [
+          ...(r.projectNames || []),
+          ...(r.projectName ? [r.projectName] : [])
+        ].map(p => String(p || '').trim()).filter(p => p && p !== 'All' && p !== 'All Projects'))
+      ])
+    ).sort((a, b) => a.localeCompare(b));
+
+    const ruleCampaignOptions = Array.from(
+      new Set([
+        ...availableCampaigns,
+        ...baseRules.flatMap(r => [
+          ...(r.campaigns || []),
+          ...(r.campaignOrProject ? [r.campaignOrProject] : [])
+        ].map(c => String(c || '').trim()).filter(c => c && c !== 'All' && c !== 'All Campaigns'))
+      ])
+    ).sort((a, b) => a.localeCompare(b));
+
+    const ruleEmployeeOptions = Array.from(
+      new Set([
+        ...baseRules.flatMap(r =>
+          String(r.assignedStaffName || '')
+            .split(',')
+            .map(n => n.trim())
+            .filter(Boolean)
+        ),
+        ...allStaff.filter(s => !isAdminStaff(s)).map(s => s.name)
+      ])
+    ).sort((a, b) => a.localeCompare(b));
+
+    const hasActiveRuleFilters =
+      Boolean(ruleSearchQuery.trim()) ||
+      ruleProjectFilter !== 'All' ||
+      ruleCampaignFilter !== 'All' ||
+      ruleEmployeeFilter !== 'All' ||
+      showLegacyRules;
+
+    const filteredRules = baseRules.filter(r => {
+      if (ruleProjectFilter !== 'All') {
+        const pf = ruleProjectFilter.toLowerCase();
+        const ruleProjs = [
+          ...(r.projectNames || []),
+          ...(r.projectName ? [r.projectName] : [])
+        ].map(p => String(p || '').toLowerCase().trim());
+        if (!ruleProjs.some(p => p === pf || p.includes(pf))) return false;
+      }
+
+      if (ruleCampaignFilter !== 'All') {
+        const cf = ruleCampaignFilter.toLowerCase();
+        const ruleCamps = [
+          ...(r.campaigns || []),
+          ...(r.campaignOrProject ? [r.campaignOrProject] : [])
+        ].map(c => String(c || '').toLowerCase().trim());
+        if (!ruleCamps.some(c => c === cf || c.includes(cf))) return false;
+      }
+
+      if (ruleEmployeeFilter !== 'All') {
+        const ef = ruleEmployeeFilter.toLowerCase();
+        const assignedNames = String(r.assignedStaffName || '')
+          .split(',')
+          .map(n => n.trim().toLowerCase())
+          .filter(Boolean);
+        const matchesName = assignedNames.some(n => n === ef || n.includes(ef));
+        const matchedStaff = allStaff.find(s => s.name.toLowerCase() === ef);
+        const matchesId = Boolean(
+          matchedStaff &&
+          (r.assignedStaffId === matchedStaff.id ||
+            (Array.isArray((r as any).salesStaffIds) && (r as any).salesStaffIds.includes(matchedStaff.id)))
+        );
+        if (!matchesName && !matchesId) return false;
+      }
+
+      if (!ruleSearchQuery.trim()) return true;
+      const q = ruleSearchQuery.trim().toLowerCase();
+      return (
+        r.routeName.toLowerCase().includes(q) ||
+        (r.projectName && r.projectName.toLowerCase().includes(q)) ||
+        (r.projectNames || []).some(p => p.toLowerCase().includes(q)) ||
+        (r.campaignOrProject && r.campaignOrProject.toLowerCase().includes(q)) ||
+        (r.campaigns || []).some(c => c.toLowerCase().includes(q)) ||
+        (r.leadSource && r.leadSource.toLowerCase().includes(q)) ||
+        (r.leadSources || []).some(s => s.toLowerCase().includes(q)) ||
+        (r.subSources || []).some(ss => ss.toLowerCase().includes(q)) ||
+        (r.location && r.location.toLowerCase().includes(q)) ||
+        (r.locations || []).some(loc => loc.toLowerCase().includes(q)) ||
+        (r.assignedStaffName && r.assignedStaffName.toLowerCase().includes(q))
+      );
+    });
+
+    return (
+      <div className="space-y-4">
+        {/* Sell.Do Style Header Bar: Routing Rules + New Routing Rule Button + Filter Icon */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 px-4 py-3 rounded-2xl border border-slate-200">
+          <div className="flex items-center gap-2.5">
+            <GitBranch className="w-4 h-4 text-slate-700" />
+            <h4 className="text-sm font-bold text-slate-800">Routing Rules</h4>
+            {baseRules.length > 0 && (
+              <span className="text-[11px] font-semibold text-slate-500">
+                ({hasActiveRuleFilters ? `${filteredRules.length} of ${baseRules.length}` : `${baseRules.length} configured`})
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedRuleIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDeleteSelectedRoutingRules}
+                className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedRuleIds.length})</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onNavigateTab('auto-routing')}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-all cursor-pointer flex items-center gap-1.5"
+              onClick={() => {
+                setEditingRule(null);
+                setIsRuleDrawerOpen(true);
+              }}
+              className="px-4 py-2 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
             >
-              <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span>Back to Rule Matrix</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Routing Rule</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setShowRuleFilterBar(v => !v)}
+              title="Toggle Routing Rules Filters"
+              className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+                showRuleFilterBar || hasActiveRuleFilters
+                  ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Filter className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {/* Filter / Search Bar: Search + Project + Campaign + Employee */}
+        {(showRuleFilterBar || hasActiveRuleFilters) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 bg-slate-50/60 p-3 rounded-2xl border border-slate-200">
+            <div className="relative lg:col-span-4">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search route name, location, source..."
+                value={ruleSearchQuery}
+                onChange={e => setRuleSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500"
+              />
+              {ruleSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setRuleSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="lg:col-span-3">
+              <SearchableSelect
+                label="Project"
+                value={ruleProjectFilter}
+                onChange={setRuleProjectFilter}
+                options={ruleProjectOptions}
+                allOptionLabel="All Projects"
+                placeholder="Filter by Project..."
+                className="w-full"
+                buttonClassName="w-full justify-between bg-white"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <SearchableSelect
+                label="Campaign"
+                value={ruleCampaignFilter}
+                onChange={setRuleCampaignFilter}
+                options={ruleCampaignOptions}
+                allOptionLabel="All Campaigns"
+                placeholder="Filter by Campaign..."
+                className="w-full"
+                buttonClassName="w-full justify-between bg-white"
+              />
+            </div>
+
+            <div className="lg:col-span-3 flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <SearchableSelect
+                  label="Employee"
+                  value={ruleEmployeeFilter}
+                  onChange={setRuleEmployeeFilter}
+                  options={ruleEmployeeOptions}
+                  allOptionLabel="All Employees"
+                  placeholder="Filter by Employee..."
+                  className="w-full"
+                  buttonClassName="w-full justify-between bg-white"
+                />
+              </div>
+              {hasActiveRuleFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRuleSearchQuery('');
+                    setRuleProjectFilter('All');
+                    setRuleCampaignFilter('All');
+                    setRuleEmployeeFilter('All');
+                    setShowLegacyRules(false);
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-600 cursor-pointer shrink-0"
+                  title="Clear all route filters"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Routing Rules Table (Sell.Do Style) */}
+        {filteredRules.length === 0 ? (
+          <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl bg-slate-50/40">
+            <p className="text-sm font-medium text-slate-500">No more records to show.</p>
+          </div>
+        ) : (
+          <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white">
+            <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="py-3 px-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={filteredRules.length > 0 && filteredRules.every(r => selectedRuleIds.includes(r.id))}
+                        onChange={e => {
+                          if (e.target.checked) {
+                            setSelectedRuleIds(Array.from(new Set([...selectedRuleIds, ...filteredRules.map(r => r.id)])));
+                          } else {
+                            const ids = new Set(filteredRules.map(r => r.id));
+                            setSelectedRuleIds(selectedRuleIds.filter(id => !ids.has(id)));
+                          }
+                        }}
+                        className="w-3.5 h-3.5 rounded text-indigo-600 cursor-pointer"
+                      />
+                    </th>
+                    <th className="py-3 px-3">Name</th>
+                    <th className="py-3 px-3">Campaign(s)</th>
+                    <th className="py-3 px-3">Project(s)</th>
+                    <th className="py-3 px-3">Source(s)</th>
+                    <th className="py-3 px-3">Location(s)</th>
+                    <th className="py-3 px-3">Sales</th>
+                    <th className="py-3 px-3">Stickiness</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRules.map(rule => {
+                    const isSelected = selectedRuleIds.includes(rule.id);
+                    const ruleCampaigns = rule.campaigns?.length ? rule.campaigns.join(', ') : (rule.campaignOrProject || 'All');
+                    const ruleProjects = rule.projectNames?.length ? rule.projectNames.join(', ') : (rule.projectName || 'All');
+                    const ruleSources = rule.leadSources?.length ? rule.leadSources.join(', ') : (rule.leadSource || 'All');
+                    const ruleLocations = rule.locations?.length ? rule.locations.join(', ') : (rule.location || 'All');
+
+                    return (
+                      <tr
+                        key={rule.id}
+                        onClick={() => {
+                          if (isSelected) setSelectedRuleIds(selectedRuleIds.filter(id => id !== rule.id));
+                          else setSelectedRuleIds([...selectedRuleIds, rule.id]);
+                        }}
+                        className={`transition-colors cursor-pointer ${
+                          isSelected ? 'bg-indigo-50/40 hover:bg-indigo-50/70' : 'hover:bg-slate-50/80'
+                        }`}
+                      >
+                        <td className="py-3 px-3 text-center" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {
+                              if (isSelected) setSelectedRuleIds(selectedRuleIds.filter(id => id !== rule.id));
+                              else setSelectedRuleIds([...selectedRuleIds, rule.id]);
+                            }}
+                            className="w-3.5 h-3.5 rounded text-indigo-600 cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900">{rule.routeName}</div>
+                          {(rule.subSources?.length || rule.mediumTypes?.length || rule.mediumValues?.length) ? (
+                            <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[200px]">
+                              {[
+                                rule.subSources?.length ? `Sub: ${rule.subSources.join(', ')}` : '',
+                                rule.mediumTypes?.length ? `Med: ${rule.mediumTypes.join(', ')}` : '',
+                                rule.mediumValues?.length ? `Val: ${rule.mediumValues.join(', ')}` : ''
+                              ].filter(Boolean).join(' · ')}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 max-w-[160px] truncate" title={ruleCampaigns}>
+                          {ruleCampaigns}
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 max-w-[160px] truncate" title={ruleProjects}>
+                          {ruleProjects}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold border border-slate-200 inline-block max-w-[140px] truncate" title={ruleSources}>
+                            {ruleSources}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">{ruleLocations}</td>
+                        <td className="py-3 px-3 font-semibold text-slate-800 max-w-[180px]" title={rule.assignedStaffName}>
+                          <div className="truncate">{rule.assignedStaffName}</div>
+                          {(rule.assignedStaffIds?.length || 0) > 1 && Number(rule.intervalMinutes) > 0 && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9.5px] font-bold">
+                              ⏱ {rule.intervalMinutes === 60 ? '1h' : `${rule.intervalMinutes}m`} Series
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {rule.allowStickiness ? (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[10px]">
+                              Sticky
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">Off</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3" onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRuleStatus(rule.id)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase cursor-pointer ${
+                              rule.status === 'Active'
+                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            }`}
+                          >
+                            {rule.status}
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-right" onClick={e => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRule(rule);
+                                setIsRuleDrawerOpen(true);
+                              }}
+                              title="Edit Rule"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRoutingRule(rule.id)}
+                              title="Delete Rule"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
+    );
+  };
 
-      {/* ── WORKFLOW STEPPER BAR ── */}
-      <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-          {[
-            { step: 1, title: 'Matching Priority', sub: `${priorities.length} Active Levels`, icon: Filter },
-            { step: 2, title: 'Sources & Rules', sub: `${selectedSources.length} Sources · ${selectedRuleIds.length} Rules`, icon: GitBranch },
-            { step: 3, title: 'Select Projects', sub: `${selectedProjects.length} Selected`, icon: Building2 },
-            { step: 4, title: 'Select Staff', sub: `${selectedStaffIds.length} Selected`, icon: Users },
-            { step: 5, title: 'Review & Transfer', sub: `${matchedLeads.length} Matches`, icon: UserCheck }
-          ].map(s => {
-            const isDone = s.step < currentStep;
-            const isCurrent = s.step === currentStep;
-            const IconComp = s.icon;
-
-            return (
-              <button
-                key={s.step}
-                type="button"
-                onClick={() => setCurrentStep(s.step)}
-                className={`p-2.5 rounded-xl text-left transition-all cursor-pointer border ${
-                  isCurrent
-                    ? 'bg-[#00AFD1] text-white border-[#00AFD1] shadow-xs'
-                    : isDone
-                      ? 'bg-emerald-50 text-emerald-950 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className={`text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded ${
-                    isCurrent ? 'bg-white/20 text-white' : isDone ? 'bg-emerald-200 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                  }`}>
-                    Step {s.step}
-                  </span>
-                  <IconComp className="w-3.5 h-3.5 opacity-80" />
-                </div>
-                <p className="font-extrabold text-xs mt-1 truncate">{s.title}</p>
-                <p className={`text-[10px] font-medium truncate ${isCurrent ? 'text-cyan-100' : 'text-slate-400'}`}>
-                  {s.sub}
-                </p>
-              </button>
-            );
-          })}
+  return (
+    <div className="space-y-6 animate-in fade-in duration-200 font-sans text-slate-900">
+      {onNavigateTab && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('auto-routing')}
+            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 transition-all cursor-pointer flex items-center gap-1.5"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-500" />
+            <span>Back to Rule Matrix</span>
+          </button>
         </div>
-      </div>
+      )}
 
       {/* ──────────────────────────────────────────────────────────────────────── */}
       {/* ── STEP 1: MATCHING PRIORITY SECTION (SELL.DO REFERENCE IMPLEMENTATION) ── */}
       {/* ──────────────────────────────────────────────────────────────────────── */}
       {currentStep === 1 && (
+        <>
         <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-3">
@@ -1184,6 +1664,140 @@ export default function RouteTransferMatchingPriority({
             <span className="font-bold text-indigo-900">Priority Order Rule:</span> Priority 1 has the highest matching preference. When identifying leads, the engine attempts to match Priority 1 criteria first. If no matching record is found, it automatically falls back to Priority 2, then Priority 3, and so on.
           </div>
         </div>
+
+        {/* Sell.Do Style Routing Rules Section directly below Routing Priority */}
+        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6">
+          {renderRoutingRulesSection()}
+        </div>
+
+        {/* Staff Attendance & Availability (Absent Lead Redirection) */}
+        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200/60 flex items-center justify-center text-emerald-600 shadow-2xs">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <span>Attendance &amp; Availability</span>
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Fallback Redirect
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  Toggle an employee OFF (Red) when absent or on leave to redirect their incoming leads to a selected replacement.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={availabilitySearch}
+                  onChange={e => setAvailabilitySearch(e.target.value)}
+                  placeholder="Search employee..."
+                  className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, StaffAvailabilityEntry> = {};
+                  allStaff.filter(s => !isAdminStaff(s)).forEach(s => {
+                    next[s.id] = { staffId: s.id, isAvailable: true, updatedAt: new Date().toISOString() };
+                  });
+                  setStaffAvailability(next);
+                  saveStoredStaffAvailability(next);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                Mark All Present
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {allStaff
+              .filter(s => !isAdminStaff(s))
+              .filter(s => !availabilitySearch.trim() || s.name.toLowerCase().includes(availabilitySearch.trim().toLowerCase()) || (s.location || '').toLowerCase().includes(availabilitySearch.trim().toLowerCase()))
+              .map(emp => {
+                const entry = staffAvailability[emp.id];
+                const isAvailable = entry ? entry.isAvailable !== false : true;
+                return (
+                  <div
+                    key={emp.id}
+                    className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                      isAvailable
+                        ? 'bg-white border-slate-200 hover:border-emerald-300'
+                        : 'bg-rose-50/60 border-rose-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${isAvailable ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        <span className="text-xs font-bold text-slate-900 truncate">{emp.name}</span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                        {emp.designation || emp.role}{emp.location ? ` · ${emp.location}` : ''}
+                      </p>
+                      {!isAvailable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFallbackModalStaff(emp);
+                            setFallbackTargetStaffId(entry?.fallbackStaffId || '');
+                          }}
+                          className="mt-1.5 text-[10.5px] font-bold text-rose-700 hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>
+                            ↪ {entry?.fallbackStaffName ? `Redirects to: ${entry.fallbackStaffName}` : 'Select Fallback User'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isAvailable}
+                        title={isAvailable ? 'Available (Click to mark Absent & set fallback)' : 'Absent (Click to mark Available)'}
+                        onClick={() => {
+                          if (isAvailable) {
+                            setFallbackModalStaff(emp);
+                            setFallbackTargetStaffId(entry?.fallbackStaffId || '');
+                          } else {
+                            const updated = {
+                              ...staffAvailability,
+                              [emp.id]: {
+                                staffId: emp.id,
+                                isAvailable: true,
+                                updatedAt: new Date().toISOString()
+                              }
+                            };
+                            setStaffAvailability(updated);
+                            saveStoredStaffAvailability(updated);
+                          }
+                        }}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                          isAvailable ? 'bg-emerald-500' : 'bg-rose-600'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                            isAvailable ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+        </>
       )}
 
       {/* ──────────────────────────────────────────────────────────────────────── */}
@@ -1408,116 +2022,8 @@ export default function RouteTransferMatchingPriority({
             </div>
           )}
 
-          {/* ── SUB-TAB 2: PRE-CONFIGURED ROUTING RULES MATRIX ── */}
-          {step2SubTab === 'rules' && (
-            <div className="space-y-4">
-              {/* Search & Bulk Select Toolbar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Search rule name, project, campaign, source, or staff..."
-                    value={ruleSearchQuery}
-                    onChange={e => setRuleSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#00AFD1]"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRuleIds(routingRules.map(r => r.id))}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold cursor-pointer"
-                  >
-                    Select All ({routingRules.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRuleIds([])}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-bold cursor-pointer"
-                  >
-                    Clear All
-                  </button>
-                </div>
-              </div>
-
-              {/* Rules List / Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[500px] overflow-y-auto pr-1">
-                {routingRules
-                  .filter(r => {
-                    if (!ruleSearchQuery) return true;
-                    const q = ruleSearchQuery.toLowerCase();
-                    return (
-                      r.routeName.toLowerCase().includes(q) ||
-                      (r.projectName && r.projectName.toLowerCase().includes(q)) ||
-                      (r.campaignOrProject && r.campaignOrProject.toLowerCase().includes(q)) ||
-                      (r.leadSource && r.leadSource.toLowerCase().includes(q)) ||
-                      (r.assignedStaffName && r.assignedStaffName.toLowerCase().includes(q))
-                    );
-                  })
-                  .map(rule => {
-                    const isSelected = selectedRuleIds.includes(rule.id);
-                    const is99 = (rule.leadSource || '').toLowerCase().includes('99acres');
-
-                    return (
-                      <div
-                        key={rule.id}
-                        onClick={() => {
-                          if (isSelected) setSelectedRuleIds(selectedRuleIds.filter(id => id !== rule.id));
-                          else setSelectedRuleIds([...selectedRuleIds, rule.id]);
-                        }}
-                        className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
-                          isSelected
-                            ? 'bg-cyan-50/60 border-[#00AFD1] shadow-2xs ring-1 ring-[#00AFD1]/30'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => {}} // handled by div onClick
-                              className="w-4 h-4 rounded text-[#00AFD1] focus:ring-0 cursor-pointer"
-                            />
-                            <div>
-                              <p className="font-extrabold text-xs text-slate-900">{rule.routeName}</p>
-                              <p className="text-[10px] text-slate-400 font-mono">ID: {rule.id.replace('route_', '')}</p>
-                            </div>
-                          </div>
-
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                            rule.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
-                          }`}>
-                            {rule.status}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold border border-slate-200/80">
-                            🏢 {rule.projectName || 'All Projects'}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-lg font-bold border ${
-                            is99 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-blue-50 text-blue-700 border-blue-200'
-                          }`}>
-                            {is99 ? '⚡ 99acres Direct' : `🎯 ${rule.campaignOrProject || 'All Campaigns'}`}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-700 font-bold border border-purple-200">
-                            {rule.leadSource || 'All Sources'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10.5px] text-slate-500">
-                          <span>Assigned: <strong className="text-slate-800">{rule.assignedStaffName}</strong></span>
-                          <span className="text-indigo-600 font-bold">{rule.intervalMinutes || 60}m SLA gap</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
+          {/* ── SUB-TAB 2: SELL.DO STYLE ROUTING RULES CONFIGURATION ── */}
+          {step2SubTab === 'rules' && renderRoutingRulesSection()}
         </div>
       )}
 
@@ -2107,6 +2613,194 @@ export default function RouteTransferMatchingPriority({
           </div>
         </div>
       )}
+
+      {/* Sell.Do Style New / Edit Routing Rule Slide-Over Drawer */}
+      <NewRoutingRuleDrawer
+        isOpen={isRuleDrawerOpen}
+        onClose={() => {
+          setIsRuleDrawerOpen(false);
+          setEditingRule(null);
+        }}
+        onSave={handleSaveRoutingRule}
+        editingRule={editingRule}
+        availableCampaigns={availableCampaigns}
+        availableProjects={masterProjects}
+        availableSources={allAvailableSources.map(s => ({ id: s.id, name: s.name }))}
+        availableSubSources={availableSubSources}
+        availableLocations={availableLocations}
+        eligibleStaff={eligibleStaff}
+      />
+
+      {/* Add Fallback Users Modal (Absent Employee Lead Redirection) */}
+      {fallbackModalStaff && (() => {
+        const selectedFallbackStaff = allStaff.find(s => s.id === fallbackTargetStaffId);
+        const fQuery = fallbackSearchQuery.trim().toLowerCase();
+        const matchingFallbackStaff = fQuery
+          ? allStaff
+              .filter(s => !isAdminStaff(s) && s.id !== fallbackModalStaff.id)
+              .filter(s =>
+                s.name.toLowerCase().includes(fQuery) ||
+                (s.location || '').toLowerCase().includes(fQuery) ||
+                (s.designation || s.role || '').toLowerCase().includes(fQuery)
+              )
+          : [];
+
+        return (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => {
+            setFallbackModalStaff(null);
+            setFallbackSearchQuery('');
+          }}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-visible"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-black text-slate-900">Add Fallback Users</h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                  Absent Redirect
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFallbackModalStaff(null);
+                  setFallbackSearchQuery('');
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="space-y-1.5">
+                <label className="block font-semibold text-slate-600">
+                  If this sales person is absent / on leave, leads will be redirected:
+                </label>
+                <div className="px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200 text-rose-900 font-bold flex items-center justify-between">
+                  <span>{fallbackModalStaff.name}</span>
+                  <span className="text-[10px] text-rose-600 uppercase font-black">
+                    {fallbackModalStaff.location || fallbackModalStaff.role}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block font-semibold text-slate-600">
+                  Add fallback user (Redirect leads to) <span className="text-rose-500">*</span>
+                </label>
+
+                {selectedFallbackStaff && (
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold">
+                    <span>
+                      {selectedFallbackStaff.name} ({selectedFallbackStaff.location || selectedFallbackStaff.role})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFallbackTargetStaffId('')}
+                      className="text-indigo-500 hover:text-indigo-900 cursor-pointer"
+                      title="Remove selected fallback user"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={fallbackSearchQuery}
+                    onChange={e => setFallbackSearchQuery(e.target.value)}
+                    placeholder="Type employee name to search..."
+                    className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white"
+                  />
+                  {fallbackSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setFallbackSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {fQuery && (
+                  <div className="border border-slate-200 rounded-xl bg-white max-h-44 overflow-y-auto divide-y divide-slate-100">
+                    {matchingFallbackStaff.length === 0 ? (
+                      <div className="px-3 py-3 text-center text-slate-400">
+                        No matching employee found
+                      </div>
+                    ) : (
+                      matchingFallbackStaff.map(s => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setFallbackTargetStaffId(s.id);
+                            setFallbackSearchQuery('');
+                          }}
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-indigo-50 transition-colors cursor-pointer ${
+                            fallbackTargetStaffId === s.id ? 'bg-indigo-50 text-indigo-800 font-bold' : 'text-slate-800 font-semibold'
+                          }`}
+                        >
+                          <span>{s.name} ({s.location || s.role})</span>
+                          <span className="text-[10px] text-slate-400">{s.designation || s.role}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 rounded-b-2xl flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFallbackModalStaff(null);
+                  setFallbackSearchQuery('');
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!fallbackTargetStaffId}
+                onClick={() => {
+                  const target = allStaff.find(s => s.id === fallbackTargetStaffId);
+                  if (!target) return;
+                  const updated: Record<string, StaffAvailabilityEntry> = {
+                    ...staffAvailability,
+                    [fallbackModalStaff.id]: {
+                      staffId: fallbackModalStaff.id,
+                      isAvailable: false,
+                      fallbackStaffId: target.id,
+                      fallbackStaffName: target.name,
+                      updatedAt: new Date().toISOString()
+                    }
+                  };
+                  setStaffAvailability(updated);
+                  saveStoredStaffAvailability(updated);
+                  setFallbackModalStaff(null);
+                  setFallbackSearchQuery('');
+                }}
+                className="px-5 py-2 rounded-xl bg-[#4338CA] hover:bg-[#3730A3] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold shadow-xs cursor-pointer disabled:cursor-not-allowed"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
     </div>
   );
 }

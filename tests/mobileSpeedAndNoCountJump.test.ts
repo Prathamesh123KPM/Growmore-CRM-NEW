@@ -9,7 +9,7 @@ const SYNTHETIC_FULL_DATASET: any[] = Array.from({ length: 1400 }, (_, i) => ({
   id: `lead_live_${100000 + i}`,
   name: `Client ${i + 1}`,
   phone: `9820${String(100000 + i).slice(-6)}`,
-  status: i < 3 ? 'Booked' : 'New Lead',
+  status: i < 3 ? 'Booked' : 'Attempted',
   bookingApprovalStatus: i < 3 ? 'Approved' : undefined,
   bookingValue: i < 3 ? '₹ 45,00,000' : undefined,
   source: 'Facebook',

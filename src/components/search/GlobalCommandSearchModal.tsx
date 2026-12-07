@@ -122,8 +122,7 @@ export const GlobalCommandSearchModal: React.FC<GlobalCommandSearchModalProps> =
   const matchingLeads = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      // If empty query, show top 6 recent leads as quick suggestions
-      return leads.slice(0, 6);
+      return [];
     }
 
     const qDigits = q.replace(/\D/g, '');
@@ -165,9 +164,7 @@ export const GlobalCommandSearchModal: React.FC<GlobalCommandSearchModalProps> =
   const matchingMenus = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      // Suggest top common pages when query is empty
-      const quickSuggestions = ['dashboard', 'leads', 'bookings', 'branches/targets', 'settings/employee-targets', 'reports/all', 'settings/company'];
-      return authorizedMenus.filter(m => quickSuggestions.includes(m.route)).slice(0, 6);
+      return [];
     }
 
     return authorizedMenus.filter(item => {
@@ -335,10 +332,12 @@ export const GlobalCommandSearchModal: React.FC<GlobalCommandSearchModalProps> =
             <div className="py-12 px-4 text-center space-y-2">
               <Search className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
               <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                No matching leads or menus found
+                {query.trim() ? 'No matching leads or menus found' : 'Type to search leads or menus'}
               </p>
               <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                We searched across all historical lead dates by name, phone number, and ID. Try searching for a customer phone number (e.g. 9820) or section name.
+                {query.trim()
+                  ? 'We searched across all historical lead dates by name, phone number, and ID. Try searching for a customer phone number (e.g. 9820) or section name.'
+                  : 'Enter a name, phone number, lead ID, project, or menu name to see matching results.'}
               </p>
             </div>
           ) : (

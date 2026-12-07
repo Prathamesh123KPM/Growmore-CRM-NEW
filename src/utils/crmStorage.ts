@@ -35,6 +35,7 @@ export function pruneLegacyStorageKeys(): void {
     'boss_crm_leads_v1',
     'boss_crm_leads_v2',
     'boss_crm_leads_v4',
+    'boss_crm_leads_cache_v1',
     'boss_crm_leads_v50_real_fb_2171',
     'boss_crm_leads_v70_clean_live_only',
     'boss_crm_leads_v80_clean_zero_fb',
@@ -50,6 +51,27 @@ export function pruneLegacyStorageKeys(): void {
       localStorage.removeItem(k);
     } catch (_) {}
   });
+  // Purge Firestore multi-tab WebStorage keys and obsolete lead cache keys to prevent QuotaExceededError
+  try {
+    const dynamicKeysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith('firestore_mutations_') ||
+        k.startsWith('firestore_clients_') ||
+        k.startsWith('firestore_targets_') ||
+        k.startsWith('firestore_online_state_') ||
+        k.startsWith('firestore_sequence_number_') ||
+        (k.startsWith('boss_crm_leads_v') && k !== PRIMARY_LEADS_KEY && !k.includes('meta'))
+      ) {
+        dynamicKeysToRemove.push(k);
+      }
+    }
+    for (const k of dynamicKeysToRemove) {
+      try { localStorage.removeItem(k); } catch (_) {}
+    }
+  } catch (_) {}
 }
 
 /**
@@ -166,14 +188,22 @@ export function flushPendingLeadsSave(): void {
     // 1. Asynchronously persist full dataset to IndexedDB (virtually unlimited quota)
     saveLeadsToIdb(leads).catch(() => {});
 
-    // 2. Persist trimmed payload to localStorage safely for instant cross-reload sync
+    // 2. Persist a bounded localStorage snapshot (<750 KB) for instant boot without starving WebStorage quota
     try {
       const trimmed = trimLeadsForLocalStorage(leads);
-      localStorage.setItem(PRIMARY_LEADS_KEY, JSON.stringify(trimmed));
+      let payloadStr = JSON.stringify(trimmed);
+      if (payloadStr.length > 750_000) {
+        // Keep only the newest 300 trimmed leads in localStorage; full list stays in IndexedDB
+        payloadStr = JSON.stringify(trimmed.slice(0, 300));
+        if (payloadStr.length > 750_000) {
+          payloadStr = JSON.stringify(trimmed.slice(0, 100));
+        }
+      }
+      localStorage.setItem(PRIMARY_LEADS_KEY, payloadStr);
     } catch (_) {
       pruneLegacyStorageKeys();
       try {
-        const minimal = leads.map(l => ({
+        const minimal = leads.slice(0, 200).map(l => ({
           id: l.id,
           name: l.name,
           phone: l.phone,

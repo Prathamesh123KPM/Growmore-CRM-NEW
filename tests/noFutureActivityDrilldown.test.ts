@@ -8,7 +8,7 @@ import { getUserScopedLeads } from '../src/leadRouting';
 import { RAW_STAFF_LIST } from '../src/data';
 import type { Lead } from '../src/types';
 const admin = RAW_STAFF_LIST.find(staff => staff.id === 'emp_1')!;
-const lead = (id: string, extra = {}) => ({ id, name: id, phone: '9820012345', status: 'New Lead', createdAt: '2026-01-01T00:00:00Z', ...extra }) as Lead;
+const lead = (id: string, extra = {}) => ({ id, name: id, phone: '9820012345', status: 'Attempted', createdAt: '2026-01-01T00:00:00Z', ...extra }) as Lead;
 
 test('dashboard and rendered No Future Activity drilldown both include all 3,100 eligible leads, including historical records', () => {
   const records = Array.from({ length: 3100 }, (_, index) => lead(`eligible_${index}`, {

@@ -1,3 +1,4 @@
+import React from 'react';
 import { Staff, Lead, Property, Booking, ActivityLog, FollowUpSchedule, Branch } from './types';
 import { ensureTodayAnd24HourLeads } from './leadRouting';
 
@@ -498,9 +499,53 @@ export const INITIAL_FOLLOW_UPS: FollowUpSchedule[] = [];
 
 export const INITIAL_ACTIVITY_LOGS: ActivityLog[] = [];
 
+export function getStoredStaffList(): Staff[] {
+  if (typeof window === 'undefined') return INITIAL_STAFF;
+  try {
+    const deletedRaw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
+    const deletedSet = new Set<string>(deletedRaw ? JSON.parse(deletedRaw) : []);
+    const saved = localStorage.getItem('boss_crm_staff_v4');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return migrateStaffList(parsed).filter(s => s && !deletedSet.has(s.id));
+      }
+    }
+    return INITIAL_STAFF.filter(s => s && !deletedSet.has(s.id));
+  } catch (e) {
+    return INITIAL_STAFF;
+  }
+}
+
+export function useLiveStaff(overrideStaff?: Staff[]): Staff[] {
+  const [storedStaff, setStoredStaff] = React.useState<Staff[]>(() =>
+    overrideStaff && overrideStaff.length > 0 ? overrideStaff : getStoredStaffList()
+  );
+
+  React.useEffect(() => {
+    if (overrideStaff && overrideStaff.length > 0) {
+      setStoredStaff(overrideStaff);
+      return;
+    }
+    const refresh = () => setStoredStaff(getStoredStaffList());
+    refresh();
+    window.addEventListener('growmore_staff_updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('growmore_staff_updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, [overrideStaff]);
+
+  return overrideStaff && overrideStaff.length > 0 ? overrideStaff : storedStaff;
+}
+
 export function updateStoredStaff(updated: Staff): void {
   try {
-    const migrated = migrateStaffMember(updated);
+    const migrated = migrateStaffMember({
+      ...updated,
+      branch: updated.branch || updated.location
+    });
     const idx = RAW_STAFF_LIST.findIndex(s => s.id === migrated.id || s.name.toLowerCase() === migrated.name.toLowerCase());
     if (idx !== -1) {
       RAW_STAFF_LIST[idx] = { ...RAW_STAFF_LIST[idx], ...migrated };
@@ -515,10 +560,11 @@ export function updateStoredStaff(updated: Staff): void {
     if (sIdx !== -1) {
       staffList[sIdx] = { ...staffList[sIdx], ...migrated };
     } else {
-      staffList.push(migrated);
+      staffList.unshift(migrated);
     }
     localStorage.setItem('boss_crm_staff_v4', JSON.stringify(staffList));
     window.dispatchEvent(new CustomEvent('growmore_staff_updated', { detail: migrated }));
+    window.dispatchEvent(new Event('storage'));
   } catch (e) {
     console.error('Error updating stored staff:', e);
   }

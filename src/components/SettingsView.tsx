@@ -1,4 +1,5 @@
 import { getStoredUnqualifiedReasons } from '../services/unqualifiedReasonsService';
+import { saveCompanyProfileToCloud, subscribeToCompanyProfile } from '../firebaseSync';
 import React, { useState, useEffect } from 'react';
 import {
   Building2, Users, UsersRound, Shield, Lock, Database,
@@ -11,17 +12,25 @@ import {
 import { Badge } from './shared/Badge';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
 import { Lead, Staff } from '../types';
-import { RAW_STAFF_LIST, INITIAL_BRANCHES, updateStoredStaff } from '../data';
+import { RAW_STAFF_LIST, INITIAL_BRANCHES, updateStoredStaff, getStoredStaffList } from '../data';
 import { MetaTokenHealthBanner } from './MetaTokenHealthBanner';
 import FormProjectMappingTable from './FormProjectMappingTable';
+import { lazy as reactLazy, Suspense as ReactSuspense } from 'react';
 import { formatINR, formatINRCompact, formatDate } from '../utils/formatUtils';
-import { LeadAssignmentPage } from '../pages/leads/LeadsPages';
+import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets } from '../services/targetService';
+import { getLeadBranch } from '../leadRouting';
+import { getSharedCrmMetrics } from '../services/crmMetricsService';
+import { exportDataToCSV } from '../utils/exportUtils';
+import { SearchableSelect } from './common/SearchableSelect';
+const LeadAssignmentPage = reactLazy(() =>
+  import('../pages/leads/LeadsPages').then(m => ({ default: m.LeadAssignmentPage }))
+);
 
 // ── Settings Tabs ──────────────────────────────────────────────────────────────
 type SettingsTab =
   | 'overview' | 'company' | 'users' | 'teams' | 'roles' | 'permissions'
   | 'custom-fields' | 'lead-sources' | 'tags' | 'pipeline-stages' | 'unqualified-reasons' | 'lost-reasons'
-  | 'templates' | 'integrations' | 'api' | 'audit-logs' | 'auto-assignment' | 'form-mapping';
+  | 'templates' | 'api' | 'audit-logs' | 'auto-assignment' | 'form-mapping' | 'download-leads';
 
 const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; group: string }[] = [
   { key: 'overview', label: 'Settings Hub', icon: <LayoutGrid className="w-4 h-4" />, group: 'Overview' },
@@ -31,6 +40,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; g
   { key: 'roles', label: 'Roles', icon: <Shield className="w-4 h-4" />, group: 'Organisation' },
   { key: 'permissions', label: 'Permissions', icon: <Lock className="w-4 h-4" />, group: 'Organisation' },
   { key: 'form-mapping', label: 'Form ID Mapping', icon: <TableIcon className="w-4 h-4 text-[#00AFD1]" />, group: 'CRM Config' },
+  { key: 'download-leads', label: 'Download Leads', icon: <Download className="w-4 h-4 text-emerald-600" />, group: 'CRM Config' },
   { key: 'auto-assignment', label: 'Lead Routing', icon: <Zap className="w-4 h-4 text-amber-500" />, group: 'CRM Config' },
   { key: 'custom-fields', label: 'Custom Fields', icon: <Database className="w-4 h-4" />, group: 'CRM Config' },
   { key: 'lead-sources', label: 'Lead Sources', icon: <Globe className="w-4 h-4" />, group: 'CRM Config' },
@@ -39,7 +49,6 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; g
   { key: 'unqualified-reasons', label: 'Unqualified Reasons', icon: <UserX className="w-4 h-4" />, group: 'CRM Config' },
   { key: 'lost-reasons', label: 'Lead Lost Reasons', icon: <Flame className="w-4 h-4 text-rose-500" />, group: 'CRM Config' },
   { key: 'templates', label: 'Message Templates', icon: <MessageSquare className="w-4 h-4" />, group: 'CRM Config' },
-  { key: 'integrations', label: 'Integrations', icon: <Plug className="w-4 h-4" />, group: 'Technical' },
   { key: 'api', label: 'API & Webhooks', icon: <Code2 className="w-4 h-4" />, group: 'Technical' },
   { key: 'audit-logs', label: 'Audit Logs', icon: <Activity className="w-4 h-4" />, group: 'Technical' },
 ];
@@ -154,16 +163,27 @@ function CompanyTab() {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  useEffect(() => {
+    return subscribeToCompanyProfile((cloudProfile) => {
+      setProfile(prev => {
+        const merged = { ...DEFAULT_COMPANY_PROFILE, ...prev, ...cloudProfile };
+        try {
+          localStorage.setItem('growmore_company_profile', JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
+    });
+  }, []);
+
   const handleChange = (field: keyof CompanyProfile, value: string) => {
     setProfile(prev => ({ ...prev, [field]: value }));
   };
 
-
-
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       localStorage.setItem('growmore_company_profile', JSON.stringify(profile));
+      await saveCompanyProfileToCloud(profile);
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
     } catch (err) {
@@ -172,7 +192,7 @@ function CompanyTab() {
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-5 max-w-2xl">
+    <form onSubmit={handleSave} className="space-y-5 max-w-4xl">
       {savedSuccess && (
         <div className="flex items-center gap-2 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold animate-in fade-in duration-200">
           <Check className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -180,7 +200,7 @@ function CompanyTab() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Field label="Company Name">
           <input
             className={inputCls}
@@ -308,7 +328,7 @@ interface UsersTabProps {
 }
 
 export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteStaff }: UsersTabProps) {
-  const displayStaff = allStaff.length > 0 ? allStaff : MOCK_USERS;
+  const displayStaff = allStaff.length > 0 ? allStaff : getStoredStaffList();
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
@@ -394,12 +414,9 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
     setIsModalOpen(false);
   };
 
-  const handleDeleteUser = (id: string, name: string) => {
-    if (window.confirm(`Are you sure you want to remove employee "${name}"?`)) {
-      if (onDeleteStaff) {
-        onDeleteStaff(id);
-      }
-      showToast(`Removed employee ${name}`);
+  const handleDeleteUser = (id: string, _name: string) => {
+    if (onDeleteStaff) {
+      onDeleteStaff(id);
     }
   };
 
@@ -2632,20 +2649,68 @@ function GenericConfigTab({ title }: { title: string }) {
 }
 
 // ── Sell.Do Inspired Settings Management Overview Hub ──────────────────────────
-function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) => void }) {
+function parseCompactINRToRupees(val: string | number): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const s = String(val || '').replace(/[₹,\s]/g, '').toLowerCase();
+  const num = parseFloat(s);
+  if (!Number.isFinite(num)) return 0;
+  if (s.includes('cr')) return Math.round(num * 10000000);
+  if (s.includes('lac') || s.includes('lakh')) return Math.round(num * 100000);
+  if (s.includes('k')) return Math.round(num * 1000);
+  return Math.round(num);
+}
+
+const SETTINGS_BRANCH_META = [
+  { id: 'b1', branchKey: 'Palghar', branchName: 'Palghar Branch', headName: 'Shubham Pandey', headEmail: 'shubham.pandey@growmore.com' },
+  { id: 'b2', branchKey: 'Boisar', branchName: 'Boisar Branch', headName: 'Pooja Pandey', headEmail: 'pooja.pandey@growmore.com' },
+  { id: 'b3', branchKey: 'Saphale', branchName: 'Saphale Branch', headName: 'Nandani Yadav', headEmail: 'nandani.yadav@growmore.com' },
+  { id: 'b4', branchKey: 'Virar', branchName: 'Virar Branch', headName: 'Arvind Sharma', headEmail: 'arvind.sharma@growmore.com' },
+];
+
+function SettingsOverviewHub({ onNavigate, leads = [], allStaff = [] }: { onNavigate: (tab: SettingsTab) => void; leads?: Lead[]; allStaff?: Staff[] }) {
   const [showGoalsModal, setShowGoalsModal] = useState(false);
-  const [branchTargets, setBranchTargets] = useState([
-    { id: 'b1', branchName: 'Palghar Branch', headName: 'Shubham Pandey', headEmail: 'shubham.pandey@growmore.com', baseUnits: 15, baseRevenue: '₹5.00 Cr', rolloverUnits: 3, rolloverRevenue: '₹90 Lakhs', achievedUnits: 12, achievedRevenue: '₹3.80 Cr' },
-    { id: 'b2', branchName: 'Boisar Branch', headName: 'Pooja Pandey', headEmail: 'pooja.pandey@growmore.com', baseUnits: 12, baseRevenue: '₹4.00 Cr', rolloverUnits: 2, rolloverRevenue: '₹60 Lakhs', achievedUnits: 10, achievedRevenue: '₹3.20 Cr' },
-    { id: 'b3', branchName: 'Saphale Branch', headName: 'Nandani Yadav', headEmail: 'nandani.yadav@growmore.com', baseUnits: 10, baseRevenue: '₹3.50 Cr', rolloverUnits: 1, rolloverRevenue: '₹30 Lakhs', achievedUnits: 8, achievedRevenue: '₹2.70 Cr' },
-    { id: 'b4', branchName: 'Virar Branch', headName: 'Arvind Sharma', headEmail: 'arvind.sharma@growmore.com', baseUnits: 16, baseRevenue: '₹5.50 Cr', rolloverUnits: 4, rolloverRevenue: '₹1.10 Cr', achievedUnits: 14, achievedRevenue: '₹4.60 Cr' },
-  ]);
+  const [storedTargets, setStoredTargets] = useState(() => getStoredBranchTargets());
+  const [rollovers, setRollovers] = useState<Record<string, { rolloverUnits: number; rolloverRevenue: string }>>(() => {
+    try {
+      const saved = localStorage.getItem('growmore_branch_rollovers_v1');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {};
+  });
+
+  useEffect(() => {
+    return subscribeToBranchTargets((next) => setStoredTargets(next));
+  }, []);
+
+  const branchTargets = React.useMemo(() => {
+    return SETTINGS_BRANCH_META.map(meta => {
+      const cfg = storedTargets[meta.branchKey] || { bookingTarget: 0, revenueTarget: 0, salesTarget: 0 };
+      const branchLeads = leads.filter(l => getLeadBranch(l, allStaff) === meta.branchKey);
+      const metrics = getSharedCrmMetrics(branchLeads, { branch: meta.branchKey, targetsMap: storedTargets });
+      const achievedUnits = metrics.convertedLeads.count;
+      const achievedRevNum = metrics.convertedLeads.revenueValue || 0;
+      const ro = rollovers[meta.id] || { rolloverUnits: 0, rolloverRevenue: '₹0' };
+      return {
+        id: meta.id,
+        branchKey: meta.branchKey,
+        branchName: meta.branchName,
+        headName: meta.headName,
+        headEmail: meta.headEmail,
+        baseUnits: cfg.bookingTarget || 0,
+        baseRevenue: formatINRCompact(cfg.revenueTarget || cfg.salesTarget || 0),
+        rolloverUnits: ro.rolloverUnits || 0,
+        rolloverRevenue: ro.rolloverRevenue || '₹0',
+        achievedUnits,
+        achievedRevenue: achievedRevNum > 0 ? formatINRCompact(achievedRevNum) : '₹0',
+      };
+    });
+  }, [storedTargets, leads, allStaff, rollovers]);
 
   const [selectedBranchId, setSelectedBranchId] = useState<string>('b1');
-  const [editBaseUnits, setEditBaseUnits] = useState<number>(15);
-  const [editBaseRev, setEditBaseRev] = useState<string>('₹5.00 Cr');
-  const [editRolloverUnits, setEditRolloverUnits] = useState<number>(3);
-  const [editRolloverRev, setEditRolloverRev] = useState<string>('₹90 Lakhs');
+  const [editBaseUnits, setEditBaseUnits] = useState<number>(() => branchTargets[0]?.baseUnits || 0);
+  const [editBaseRev, setEditBaseRev] = useState<string>(() => branchTargets[0]?.baseRevenue || '₹0');
+  const [editRolloverUnits, setEditRolloverUnits] = useState<number>(() => branchTargets[0]?.rolloverUnits || 0);
+  const [editRolloverRev, setEditRolloverRev] = useState<string>(() => branchTargets[0]?.rolloverRevenue || '₹0');
 
   const cards = [
     {
@@ -2873,7 +2938,7 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {branchTargets.map(b => {
                   const effectiveUnits = b.baseUnits + b.rolloverUnits;
-                  const pct = Math.round((b.achievedUnits / effectiveUnits) * 100);
+                  const pct = effectiveUnits > 0 ? Math.round((b.achievedUnits / effectiveUnits) * 100) : 0;
                   const isSelected = selectedBranchId === b.id;
 
                   return (
@@ -3000,10 +3065,28 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
                   <button
                     type="button"
                     onClick={() => {
-                      setBranchTargets(prev => prev.map(b => b.id === selectedBranchId
-                        ? { ...b, baseUnits: editBaseUnits, baseRevenue: editBaseRev, rolloverUnits: editRolloverUnits, rolloverRevenue: editRolloverRev }
-                        : b
-                      ));
+                      const targetMeta = SETTINGS_BRANCH_META.find(m => m.id === selectedBranchId);
+                      if (targetMeta) {
+                        const existingCfg = storedTargets[targetMeta.branchKey] || { svTarget: 45, bookingTarget: 9, salesTarget: 40000000, revenueTarget: 12000000 };
+                        const nextTargets = {
+                          ...storedTargets,
+                          [targetMeta.branchKey]: {
+                            ...existingCfg,
+                            bookingTarget: editBaseUnits,
+                            revenueTarget: parseCompactINRToRupees(editBaseRev) || existingCfg.revenueTarget || 0
+                          }
+                        };
+                        saveStoredBranchTargets(nextTargets);
+                        setStoredTargets(nextTargets);
+                      }
+                      const nextRollovers = {
+                        ...rollovers,
+                        [selectedBranchId]: { rolloverUnits: editRolloverUnits, rolloverRevenue: editRolloverRev || '₹0' }
+                      };
+                      setRollovers(nextRollovers);
+                      try {
+                        localStorage.setItem('growmore_branch_rollovers_v1', JSON.stringify(nextRollovers));
+                      } catch {}
                       alert('✅ Branch target and carry-forward rollover updated successfully!');
                     }}
                     className="px-5 py-2.5 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-extrabold rounded-xl cursor-pointer shadow-md transition-all flex items-center gap-1.5"
@@ -3036,6 +3119,262 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
   );
 }
 
+function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
+  const [selectedCampaign, setSelectedCampaign] = useState<string>('All');
+  const [selectedProject, setSelectedProject] = useState<string>('All');
+  const [selectedSource, setSelectedSource] = useState<string>('All');
+
+  const getLeadCampaign = (l: Lead) => (l.campaign || l.campaignName || '').trim();
+  const getLeadProject = (l: Lead) => (l.projectInterested || l.project || '').trim();
+  const getLeadSource = (l: Lead) => (l.source || '').trim();
+
+  const campaignOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    leads.forEach(l => {
+      const c = getLeadCampaign(l);
+      if (c) set.add(c);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads]);
+
+  const projectOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    leads.forEach(l => {
+      const p = getLeadProject(l);
+      if (p) set.add(p);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads]);
+
+  const sourceOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    leads.forEach(l => {
+      const s = getLeadSource(l);
+      if (s) set.add(s);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads]);
+
+  const filteredLeads = React.useMemo(() => {
+    return leads.filter(l => {
+      if (selectedCampaign !== 'All' && getLeadCampaign(l) !== selectedCampaign) return false;
+      if (selectedProject !== 'All' && getLeadProject(l) !== selectedProject) return false;
+      if (selectedSource !== 'All' && getLeadSource(l) !== selectedSource) return false;
+      return true;
+    });
+  }, [leads, selectedCampaign, selectedProject, selectedSource]);
+
+  const hasActiveFilters = selectedCampaign !== 'All' || selectedProject !== 'All' || selectedSource !== 'All';
+
+  const handleResetFilters = () => {
+    setSelectedCampaign('All');
+    setSelectedProject('All');
+    setSelectedSource('All');
+  };
+
+  const handleDownloadCSV = () => {
+    if (filteredLeads.length === 0) return;
+
+    const headers = [
+      'Lead ID',
+      'Lead Name',
+      'Phone Number',
+      'Email',
+      'City / Location',
+      'Project',
+      'Campaign',
+      'Source',
+      'Requirement / Type',
+      'Budget',
+      'Stage / Status',
+      'Sub-Status',
+      'Priority',
+      'Assigned Executive',
+      'Branch',
+      'Created Date',
+      'Notes'
+    ];
+
+    const rows = filteredLeads.map(l => [
+      l.id,
+      l.name || '',
+      l.phone || '',
+      l.email || '',
+      l.city || '',
+      getLeadProject(l),
+      getLeadCampaign(l),
+      getLeadSource(l),
+      l.propertyType || '',
+      l.budget ? formatINR(l.budget) : '',
+      l.status || '',
+      l.subStatus || '',
+      l.priority || '',
+      l.assignedTo || 'Unassigned',
+      l.branch || '',
+      l.createdDate ? formatDate(l.createdDate) : '',
+      (l.notes || '').replace(/[\r\n]+/g, ' ')
+    ]);
+
+    const filterParts: string[] = [];
+    if (selectedCampaign !== 'All') filterParts.push(`Campaign: ${selectedCampaign}`);
+    if (selectedProject !== 'All') filterParts.push(`Project: ${selectedProject}`);
+    if (selectedSource !== 'All') filterParts.push(`Source: ${selectedSource}`);
+
+    const filenameParts = ['leads_export'];
+    if (selectedProject !== 'All') filenameParts.push(selectedProject);
+    if (selectedCampaign !== 'All') filenameParts.push(selectedCampaign);
+    if (selectedSource !== 'All') filenameParts.push(selectedSource);
+    const filename = filenameParts.join('_');
+
+    exportDataToCSV(
+      filename,
+      headers,
+      rows,
+      filterParts.length > 0 ? filterParts.join(' | ') : 'All Leads'
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold text-emerald-900">Admin Lead Export Center</p>
+          <p className="text-[11px] text-emerald-700 mt-0.5">
+            Filter all CRM leads by Campaign, Project, and Source, or leave filters on All to download the complete lead database as CSV.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-emerald-800">
+            {filteredLeads.length.toLocaleString('en-IN')} / {leads.length.toLocaleString('en-IN')} Leads
+          </span>
+          <button
+            onClick={handleDownloadCSV}
+            disabled={filteredLeads.length === 0}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {hasActiveFilters ? `Download Filtered (${filteredLeads.length})` : `Download All Leads (${filteredLeads.length})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50/80 border border-slate-200 rounded-xl p-4">
+        <div className="space-y-1">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Campaign</label>
+          <SearchableSelect
+            label="Campaign"
+            value={selectedCampaign}
+            onChange={setSelectedCampaign}
+            options={campaignOptions}
+            allOptionLabel="All Campaigns"
+            placeholder="Search campaign..."
+            className="w-full"
+            buttonClassName="w-full justify-between bg-white"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Project</label>
+          <SearchableSelect
+            label="Project"
+            value={selectedProject}
+            onChange={setSelectedProject}
+            options={projectOptions}
+            allOptionLabel="All Projects"
+            placeholder="Search project..."
+            className="w-full"
+            buttonClassName="w-full justify-between bg-white"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Source</label>
+          <SearchableSelect
+            label="Source"
+            value={selectedSource}
+            onChange={setSelectedSource}
+            options={sourceOptions}
+            allOptionLabel="All Sources"
+            placeholder="Search source..."
+            className="w-full"
+            buttonClassName="w-full justify-between bg-white"
+          />
+        </div>
+
+        {hasActiveFilters && (
+          <div className="md:col-span-3 flex items-center justify-between pt-2 border-t border-slate-200">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+              <span className="font-semibold">Active Filters:</span>
+              {selectedCampaign !== 'All' && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Campaign: {selectedCampaign}</span>
+              )}
+              {selectedProject !== 'All' && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Project: {selectedProject}</span>
+              )}
+              {selectedSource !== 'All' && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Source: {selectedSource}</span>
+              )}
+            </div>
+            <button
+              onClick={handleResetFilters}
+              className="text-xs font-bold text-[#00AFD1] hover:underline cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <span className="text-xs font-bold text-slate-700">
+            Preview ({Math.min(filteredLeads.length, 15)} of {filteredLeads.length.toLocaleString('en-IN')} matching leads)
+          </span>
+          <span className="text-[11px] text-slate-500">CSV includes all {filteredLeads.length.toLocaleString('en-IN')} matching leads</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-white text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="py-2.5 px-3">Lead</th>
+                <th className="py-2.5 px-3">Phone</th>
+                <th className="py-2.5 px-3">Project</th>
+                <th className="py-2.5 px-3">Campaign</th>
+                <th className="py-2.5 px-3">Source</th>
+                <th className="py-2.5 px-3">Stage</th>
+                <th className="py-2.5 px-3">Assigned To</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredLeads.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                    No leads match the selected Campaign, Project, and Source filters.
+                  </td>
+                </tr>
+              ) : (
+                filteredLeads.slice(0, 15).map(lead => (
+                  <tr key={lead.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3 font-semibold text-slate-800 whitespace-nowrap">{lead.name || '—'}</td>
+                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{lead.phone || '—'}</td>
+                    <td className="py-2.5 px-3 text-slate-700">{getLeadProject(lead) || '—'}</td>
+                    <td className="py-2.5 px-3 text-slate-600">{getLeadCampaign(lead) || '—'}</td>
+                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{getLeadSource(lead) || '—'}</td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[11px]">{lead.status || '—'}</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{lead.assignedTo || 'Unassigned'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface SettingsViewProps {
   currentView?: string;
   onViewChange?: (view: string) => void;
@@ -3057,6 +3396,7 @@ const parseSettingsTabFromRoute = (viewStr?: string): SettingsTab => {
   if (v.startsWith('settings/')) {
     const sub = v.replace('settings/', '').trim().toLowerCase();
     if (sub === 'form-mapping' || sub === 'form_mapping' || sub === 'form-project-mapping' || sub === 'mappings') return 'form-mapping';
+    if (sub === 'download-leads' || sub === 'download_leads') return 'download-leads';
     if (sub === 'auto-assignment' || sub === 'auto_assignment' || sub === 'assignment' || sub === 'routing' || sub === 'lead-assignment') return 'auto-assignment';
     if (sub === 'goals' || sub === 'goals_targets' || sub === 'goals-targets' || sub === 'overview' || sub === 'hub') return 'overview';
     if (sub === 'company' || sub === 'company-profile' || sub === 'company_settings') return 'company';
@@ -3069,7 +3409,6 @@ const parseSettingsTabFromRoute = (viewStr?: string): SettingsTab => {
     if (sub === 'tags') return 'tags';
     if (sub === 'pipeline-stages' || sub === 'pipeline_config' || sub === 'pipeline') return 'pipeline-stages';
     if (sub === 'templates' || sub === 'message-templates') return 'templates';
-    if (sub === 'integrations' || sub === 'integrations_config') return 'integrations';
     if (sub === 'api' || sub === 'webhooks') return 'api';
     if (sub === 'audit-logs' || sub === 'audit') return 'audit-logs';
   }
@@ -3111,31 +3450,33 @@ export default function SettingsView({
 
   const renderTab = () => {
     switch (activeTab) {
-      case 'overview': return <SettingsOverviewHub onNavigate={handleTabSelect} />;
+      case 'overview': return <SettingsOverviewHub onNavigate={handleTabSelect} leads={leads} allStaff={allStaff} />;
       case 'company': return <CompanyTab />;
       case 'users': return <UsersTab allStaff={allStaff} onAddStaff={onAddStaff} onUpdateStaff={onUpdateStaff} onDeleteStaff={onDeleteStaff} />;
       case 'roles': return <RolesTab />;
       case 'permissions': return <PermissionsTab />;
       case 'pipeline-stages': return <PipelineStagesTab leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'form-mapping': return <FormProjectMappingTable leads={leads} onUpdateLeads={onUpdateLeads} />;
+      case 'download-leads': return <DownloadLeadsTab leads={leads} />;
       case 'unqualified-reasons': return <UnqualifiedReasonsTab />;
-      case 'integrations': return <IntegrationsTab />;
       case 'lead-sources': return <LeadSourcesTab />;
       case 'tags': return <TagsTab />;
       case 'audit-logs': return <AuditLogsTab />;
       case 'auto-assignment':
         return (
-          <LeadAssignmentPage
-            currentUser={allStaff.find(s => s.id === (typeof window !== 'undefined' ? localStorage.getItem('boss_crm_user_id') : 'emp_1')) || allStaff[0]}
-            leads={leads}
-            allStaff={allStaff}
-            onUpdateLead={(updatedLead) => {
-              if (typeof window !== 'undefined') {
-                const ev = new CustomEvent('updateLead', { detail: updatedLead });
-                window.dispatchEvent(ev);
-              }
-            }}
-          />
+          <ReactSuspense fallback={<div className="p-8 text-center text-xs text-slate-400">Loading Lead Routing...</div>}>
+            <LeadAssignmentPage
+              currentUser={allStaff.find(s => s.id === (typeof window !== 'undefined' ? localStorage.getItem('boss_crm_user_id') : 'emp_1')) || allStaff[0]}
+              leads={leads}
+              allStaff={allStaff}
+              onUpdateLead={(updatedLead) => {
+                if (typeof window !== 'undefined') {
+                  const ev = new CustomEvent('updateLead', { detail: updatedLead });
+                  window.dispatchEvent(ev);
+                }
+              }}
+            />
+          </ReactSuspense>
         );
       case 'teams': return <TeamsTab allStaff={allStaff} />;
       case 'custom-fields': return <GenericConfigTab title="Custom Fields" />;
@@ -3145,65 +3486,10 @@ export default function SettingsView({
     }
   };
 
-  const hideSidebar = activeTab === 'auto-assignment';
-
   return (
-    <div className="flex flex-col md:flex-row gap-4 animate-in fade-in duration-200 font-sans">
-      {/* Mobile & Desktop Inner Settings Navigation */}
-      {!hideSidebar && (
-        <div className="w-full md:w-52 shrink-0">
-          {/* Mobile Horizontal Scroll Tab Bar */}
-          <div className="md:hidden bg-white rounded-2xl border border-slate-200 shadow-xs p-2 overflow-x-auto flex gap-1.5 scrollbar-none mb-2">
-            {SETTINGS_TABS.map(tab => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => handleTabSelect(tab.key)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
-                  activeTab === tab.key
-                    ? 'bg-[#00AFD1] text-white shadow-xs'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <span className={activeTab === tab.key ? 'text-white' : 'text-slate-500'}>{tab.icon}</span>
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Desktop Vertical Navigation */}
-          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            {groups.map(group => {
-              const groupTabs = SETTINGS_TABS.filter(t => t.group === group);
-              return (
-                <div key={group}>
-                  <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50">
-                    <span className="text-[9.5px] font-black text-slate-400 uppercase tracking-widest">{group}</span>
-                  </div>
-                  {groupTabs.map(tab => (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => handleTabSelect(tab.key)}
-                      className={`w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium cursor-pointer transition-all text-left border-b border-slate-50 ${
-                        activeTab === tab.key
-                          ? 'bg-[#00AFD1]/10 text-[#00AFD1] font-semibold'
-                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'
-                      }`}
-                    >
-                      <span className={activeTab === tab.key ? 'text-[#00AFD1]' : 'text-slate-400'}>{tab.icon}</span>
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
+    <div className="animate-in fade-in duration-200 font-sans">
       {/* Content Area */}
-      <div className="flex-1 min-w-0">
+      <div className="w-full min-w-0">
         {activeTab === 'auto-assignment' || activeTab === 'overview' ? (
           renderTab()
         ) : (

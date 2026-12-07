@@ -69,7 +69,7 @@ const mockLeads: any[] = [
     id: 'lead_5',
     name: 'Deepak Verma',
     phone: '9820055555',
-    status: 'New Lead',
+    status: 'Attempted',
     branch: 'Palghar',
     assignedStaffId: 'emp_5',
     assignedTo: 'Shubham Pandey',

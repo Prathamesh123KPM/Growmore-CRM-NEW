@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import { createPortal } from 'react-dom';
 import { fetchLiveMetaLeadForms, fetchLiveLeadsFromForm, fetchLiveCampaignsFromMeta, getStoredActiveCampaigns, LiveMetaCampaign, DEFAULT_ACTIVE_META_CAMPAIGNS, getMetaAccessToken, setMetaAccessToken, runWithConcurrencyLimit } from '../services/metaApiService';
 import { autoLeadFetcher, AutoFetchStatus } from '../services/autoLeadFetcher';
 import { RecordCallDrawerSidebar } from './shared/RecordCallDrawerSidebar';
@@ -67,7 +68,7 @@ import {
 } from 'lucide-react';
 const BulkUploadLeadsModal = React.lazy(() => import('./BulkUploadLeadsModal').then(m => ({ default: m.BulkUploadLeadsModal })));
 import { Lead, Staff, LeadStatus, LeadSubStatus, LeadPriority, LeadLog, FollowUpType, FollowUpItem } from '../types';
-import { RAW_STAFF_LIST } from '../data';
+import { getStoredStaffList } from '../data';
 import { META_CAMPAIGNS_METRICS, ACCESSIBLE_AD_ACCOUNTS } from '../metaAnalytics';
 import { MASTER_PROJECTS_LIST, getStoredMasterProjects, getUserScopedProjects, getEmployeeLocation, getProjectLocation, TOP_PERFORMING_PROJECTS } from '../projectsData';
 import { exportDataToCSV, canExportLeads } from '../utils/exportUtils';
@@ -79,13 +80,13 @@ import SiteVisitDoneModal from './SiteVisitDoneModal';
 import { getStoredUnqualifiedReasons } from '../services/unqualifiedReasonsService';
 import { getStoredRoutingRules, applyAutomaticLeadRouting, isRuleMatchingLead, isBookedLead, formatLeadSourceDisplay, isCasaCityLead, isAdminStaff, isLeadAssignedToAdmin, isActualBranchHead, matchesLeadAssignee, isLeadAssignedToUser, getUserScopedLeads, getLeadAssignedStaff, getLeadAssignedName, isLeadActuallyUnassigned, isNeetuOrNitu, STAFF_BRANCH_MAP, getLeastLoadedAssignee } from '../leadRouting';
 import { syncCampaignAssignmentsToFirebase } from '../firebaseSync';
-import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip, isValidLeadName, stripHtml, formatBudgetDisplay } from '../utils/formatUtils';
+import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip, isValidLeadName, stripHtml, formatBudgetDisplay, is99AcresLead, isMetaLead, isCustomAddedLead, getLeadChannel } from '../utils/formatUtils';
 import { isDateExceeded, isLeadTodayOrLast24Hours, isLeadTodayOrYesterday, isLeadToday, isLeadYesterday, isLeadTodayOnwards, isLeadYesterdayOnwards, parseLeadArrivalDate, parseDateSafe, isLeadReceivedLast24Hours, isLeadWorkedOnOrContacted, isLeadNewEnquiry24h, isLeadPrevious, isLeadInDateRange } from '../utils/dateUtils';
 import { getLeadArrivalBucketIST, sanitizeLeadInsertTimestamps } from '../utils/metaTimestampUtils';
-import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollowup, resolveMissedLeadState } from '../services/crmMetricsService';
+import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollowup, resolveMissedLeadState, isLeadSiteVisitConducted } from '../services/crmMetricsService';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../utils/navigationHistory';
 import { getBranchChipClasses } from '../utils/branchTokens';
-import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, PipelineStageConfig } from '../services/pipelineStagesService';
+import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, PipelineStageConfig } from '../services/pipelineStagesService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../auth/permissionService';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
@@ -267,14 +268,10 @@ export function TableAssignExecutiveDropdown({
 
   // Combine and deduplicate all staff company-wide (EXCLUDING Admins: Sandeep Sharma, Hemlata Sharma, etc.)
   const staffMembers = useMemo(() => {
+    const sourceStaff = (allStaff && allStaff.length > 0) ? allStaff : getStoredStaffList();
     const map = new Map<string, Staff>();
-    (allStaff || []).forEach(s => {
+    sourceStaff.forEach(s => {
       if (s && s.id && !isAdminStaff(s)) map.set(s.id, s);
-    });
-    RAW_STAFF_LIST.forEach(s => {
-      if (s && s.id && !isAdminStaff(s) && !map.has(s.id)) {
-        map.set(s.id, s);
-      }
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [allStaff]);
@@ -736,6 +733,31 @@ export default function LeadsView({
     }, 4500);
   };
 
+  const renderSiteVisitToast = () => {
+    if (!siteVisitToast) return null;
+    return (
+      <div className="fixed bottom-6 right-6 z-[99999] animate-in slide-in-from-bottom-5 fade-in duration-200">
+        <div className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold max-w-md ${
+          siteVisitToast.type === 'error'
+            ? 'bg-rose-950 text-rose-100 border-rose-500/50 shadow-rose-950/40'
+            : 'bg-slate-900 text-white border-purple-500/50 shadow-purple-950/40'
+        }`}>
+          <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+            siteVisitToast.type === 'error' ? 'bg-rose-400 animate-ping' : 'bg-emerald-400'
+          }`} />
+          <span className="flex-1">{siteVisitToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setSiteVisitToast(null)}
+            className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // Stage Change & Call Details Modal state
   const [isStageNotesModalOpen, setIsStageNotesModalOpen] = useState(false);
   const [stageNotesTargetLead, setStageNotesTargetLead] = useState<Lead | null>(null);
@@ -906,6 +928,7 @@ export default function LeadsView({
       window.dispatchEvent(new Event('popstate'));
     } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'instant' });
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
   }, [onClearInitialActiveLead]);
 
   const leadsRef = React.useRef<Lead[]>(leads);
@@ -950,6 +973,7 @@ export default function LeadsView({
       }
       setActiveDetailLead(target);
       setSelectedLead(target);
+      document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
     }
   }, [initialActiveLeadId, currentUser, onClearInitialActiveLead]);
 
@@ -1805,9 +1829,8 @@ export default function LeadsView({
     { id: 'Follow-up', label: 'Schedule Follow-up' },
     { id: 'Visit Scheduled', label: 'Mark as Visit Scheduled' },
     { id: 'Visit done', label: 'Mark as Visit done' },
-    { id: 'Post Visit', label: 'Mark as Post Visit' },
+    { id: 'Booking' as LeadStatus, label: 'Mark as Booking' },
     { id: 'Booked', label: 'Mark as Booked / Booking' },
-    { id: 'Documentation', label: 'Mark as Documentation' },
     { id: 'Deal Closed', label: 'Mark as Deal Closed' },
     { id: 'Not Interested', label: 'Mark as Not Interested' },
     { id: 'Dead / No Response', label: 'Mark as Dead / No Response' },
@@ -1822,62 +1845,214 @@ export default function LeadsView({
   ];
 
   const getStageSelectValue = (lead: Lead | null | undefined, stages: PipelineStageConfig[]): string => {
-    if (!lead) return 'New Lead';
+    if (!lead) return stages[0]?.name || 'New Lead';
     const rawStatus = (lead.stage || lead.status || 'New Lead').trim();
     const rawLower = rawStatus.toLowerCase();
 
     // 1. Direct match with configured stages
-    const exact = stages.find(s => s.name.toLowerCase() === rawLower);
+    const exact = stages.find(s => s.name.trim().toLowerCase() === rawLower);
     if (exact) return exact.name;
 
-    // Follow-up aliases
+    // 2. Follow-up aliases
     if (rawLower === 'follow-up' || rawLower === 'follow up' || rawLower === 'followup' || rawLower === 'followup scheduled' || rawLower === 'call scheduled' || rawLower.includes('follow')) {
       const fup = stages.find(s => s.name.toLowerCase().includes('follow'));
       if (fup) return fup.name;
       return 'Follow-up';
     }
 
-    // 2. Deal Closed / Booked aliases
-    if (rawLower === 'deal closed' || rawLower === 'booked' || rawLower === 'booking' || rawLower === 'won' || rawLower === 'closed') {
-      const dc = stages.find(s => s.name.toLowerCase() === 'deal closed') || stages.find(s => s.name.toLowerCase() === 'booked');
-      if (dc) return dc.name;
-      return 'Deal Closed';
-    }
-
-    // 3. Post Visit / Visit done aliases
-    if (rawLower === 'post visit' || rawLower === 'visit done' || rawLower === 'sv done' || rawLower === 'conducted') {
-      const pv = stages.find(s => s.name.toLowerCase() === 'post visit') || stages.find(s => s.name.toLowerCase() === 'visit done');
-      if (pv) return pv.name;
-      return 'Post Visit';
-    }
-
-    // 4. New Lead aliases
-    if (rawLower === 'new' || rawLower === 'new lead' || rawLower === 'untouched' || !rawStatus) {
-      const nl = stages.find(s => s.name.toLowerCase() === 'new lead');
-      if (nl) return nl.name;
-      return 'New Lead';
-    }
-
-    // 5. Revisit aliases
-    if (rawLower.includes('revisit')) {
+    // 3. Revisit aliases (check before Visit done so Revisit maps cleanly)
+    if (rawLower.includes('revisit') || rawLower === 're-visit') {
       const rv = stages.find(s => s.name.toLowerCase().includes('revisit'));
       if (rv) return rv.name;
       return 'Revisit';
     }
 
-    return stages[0]?.name || rawStatus;
+    // 4. Visit Scheduled aliases
+    if (rawLower === 'visit scheduled' || rawLower === 'visit schedule' || rawLower === 'site visit scheduled' || rawLower === 'site visit') {
+      const vs = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === 'visit scheduled' || n === 'site visit scheduled' || n === 'visit schedule' || n === 'site visit';
+      });
+      if (vs) return vs.name;
+      return 'Visit Scheduled';
+    }
+
+    // 5. Visit done / Site Visit done / Post Visit aliases
+    if (
+      rawLower === 'post visit' ||
+      rawLower === 'visit done' ||
+      rawLower === 'site visit done' ||
+      rawLower === 'visit completed' ||
+      rawLower === 'site visit completed' ||
+      rawLower === 'sv done' ||
+      rawLower === 'conducted'
+    ) {
+      const pv = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === 'site visit done' || n === 'visit done' || n === 'post visit' || n === 'sv done' || n === 'visit completed';
+      });
+      if (pv) return pv.name;
+      return rawStatus;
+    }
+
+    // 6. Booking / Deal Closed / Booked aliases
+    if (
+      rawLower === 'booking' ||
+      rawLower === 'bookings' ||
+      rawLower === 'booking done' ||
+      rawLower === 'bookings done' ||
+      rawLower === 'booked' ||
+      rawLower === 'deal closed' ||
+      rawLower === 'won' ||
+      rawLower === 'closed' ||
+      rawLower === 'tentative booking'
+    ) {
+      if (rawLower === 'deal closed' || rawLower === 'won' || rawLower === 'closed') {
+        const dc = stages.find(s => {
+          const n = s.name.trim().toLowerCase();
+          return n === 'deal closed' || n === 'booked' || n === 'booking done' || n === 'booking';
+        });
+        if (dc) return dc.name;
+        return rawStatus;
+      }
+      const bk = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === rawLower || n === 'booking done' || n === 'bookings done' || n === 'booking' || n === 'bookings' || n === 'booked' || n === 'deal closed';
+      });
+      if (bk) return bk.name;
+      return rawStatus;
+    }
+
+    // 7. Details Send / Details Sent / WhatsApp aliases
+    if (rawLower === 'details send' || rawLower === 'details sent' || rawLower === 'brochure sent' || rawLower === 'whatsapp') {
+      const ds = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === 'details send' || n === 'details sent' || n === 'whatsapp';
+      });
+      if (ds) return ds.name;
+      return rawStatus;
+    }
+
+    // 8. Attempted / Ringing / Contacted aliases
+    if (rawLower === 'attempted' || rawLower === 'ringing' || rawLower === 'contacted' || rawLower === 'ringingescalated') {
+      const att = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === 'attempted' || n === 'ringing' || n === 'contacted';
+      });
+      if (att) return att.name;
+      return rawStatus;
+    }
+
+    // 9. Opportunity / Interested / Prospect aliases
+    if (rawLower === 'opportunity' || rawLower === 'interested' || rawLower === 'prospect' || rawLower === 'qualified') {
+      const opp = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === rawLower || n === 'opportunity' || n === 'interested';
+      });
+      if (opp) return opp.name;
+      return rawStatus;
+    }
+
+    // 10. Deal Cancel / Lost / Unqualified / Not Interested aliases
+    if (rawLower === 'deal cancel' || rawLower === 'deal cancelled' || rawLower === 'booking cancel' || rawLower === 'booking cancelled' || rawLower === 'cancelled') {
+      const dc = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === 'deal cancel' || n === 'deal cancelled' || n === 'booking cancelled' || n === 'lost' || n === 'not interested';
+      });
+      if (dc) return dc.name;
+      return rawStatus;
+    }
+    if (rawLower === 'not interested' || rawLower === 'lost' || rawLower === 'unqualified' || rawLower === 'dead / no response') {
+      const ni = stages.find(s => {
+        const n = s.name.trim().toLowerCase();
+        return n === rawLower || n === 'not interested' || n === 'lost' || n === 'unqualified';
+      });
+      if (ni) return ni.name;
+      return rawStatus;
+    }
+
+    // 11. New Lead aliases
+    if (rawLower === 'new' || rawLower === 'new lead' || rawLower === 'untouched' || !rawStatus) {
+      const nl = stages.find(s => s.name.trim().toLowerCase() === 'new lead');
+      if (nl) return nl.name;
+      return 'New Lead';
+    }
+
+    return rawStatus || stages[0]?.name || 'New Lead';
+  };
+
+  const isDealCancelStage = (stage?: string): boolean => {
+    const s = String(stage || '').toLowerCase().trim();
+    return (
+      s === 'deal cancel' ||
+      s === 'deal cancelled' ||
+      s === 'booking cancel' ||
+      s === 'booking cancelled' ||
+      s === 'cancelled' ||
+      s === 'cancel'
+    );
   };
 
   const handleQuickStatusChange = (leadToUpdate: Lead, newStatus: LeadStatus) => {
-    if (newStatus === 'Follow-up' || (newStatus as string) === 'Follow up' || (newStatus as string) === 'Followup' || (newStatus as string) === 'Followup Scheduled' || (newStatus as string) === 'Schedule Follow-up') {
+    const newStatusLower = String(newStatus || '').toLowerCase().trim();
+    if (
+      newStatusLower === 'unqualified' ||
+      newStatusLower === 'lost' ||
+      newStatusLower === 'not interested' ||
+      isDealCancelStage(newStatus)
+    ) {
+      setActiveStatusMenuLeadId(null);
+      handleOpenUnqualifiedModal(leadToUpdate, newStatus);
+      return;
+    }
+    if (
+      newStatusLower === 'follow-up' ||
+      newStatusLower === 'follow up' ||
+      newStatusLower === 'followup' ||
+      newStatusLower === 'followup scheduled' ||
+      newStatusLower === 'schedule follow-up'
+    ) {
       setActiveStatusMenuLeadId(null);
       handleOpenFollowUpModal(leadToUpdate, 'Call');
       return;
     }
 
-    if (newStatus === 'Visit Scheduled' || (newStatus as string) === 'Visit Schedule' || (newStatus as string) === 'Site Visit Scheduled') {
+    if (
+      newStatusLower === 'visit scheduled' ||
+      newStatusLower === 'visit schedule' ||
+      newStatusLower === 'site visit scheduled'
+    ) {
       setActiveStatusMenuLeadId(null);
       handleOpenFollowUpModal(leadToUpdate, 'Site Visit');
+      return;
+    }
+
+    if (
+      newStatusLower === 'bookings' ||
+      newStatusLower === 'booking' ||
+      newStatusLower === 'booking done' ||
+      newStatusLower === 'bookings done' ||
+      newStatusLower === 'booked'
+    ) {
+      setActiveStatusMenuLeadId(null);
+      handleOpenBookingModal(leadToUpdate, newStatus);
+      return;
+    }
+
+    if (
+      newStatusLower === 'visit done' ||
+      newStatusLower === 'site visit done' ||
+      newStatusLower === 'visit completed' ||
+      newStatusLower === 'site visit completed' ||
+      newStatusLower === 'post visit' ||
+      newStatusLower === 'sv done' ||
+      newStatusLower === 'revisit' ||
+      newStatusLower === 'revisit done' ||
+      newStatusLower === 'revisit based' ||
+      newStatusLower === 're-visit'
+    ) {
+      setActiveStatusMenuLeadId(null);
+      handleOpenSiteVisitDoneModal(leadToUpdate, currentUser.id, undefined, undefined, newStatus);
       return;
     }
 
@@ -1893,10 +2068,10 @@ export default function LeadsView({
     const userName = currentUser?.name || 'Staff';
     const userRole = currentUser?.role || 'Executive';
 
-    const isRevisit = newStatus === 'Revisit' || (newStatus as string) === 'Revisit based';
+    const isRevisit = newStatusLower.includes('revisit');
     const actionTitle = isRevisit ? 'Revisit Completed' : `Stage Changed to ${newStatus} (${newScore}%)`;
     const actionDetails = isRevisit 
-      ? `Revisit completed for ${leadToUpdate.name}. Stage updated to Revisit by ${userName}.`
+      ? `Revisit completed for ${leadToUpdate.name}. Stage updated to ${newStatus} by ${userName}.`
       : `Status updated from ${oldStatus} (${oldScore}%) ➔ ${newStatus} (${newScore}%) by ${userName}`;
 
     const newLog: LeadLog = {
@@ -1911,9 +2086,19 @@ export default function LeadsView({
     const hasOverdueFollowup = leadToUpdate.nextFollowUpDate && isDateExceeded(leadToUpdate.nextFollowUpDate);
     const resolvedNextDate = hasOverdueFollowup ? undefined : leadToUpdate.nextFollowUpDate;
 
-    const isBooked = newStatus === 'Booked' || (newStatus as string) === 'Booking' || newStatus === 'Deal Closed' || (newStatus as string) === 'Won';
-    const isPostVisit = newStatus === 'Post Visit' || newStatus === 'Visit done' || (newStatus as string) === 'SV Done';
-    const targetStatus: LeadStatus = isRevisit ? 'Revisit' : newStatus;
+    const isBooked =
+      newStatusLower === 'booked' ||
+      newStatusLower === 'booking' ||
+      newStatusLower === 'booking done' ||
+      newStatusLower === 'bookings done' ||
+      newStatusLower === 'deal closed' ||
+      newStatusLower === 'won';
+    const isPostVisit =
+      newStatusLower === 'post visit' ||
+      newStatusLower === 'visit done' ||
+      newStatusLower === 'site visit done' ||
+      newStatusLower === 'sv done';
+    const targetStatus: LeadStatus = newStatus;
 
     const updatedLead: Lead = {
       ...leadToUpdate,
@@ -1949,7 +2134,7 @@ export default function LeadsView({
       changeLogs: [newLog, ...(leadToUpdate.changeLogs || [])]
     };
 
-    const resolvedLead: Lead = resolveMissedLeadState(updatedLead, isRevisit ? 'Revisit' : newStatus);
+    const resolvedLead: Lead = resolveMissedLeadState(updatedLead, targetStatus);
 
     onUpdateLead(resolvedLead);
     if (selectedLead && (selectedLead.id === leadToUpdate.id || (selectedLead as any).displayId === leadToUpdate.id)) {
@@ -2092,6 +2277,7 @@ export default function LeadsView({
       window.history.pushState({}, '', currentUrl.toString());
     } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'instant' });
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
   };
 
   const handleCloseDrawer = () => {
@@ -2364,15 +2550,22 @@ export default function LeadsView({
     'Followup': 'bg-sky-50 text-sky-700 border border-sky-200/50',
     'Followup Scheduled': 'bg-sky-50 text-sky-700 border border-sky-200/50',
     'Details Sent': 'bg-cyan-50 text-cyan-700 border border-cyan-200/50',
+    'Details Send': 'bg-cyan-50 text-cyan-700 border border-cyan-200/50',
     'Visit done': 'bg-purple-50 text-purple-700 border border-purple-200/50',
+    'Site Visit done': 'bg-purple-50 text-purple-700 border border-purple-200/50',
+    'Site Visit Done': 'bg-purple-50 text-purple-700 border border-purple-200/50',
     'Site Visit': 'bg-purple-50 text-purple-700 border border-purple-200/50',
     'Post Visit': 'bg-purple-50 text-purple-700 border border-purple-200/50',
     'Visit Scheduled': 'bg-purple-50 text-purple-700 border border-purple-200/50',
     'Revisit': 'bg-violet-50 text-violet-700 border border-violet-200/50',
+    'Revisit Done': 'bg-violet-50 text-violet-700 border border-violet-200/50',
     'Revisit based': 'bg-violet-50 text-violet-700 border border-violet-200/50',
     'Re-Nurture': 'bg-violet-50 text-violet-700 border border-violet-200/50',
     'Booked': 'bg-emerald-600 text-white font-bold',
+    'Booking': 'bg-emerald-600 text-white font-bold',
+    'Booking Done': 'bg-emerald-600 text-white font-bold',
     'Deal Closed': 'bg-emerald-600 text-white font-bold',
+    'Deal Cancel': 'bg-rose-50 text-rose-700 border border-rose-200/50',
     'Lost': 'bg-rose-50 text-rose-700 border border-rose-200/50',
     'Not Interested': 'bg-rose-50 text-rose-700 border border-rose-200/50'
   };
@@ -2520,7 +2713,7 @@ export default function LeadsView({
       return false;
     }
 
-    const bookedStatuses = ['booked', 'booking', 'tentative booking', 'deal closed', 'won', 'booking approved'];
+    const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'won', 'booking approved'];
 
     if (bookedStatuses.includes(st)) {
       return true;
@@ -2544,31 +2737,35 @@ export default function LeadsView({
 
   // 99acres portal lead identification helper - covers source, campaign, leadSource, portal and notes
   const is99Lead = React.useCallback((lead: Lead | any): boolean => {
-    if (!lead) return false;
-    const s = String(lead.source || '').toLowerCase();
-    const c = String(lead.campaign || '').toLowerCase();
-    const ls = String(lead.leadSource || '').toLowerCase();
-    const p = String(lead.portal || '').toLowerCase();
-    const n = String(lead.notes || '').toLowerCase();
-    const d = String(lead.details || '').toLowerCase();
-    return (
-      s.includes('99acres') || s.includes('99 acres') || s.includes('99') ||
-      c.includes('99acres') || c.includes('99 acres') || c.includes('99') ||
-      ls.includes('99acres') || ls.includes('99 acres') || ls.includes('99') ||
-      p.includes('99acres') || p.includes('99 acres') || p.includes('99') ||
-      n.includes('99acres') || n.includes('99 acres') ||
-      d.includes('99acres') || d.includes('99 acres')
-    );
+    return is99AcresLead(lead);
   }, []);
 
   const count99AcresLeads = useMemo(() => {
     const list = userVisibleLeads || [];
     let count = 0;
     for (let i = 0; i < list.length; i++) {
-      if (is99Lead(list[i])) count++;
+      if (is99AcresLead(list[i])) count++;
     }
     return count;
-  }, [userVisibleLeads, is99Lead]);
+  }, [userVisibleLeads]);
+
+  const countMetaLeads = useMemo(() => {
+    const list = userVisibleLeads || [];
+    let count = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (isMetaLead(list[i])) count++;
+    }
+    return count;
+  }, [userVisibleLeads]);
+
+  const countCustomLeads = useMemo(() => {
+    const list = userVisibleLeads || [];
+    let count = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (isCustomAddedLead(list[i])) count++;
+    }
+    return count;
+  }, [userVisibleLeads]);
 
   const isNewLead = React.useCallback((l: Lead) => {
     return isLeadNewEnquiry24h(l);
@@ -2607,11 +2804,21 @@ export default function LeadsView({
     if (stageId === 'Whatsapp' || stageId === 'WhatsApp') {
       return (lead.status === 'Whatsapp' || lead.status === 'WhatsApp') && !isBooked;
     }
-    if (stageId === 'Unqualified') {
-      return lead.status === 'Unqualified' && !isBooked;
+    const stageLower = stageId.trim().toLowerCase();
+    const leadStLower = String(lead.status || '').trim().toLowerCase();
+    const leadSgLower = String((lead as any).stage || '').trim().toLowerCase();
+
+    if (stageLower === 'attempted') {
+      return (leadStLower === 'attempted' || leadStLower === 'ringing' || leadStLower === 'contacted' || leadSgLower === 'attempted') && !isBooked;
     }
-    if (stageId === 'Opportunity') {
-      return lead.status === 'Opportunity' && !isBooked;
+    if (stageLower === 'details send' || stageLower === 'details sent') {
+      return (leadStLower === 'details send' || leadStLower === 'details sent' || leadStLower === 'whatsapp' || leadSgLower === 'details send' || leadSgLower === 'details sent') && !isBooked;
+    }
+    if (stageLower === 'unqualified') {
+      return (leadStLower === 'unqualified' || leadSgLower === 'unqualified') && !isBooked;
+    }
+    if (stageLower === 'opportunity') {
+      return (leadStLower === 'opportunity' || leadSgLower === 'opportunity') && !isBooked;
     }
     if (stageId === 'Follow-up' || stageId === 'Follow up' || stageId === 'Followup' || stageId === 'Followup Scheduled') {
       return (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0)) && !isBooked;
@@ -2619,22 +2826,48 @@ export default function LeadsView({
     if (stageId === 'Visit Scheduled' || stageId === 'Site Visit') {
       return (lead.status === 'Visit Scheduled' || lead.status === 'Site Visit') && !isBooked;
     }
-    if (stageId === 'Post Visit' || stageId === 'Visit done' || stageId === 'Visit Done' || stageId === 'SV Done') {
-      const s = String(lead.stage || lead.status || '').trim().toLowerCase();
-      return (s === 'post visit' || s === 'visit done' || s === 'site visit' || s === 'sv done') && !isBooked;
+    if (
+      stageId === 'Post Visit' ||
+      stageId === 'Visit done' ||
+      stageId === 'Visit Done' ||
+      stageId === 'SV Done' ||
+      stageId === 'Site Visit done' ||
+      stageId === 'Site Visit Done' ||
+      stageId === 'Visit Completed' ||
+      stageId === 'Site Visit Completed'
+    ) {
+      if (isLeadSiteVisitConducted(lead)) return true;
+      const svDoneStages = ['post visit', 'visit done', 'site visit done', 'sv done', 'visit completed', 'site visit completed'];
+      return (svDoneStages.includes(leadStLower) || svDoneStages.includes(leadSgLower)) && !isBooked;
     }
-    if (stageId === 'Revisit' || stageId === 'Revisit based') {
-      return (lead.status === 'Revisit' || (lead.status as string) === 'Revisit based') && !isBooked;
+    if (stageId === 'Revisit' || stageId === 'Revisit based' || stageId === 'Revisit Done' || stageId === 'Revisit done' || stageId === 'Re-visit') {
+      const revisitStages = ['revisit', 'revisit based', 'revisit done', 're-visit'];
+      return (revisitStages.includes(leadStLower) || revisitStages.includes(leadSgLower)) && !isBooked;
     }
-    if (stageId === 'Deal Closed' || stageId === 'Booked' || stageId === 'Booking' || stageId === 'Bookings Details' || stageId === 'Won') {
+    if (
+      stageId === 'Deal Closed' ||
+      stageId === 'Booked' ||
+      stageId === 'Booking' ||
+      stageId === 'Bookings' ||
+      stageId === 'Booking Done' ||
+      stageId === 'Bookings Done' ||
+      stageId === 'Bookings Details' ||
+      stageId === 'Won'
+    ) {
       const s = String(lead.stage || lead.status || '').trim().toLowerCase();
-      return isBooked || s === 'deal closed' || s === 'booked' || s === 'won';
+      return isBooked || s === 'deal closed' || s === 'booked' || s === 'booking' || s === 'booking done' || s === 'bookings done' || s === 'won';
+    }
+    if (isDealCancelStage(stageId)) {
+      return isDealCancelStage(lead.status) || isDealCancelStage((lead as any).stage) || leadStLower === 'booking cancelled';
     }
     if (stageId === 'Closed') {
       return ((lead.status as string) === 'Closed' || lead.status === 'Lost') && !isBooked;
     }
     if (stageId === 'Lost') {
-      return lead.status === 'Lost' && !isBooked;
+      return (leadStLower === 'lost' || leadSgLower === 'lost') && !isBooked;
+    }
+    if (stageLower === 'not interested') {
+      return (leadStLower === 'not interested' || leadSgLower === 'not interested') && !isBooked;
     }
     const lower = stageId.toLowerCase();
     if (lower === 'follow-up' || lower === 'follow up' || lower === 'followup' || lower === 'followup scheduled') {
@@ -2886,8 +3119,16 @@ export default function LeadsView({
         }
 
         const cleanDigits = sTerm.replace(/\D/g, '');
+        if (sTerm === cleanDigits && cleanDigits.length > 0 && cleanDigits.length <= 3) {
+          return (
+            lDispId === cleanDigits ||
+            lDispCompact === cleanDigits ||
+            lSeqStr === cleanDigits ||
+            String(lead.seqNumber || '') === cleanDigits
+          );
+        }
         if (cleanDigits.length === 4 && sTerm === cleanDigits) {
-          if (lSeqStr === cleanDigits) return true;
+          if (lSeqStr === cleanDigits || lDispId === cleanDigits) return true;
           if (lPhone.replace(/\D/g, '').endsWith(cleanDigits)) return true;
           return false;
         }
@@ -2954,7 +3195,7 @@ export default function LeadsView({
       let matchesBookingDate = true;
       if (statusFilter === 'RingingEscalated') {
         matchesBookingDate = true;
-      } else if (duplicateFilter !== 'All' && bookingDateFilter === 'YesterdayOnwards') {
+      } else if ((duplicateFilter !== 'All' || selectedSourceFilter !== 'All') && bookingDateFilter === 'YesterdayOnwards') {
         matchesBookingDate = true;
       } else if (bookingDateFilter === 'YesterdayOnwards') {
         matchesBookingDate = isLeadYesterdayOnwards(lead);
@@ -3047,7 +3288,7 @@ export default function LeadsView({
         if (customName === 'New Lead') {
           matchesSidebar = lead.status === 'New' || lead.status === 'New Lead';
         } else if (customName === 'SV Done') {
-          matchesSidebar = lead.status === 'Visit Scheduled' || lead.status === 'Post Visit';
+          matchesSidebar = isLeadSiteVisitConducted(lead);
         } else if (customName === 'Revisit') {
           matchesSidebar = lead.status === 'Re-Nurture';
         } else if (customName === 'Booking Cancel') {
@@ -3136,6 +3377,12 @@ export default function LeadsView({
         const sfLower = selectedSourceFilter.toLowerCase();
         if (sfLower.includes('99') || sfLower === '99acres') {
           return is99Lead(lead);
+        }
+        if (sfLower === 'meta' || sfLower === 'meta ads' || sfLower === 'facebook' || sfLower === 'meta leads') {
+          return isMetaLead(lead);
+        }
+        if (sfLower === 'custom' || sfLower === 'custom added' || sfLower === 'custom leads') {
+          return isCustomAddedLead(lead);
         }
         const lSrc = (lead.source || '').toLowerCase();
         const lCamp = (lead.campaign || '').toLowerCase();
@@ -3805,7 +4052,18 @@ export default function LeadsView({
     if (Array.isArray(targetLead.followUpHistory) && targetLead.followUpHistory.length > 0) {
       const active = targetLead.followUpHistory.find((f: any) => {
         const st = String(f.status || '').toLowerCase().trim();
-        const isFinished = st === 'completed' || st === 'conducted' || st === 'cancelled' || st === 'lost' || st === 'unqualified';
+        const isFinished =
+          st === 'completed' ||
+          st === 'conducted' ||
+          st === 'cancelled' ||
+          st === 'lost' ||
+          st === 'unqualified' ||
+          st === 'booked' ||
+          st === 'did not respond' ||
+          st.includes('completed') ||
+          st.includes('conducted') ||
+          st.includes('cancelled') ||
+          st.includes('stage changed');
         if (isFinished) return false;
         return st === 'scheduled' || st === 'pending' || st === 'upcoming' || st === 'rescheduled' || Boolean(f.nextFollowUpDate);
       });
@@ -4026,10 +4284,17 @@ export default function LeadsView({
       return;
     }
 
-    // Detect existing active scheduled follow-up: Prevent duplicate addition
+    // Detect existing active scheduled follow-up of the same category (allow both Follow-up AND Site Visit)
     const existingActive = detectActiveScheduledFollowUp(followUpLead);
-    if (existingActive.isScheduled) {
-      alert(`A follow-up (${existingActive.type}) is already scheduled for ${followUpLead.name} on ${existingActive.dateTime}. Please complete or cancel the existing follow-up before scheduling a new one.`);
+    const isExistingSiteVisit = existingActive.type.toLowerCase().includes('visit');
+    const isNewSiteVisit = followUpType === 'Site Visit';
+    if (existingActive.isScheduled && isExistingSiteVisit === isNewSiteVisit) {
+      alert(`A ${isNewSiteVisit ? 'Site Visit' : 'follow-up'} (${existingActive.type}) is already scheduled for ${followUpLead.name} on ${existingActive.dateTime}. Please complete or cancel the existing ${isNewSiteVisit ? 'site visit' : 'follow-up'} before scheduling a new one.`);
+      return;
+    }
+
+    if (!followUpNotes.trim()) {
+      alert('Follow-up notes are compulsory. Please enter discussion notes or call objective before scheduling.');
       return;
     }
 
@@ -4087,9 +4352,9 @@ export default function LeadsView({
       ? `🏢 Site Visit Scheduled (${siteVisitConfirmation}) for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`
       : `${typeIcons[followUpType] || followUpType} follow-up scheduled for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`;
 
-    const resolvedStatus = followUpType === 'Site Visit'
-      ? 'Visit Scheduled'
-      : 'Follow-up';
+    const resolvedStatus = (followUpType === 'Site Visit'
+      ? resolveConfiguredStageName('Visit Scheduled', pipelineStages)
+      : resolveConfiguredStageName('Follow-up', pipelineStages)) as LeadStatus;
 
     const updatedLead: Lead = {
       ...followUpLead,
@@ -4232,18 +4497,23 @@ export default function LeadsView({
 
     const baseReason = selectedUnqualifiedReason.trim();
     const customNotes = customUnqualifiedReason.trim();
-    let finalReason = 'Not specified';
+    if (!baseReason && !customNotes) {
+      alert('Please select or enter a reason before saving.');
+      return;
+    }
+    let finalReason = '';
 
     if (baseReason && customNotes) {
       finalReason = `${baseReason} - Remarks: ${customNotes}`;
     } else if (baseReason) {
       finalReason = baseReason;
-    } else if (customNotes) {
+    } else {
       finalReason = customNotes;
     }
 
     const nowStr = formatDate(new Date());
     const targetStatus = unqualifiedTargetStage || 'Unqualified';
+    const isCancel = isDealCancelStage(targetStatus);
     const logHeader = `[LOG ${nowStr} | Stage: ${targetStatus}] Reason: ${finalReason}`;
 
     const updatedNotes = unqualifiedTargetLead.notes 
@@ -4257,13 +4527,17 @@ export default function LeadsView({
       unqualifiedReason: finalReason,
       notes: updatedNotes,
       bookedAt: undefined,
-      bookingStatus: undefined,
-      bookingApprovalStatus: undefined,
+      bookingStatus: isCancel ? 'Booking Cancelled' : undefined,
+      bookingApprovalStatus: isCancel ? 'Cancelled' : undefined,
       bookingConfirmationStage: undefined,
       bookingCustomerName: undefined,
       bookingCustomerPhone: undefined,
       bookingValue: undefined,
       bookingAgreementValue: undefined,
+      ...(isCancel ? {
+        cancellationReason: finalReason,
+        cancelledAt: new Date().toISOString(),
+      } : {}),
       changeLogs: [{
         id: `log_unq_${Date.now()}`,
         timestamp: nowStr,
@@ -4773,6 +5047,18 @@ export default function LeadsView({
     if (isSavingBooking) return;
     if (!bookingTargetLead) return;
 
+    const cleanName = bookingCustomerName.trim();
+    const cleanPhoneDigits = bookingCustomerPhone.replace(/\D/g, '');
+    const resolvedProject = (isCustomProjectMode ? customProjectInput : bookingProject).trim();
+    const cleanUnit = bookingUnitNumber.trim();
+    const cleanToken = bookingTokenAmount.trim();
+    const cleanBrokerage = bookingBrokerageAmount.trim();
+
+    if (!cleanName || cleanPhoneDigits.length < 7 || !resolvedProject || !cleanUnit || !cleanToken || !cleanBrokerage) {
+      alert('Please fill in all required booking details (Customer Name, valid Contact Phone, Project, Unit/Flat No, Token Amount, and Brokerage Amount) before submitting.');
+      return;
+    }
+
     setIsSavingBooking(true);
 
     try {
@@ -4819,15 +5105,14 @@ export default function LeadsView({
       }
 
       const isTentative = bookingConfirmationStage === 'Tentative';
-      const isUserAdmin = currentUser.role === 'Super Admin' || currentUser.name.toLowerCase().includes('sandeep sharma') || currentUser.id === 'emp_1';
-      const approvalStatus = isTentative ? 'Pending Approval' : (isUserAdmin ? 'Approved' : 'Pending Approval');
+      const approvalStatus = 'Pending Approval';
 
       const nowStr = formatDate(new Date());
       // Exact entered amount preservation without hardcoded or budget fallback
       const rawVal = (bookingAgreementValue || bookingAllInclusive || bookingBasicCost || '').trim();
       const valNum = parseAgreementValue(rawVal);
       const formattedAgreementValue = rawVal ? (rawVal.startsWith('₹') ? rawVal : `₹ ${rawVal}`) : (valNum > 0 ? formatINR(valNum) : '—');
-      const targetStatus: LeadStatus = 'Booked';
+      const targetStatus: LeadStatus = (bookingTargetStage ? resolveConfiguredStageName(bookingTargetStage, pipelineStages) : 'Booked') as LeadStatus;
 
       const isConducted = isBookingConducted;
       const systemNow = new Date().toISOString();
@@ -4872,7 +5157,7 @@ export default function LeadsView({
 
       const updatedLead: Lead = {
         ...bookingTargetLead,
-        stage: 'Booked',
+        stage: targetStatus,
         status: targetStatus,
         bookedAt: bookingTargetLead.bookedAt || systemNow,
         name: bookingCustomerName.trim() || bookingTargetLead.name,
@@ -4938,7 +5223,7 @@ export default function LeadsView({
           bookingName: `${finalProjectName || updatedLead.projectInterested || 'Project'} Unit ${activeUnit}`,
           applicantName: bookingCustomerName.trim() || updatedLead.name,
           projectUnit: `${finalProjectName || updatedLead.projectInterested || 'Project'} ${bookingBuildingName ? `${bookingBuildingName} - ` : ''}${activeUnit} (${bookingUnitType || '2BHK'})`,
-          stage: bookingConfirmationStage === 'Tentative' ? 'Tentative Confirm' : (isUserAdmin ? 'Confirmed' : 'Pending Admin Approval'),
+          stage: bookingConfirmationStage === 'Tentative' ? 'Tentative Confirm' : ((approvalStatus as string) === 'Approved' ? 'Confirmed' : 'Pending Admin Approval'),
           source: bookingSource || updatedLead.source || 'Meta Ads',
           bookedBySales: currentUser.name,
           bookedOn: nowStr,
@@ -4973,7 +5258,7 @@ export default function LeadsView({
 
       setIsBookingModalOpen(false);
 
-      if (!isUserAdmin) {
+      if ((approvalStatus as string) !== 'Approved') {
         alert(`📤 Booking Submitted for Permission!\nNotification sent to Admin Sandeep Sharma for approval. The booking for ${bookingCustomerName || bookingTargetLead.name} will be confirmed once Sandeep Sharma accepts it.`);
       } else {
         alert(`🎉 Booking Saved & Confirmed!\nBooking for ${bookingCustomerName || bookingTargetLead.name} is confirmed.`);
@@ -5068,12 +5353,13 @@ export default function LeadsView({
     setIsSubmittingSiteVisit(true);
 
     try {
-      // Check if targetStageParam OR svCompletedTargetStage OR targetLead status represents Revisit
-      const isRevisit = Boolean(
-        (targetStageParam && targetStageParam.toLowerCase().includes('revisit')) ||
-        (svCompletedTargetStage && svCompletedTargetStage.toLowerCase().includes('revisit')) ||
-        (targetLead.status && targetLead.status.toLowerCase().includes('revisit'))
-      );
+      const requestedStage = (targetStageParam && targetStageParam.trim()) || svCompletedTargetStage || 'Visit done';
+      const isRevisit = requestedStage.toLowerCase().includes('revisit') || requestedStage.toLowerCase() === 're-visit';
+
+      const finalStatus = resolveConfiguredStageName(
+        isRevisit ? requestedStage : (requestedStage.toLowerCase().includes('visit') || requestedStage.toLowerCase().includes('sv') ? requestedStage : 'Visit done'),
+        pipelineStages
+      ) as LeadStatus;
 
       const conductorStaff = allStaff.find(s => s.id === conductorId) || 
                              allStaff.find(s => s.id === selectedVisitConductorId) || 
@@ -5084,7 +5370,7 @@ export default function LeadsView({
       const props = propsList.length > 0 ? propsList.join(', ') : (targetLead.projectInterested || targetLead.project || 'Primary Project Site');
       const notes = feedbackNotes || (isRevisit ? 'Revisit conducted successfully.' : 'Site Visit conducted successfully.');
 
-      // 1. Call Backend Save API with selected property IDs
+      // 1. Best-effort Backend Save API sync (non-fatal on static/cloud-only hosting)
       const apiPayload = {
         leadId: targetLead.id,
         leadName: targetLead.name,
@@ -5094,20 +5380,21 @@ export default function LeadsView({
         conductorName: conductorStaff.name,
         notes: notes,
         visitDate: visitDateStr || new Date().toISOString(),
-        stage: isRevisit ? 'Revisit' : 'Visit done',
+        stage: finalStatus,
         currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role }
       };
 
-      const res = await fetch('/api/site-visits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(apiPayload)
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        const errorMsg = errorData.error || errorData.message || `Server returned error code ${res.status}`;
-        throw new Error(errorMsg);
+      try {
+        const res = await fetch('/api/site-visits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(apiPayload)
+        });
+        if (!res.ok) {
+          console.warn(`[SiteVisit] /api/site-visits returned ${res.status}; continuing with cloud/local lead update.`);
+        }
+      } catch (apiErr) {
+        console.warn('[SiteVisit] /api/site-visits unavailable; continuing with cloud/local lead update.', apiErr);
       }
 
       // 2. Build Updated Lead record with visit history and stage change
@@ -5115,7 +5402,8 @@ export default function LeadsView({
         date: nowStr,
         propertyName: props,
         feedback: notes,
-        status: 'Completed' as const
+        status: 'Completed' as const,
+        ...(isRevisit ? { isRevisit: true, type: 'Revisit' } : {})
       }];
 
       const updatedVisited = Array.from(new Set([...(targetLead.visitedProperties || []), ...propsList]));
@@ -5123,7 +5411,22 @@ export default function LeadsView({
       const hasOverdueFollowup = targetLead.nextFollowUpDate && isDateExceeded(targetLead.nextFollowUpDate);
       const resolvedNextDate = hasOverdueFollowup ? undefined : targetLead.nextFollowUpDate;
 
-      const finalStatus: LeadStatus = isRevisit ? 'Revisit' : 'Visit done';
+      const cleanedPriorVisitHistory = (targetLead.visitHistory || []).map((v: any) => {
+        const vst = String(v?.status || '').toLowerCase().trim();
+        if (vst === 'scheduled' || vst === 'pending' || vst === 'missed') {
+          return { ...v, status: 'Completed' as const, resolved: true };
+        }
+        return v;
+      });
+
+      const cleanedPriorFollowUpHistory = (targetLead.followUpHistory || []).map((f: any) => {
+        const fType = String(f?.type || '').toLowerCase();
+        const fst = String(f?.status || '').toLowerCase().trim();
+        if (fType.includes('visit') && (fst === 'scheduled' || fst === 'pending' || fst === 'upcoming' || fst === 'rescheduled' || fst === 'missed')) {
+          return { ...f, status: 'Completed', resolved: true };
+        }
+        return f;
+      });
 
       const updatedLead: Lead = {
         ...targetLead,
@@ -5138,6 +5441,7 @@ export default function LeadsView({
         bookingValue: undefined,
         bookingAgreementValue: undefined,
         nextFollowUpDate: resolvedNextDate,
+        siteVisitScheduledAt: undefined,
         assignedStaffId: conductorStaff.id,
         assignedTo: conductorStaff.name,
         siteVisitDone: true,
@@ -5149,14 +5453,15 @@ export default function LeadsView({
         notes: feedbackNotes && feedbackNotes.trim()
           ? (targetLead.notes ? `${targetLead.notes}\n[${isRevisit ? 'Revisit' : 'Site Visit'} Remarks - ${nowStr}]: ${feedbackNotes.trim()}` : feedbackNotes.trim())
           : targetLead.notes,
-        visitHistory: [...newVisits, ...(targetLead.visitHistory || [])],
+        visitHistory: [...newVisits, ...cleanedPriorVisitHistory],
         followUpHistory: [
           {
             date: new Date().toISOString().split('T')[0],
+            type: isRevisit ? 'Revisit' : 'Site Visit',
             notes: `${isRevisit ? 'Revisit' : 'Site Visit'} completed for ${props} by ${conductorStaff.name}.${notes ? ` Remarks: ${notes}` : ''}`,
             status: isRevisit ? 'Revisit Completed' : 'Site Visit Completed'
           },
-          ...(targetLead.followUpHistory || [])
+          ...cleanedPriorFollowUpHistory
         ],
         changeLogs: [{
           id: `log_sv_${Date.now()}`,
@@ -5396,14 +5701,21 @@ export default function LeadsView({
       'Followup Scheduled': { bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc' },
       'Visit Scheduled': { bg: '#eef2ff', text: '#3730a3', border: '#c7d2fe' },
       'Visit done': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Site Visit done': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Site Visit Done': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
       'Post Visit': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
       'Revisit': { bg: '#fdf4ff', text: '#86198f', border: '#f5d0fe' },
+      'Revisit Done': { bg: '#fdf4ff', text: '#86198f', border: '#f5d0fe' },
       'Site Visit': { bg: '#faf5ff', text: '#6b21a8', border: '#e9d5ff' },
       'Documentation': { bg: '#f0f9ff', text: '#0369a1', border: '#bae6fd' },
       'Interested': { bg: '#f5f3ff', text: '#5b21b6', border: '#ddd6fe' },
       'Details Sent': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Details Send': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
       'Deal Closed': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Booking': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Booking Done': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
       'Booked': { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+      'Deal Cancel': { bg: '#fff1f2', text: '#9f1239', border: '#fecdd3' },
       'Unqualified': { bg: '#f1f5f9', text: '#334155', border: '#cbd5e1' },
       'Lost': { bg: '#fff1f2', text: '#9f1239', border: '#fecdd3' }
     };
@@ -5579,7 +5891,7 @@ export default function LeadsView({
     );
 
     return (
-      <div className="space-y-6 animate-in fade-in duration-200 bg-slate-50/50 -m-3.5 sm:-m-6 p-3.5 sm:p-6 min-h-screen text-slate-800">
+      <div className="space-y-6 animate-in fade-in duration-200 bg-slate-50/50 rounded-2xl p-3.5 sm:p-6 pb-12 text-slate-800">
 
         {/* Top Breadcrumb Header Bar */}
         <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 pt-6 sm:pt-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -5594,16 +5906,20 @@ export default function LeadsView({
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             {/* Top Source & Project Badges (Desktop) */}
             <div className="hidden sm:flex items-center gap-2 flex-wrap">
-              {((activeDetailLead.source && activeDetailLead.source.toLowerCase().includes('99acres')) || (activeDetailLead.campaign && activeDetailLead.campaign.toLowerCase().includes('99acres'))) ? (
+              {is99Lead(activeDetailLead) ? (
                 <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-black shadow-md border border-blue-400">
                   <span className="text-sm">🏢</span>
                   <span className="tracking-wide">99ACRES DIRECT PORTAL</span>
                 </span>
+              ) : isMetaLead(activeDetailLead) ? (
+                <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#0866FF] to-blue-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-black shadow-md border border-blue-400">
+                  <span className="text-sm">🌐</span>
+                  <span className="tracking-wide">META ADS INGESTION</span>
+                </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 text-indigo-900 px-3 py-1.5 rounded-xl text-xs font-bold shadow-3xs">
-                  <Megaphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span className="text-[10px] uppercase font-black text-indigo-500">Source:</span>
-                  <span className="font-extrabold">{formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}</span>
+                <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-black shadow-md border border-emerald-400">
+                  <span className="text-sm">✍️</span>
+                  <span className="tracking-wide">CUSTOM ADDED LEAD</span>
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-950 px-3 py-1.5 rounded-xl text-xs font-bold shadow-3xs">
@@ -5859,7 +6175,7 @@ export default function LeadsView({
 
               {/* Lead Source & Project Interested Highlight Pill Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                {((activeDetailLead.source && activeDetailLead.source.toLowerCase().includes('99acres')) || (activeDetailLead.campaign && activeDetailLead.campaign.toLowerCase().includes('99acres'))) ? (
+                {is99Lead(activeDetailLead) ? (
                   <div className="bg-gradient-to-r from-blue-600 to-indigo-600 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
                     <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
                       🏢 PORTAL SOURCE
@@ -5869,13 +6185,24 @@ export default function LeadsView({
                       <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified</span>
                     </p>
                   </div>
-                ) : (
-                  <div className="bg-indigo-50/90 border border-indigo-200/80 rounded-xl p-2.5 space-y-0.5 shadow-3xs">
-                    <span className="text-[9.5px] font-black text-indigo-500 uppercase tracking-wider flex items-center gap-1">
-                      <Megaphone className="w-3 h-3 text-indigo-600" /> LEAD SOURCE
+                ) : isMetaLead(activeDetailLead) ? (
+                  <div className="bg-gradient-to-r from-[#0866FF] to-blue-700 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
+                    <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
+                      🌐 META ADS SOURCE
                     </span>
-                    <p className="text-xs font-black text-indigo-950 truncate" title={formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}>
-                      {formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}
+                    <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}>
+                      <span>{formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}</span>
+                      <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified Ad</span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-gradient-to-r from-emerald-600 to-teal-700 border border-emerald-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
+                    <span className="text-[9.5px] font-black text-emerald-100 uppercase tracking-wider flex items-center gap-1">
+                      ✍️ CUSTOM SOURCE
+                    </span>
+                    <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={activeDetailLead.source || 'Manual Registration'}>
+                      <span>{activeDetailLead.source || 'Manual Registration'}</span>
+                      <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Custom</span>
                     </p>
                   </div>
                 )}
@@ -5940,27 +6267,6 @@ export default function LeadsView({
                           value={curStageVal}
                           onChange={(e) => {
                             const newStatus = e.target.value as LeadStatus;
-
-                            if (newStatus === 'Unqualified' || newStatus === 'Lost' || (newStatus as string) === 'Not Interested') {
-                              handleOpenUnqualifiedModal(activeDetailLead, newStatus);
-                              return;
-                            }
-
-                            if (newStatus === 'Follow-up' || (newStatus as string) === 'Follow up' || (newStatus as string) === 'Followup' || (newStatus as string) === 'Followup Scheduled' || (newStatus as string) === 'Schedule Follow-up') {
-                              handleOpenFollowUpModal(activeDetailLead, 'Call');
-                              return;
-                            }
-
-                            if (newStatus === 'Visit Scheduled' || (newStatus as string) === 'Visit Schedule' || (newStatus as string) === 'Site Visit Scheduled') {
-                              handleOpenFollowUpModal(activeDetailLead, 'Site Visit');
-                              return;
-                            }
-
-                            if (newStatus === 'Revisit' || (newStatus as string) === 'Revisit based') {
-                              handleOpenSiteVisitDoneModal(activeDetailLead, currentUser.id, undefined, undefined, 'Revisit based');
-                              return;
-                            }
-
                             handleQuickStatusChange(activeDetailLead, newStatus);
                           }}
                           className="w-full text-xs font-black rounded-xl px-3 py-2 border transition-all cursor-pointer appearance-none shadow-2xs"
@@ -5983,6 +6289,14 @@ export default function LeadsView({
                           {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
                             <option value="Revisit" className="text-slate-900 bg-white font-bold">
                               Revisit
+                            </option>
+                          )}
+                          {curStageVal &&
+                            !pipelineStages.some(st => st.name.trim().toLowerCase() === curStageVal.trim().toLowerCase()) &&
+                            !(curStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
+                            !(curStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
+                            <option value={curStageVal} className="text-slate-900 bg-white font-bold">
+                              {curStageVal}
                             </option>
                           )}
                         </select>
@@ -6110,10 +6424,12 @@ export default function LeadsView({
                     <span className="text-[10px] font-black text-indigo-700 uppercase tracking-widest block mb-1">
                       🔄 Transfer Lead To
                     </span>
-                    <select
+                    <SearchableSelect
+                      label="Employee"
+                      showAllOption={false}
+                      placeholder="Search employee..."
                       value={assignedStaff ? assignedStaff.id : (activeDetailLead.assignedStaffId || 'unassigned')}
-                      onChange={(e) => {
-                        const targetVal = e.target.value;
+                      onChange={(targetVal) => {
                         if (targetVal === 'ROUTE_AUTO_ASSIGN') {
                           const routed = applyAutomaticLeadRouting(activeDetailLead);
                           if (routed.assignedStaffId !== activeDetailLead.assignedStaffId || routed.assignedTo !== activeDetailLead.assignedTo) {
@@ -6159,17 +6475,18 @@ export default function LeadsView({
                         setActiveDetailLead(updated);
                         alert(isUnassigning ? `Lead "${activeDetailLead.name}" unassigned successfully.` : `🔄 Lead "${activeDetailLead.name}" transferred to ${targetName} successfully!`);
                       }}
-                      className="w-full text-xs font-bold rounded-xl px-2.5 py-2 border border-indigo-300 bg-white text-indigo-950 cursor-pointer focus:outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 shadow-2xs"
-                      style={{ color: '#1e1b4b', backgroundColor: '#ffffff' }}
-                    >
-                      <option value="unassigned" className="text-slate-900 bg-white font-bold">Unassigned</option>
-                      <option value="ROUTE_AUTO_ASSIGN" className="text-indigo-900 bg-white font-bold">⚡ Transfer as per Active Route Rules</option>
-                      {allStaff.filter(s => !isAdminStaff(s)).map(s => (
-                        <option key={s.id} value={s.id} className="text-slate-900 bg-white font-medium">
-                          👤 {s.name} ({s.location || s.role})
-                        </option>
-                      ))}
-                    </select>
+                      className="w-full"
+                      buttonClassName="w-full justify-between bg-white border-indigo-300 text-indigo-950 font-bold"
+                      options={[
+                        { id: 'unassigned', label: 'Unassigned' },
+                        { id: 'ROUTE_AUTO_ASSIGN', label: '⚡ Transfer as per Active Route Rules' },
+                        ...allStaff.filter(s => !isAdminStaff(s)).map(s => ({
+                          id: s.id,
+                          label: `${s.name} (${s.location || s.role})`,
+                          sub: s.designation || s.role
+                        }))
+                      ]}
+                    />
                   </div>
                   <div>
                     <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Lead Country</span>
@@ -6178,7 +6495,7 @@ export default function LeadsView({
                 </div>
 
                 <div className="flex flex-col sm:flex-row flex-wrap gap-4 w-full">
-                  <div className="w-full sm:flex-1 min-w-[220px]">
+                  <div className="w-full sm:flex-1 min-w-0 sm:min-w-[220px]">
                     {(() => {
                       const isDrawerMasked = isPhoneMaskedForLead(activeDetailLead.source || (activeDetailLead as any).campaign || activeDetailLead.project, activeDetailLead.id, currentUser);
                       const displayPhone = formatPhoneDisplay(activeDetailLead.phone, activeDetailLead.source || (activeDetailLead as any).campaign || activeDetailLead.project, activeDetailLead.id, currentUser);
@@ -6709,18 +7026,31 @@ export default function LeadsView({
                       (isSiteVisitActive && activeFup.dateTime === assignedSiteVisitInfo?.scheduledOn)
                     );
 
-                    // If a distinct (non-Site-Visit) phone/call follow-up is active, show it
+                    // If a distinct (non-Site-Visit) phone/call follow-up is active, show it AND allow scheduling a Site Visit
                     if (activeFup.isScheduled && !isFupSiteVisit) {
                       return (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFollowUpModal(activeDetailLead, activeFup.type || 'Call')}
-                          className="flex-1 sm:flex-none px-3.5 py-2 text-xs font-extrabold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shrink-0"
-                          title={`Follow-up already scheduled for ${activeFup.dateTime}. Click to view or manage.`}
-                        >
-                          <Clock className="w-3.5 h-3.5 text-amber-700" />
-                          <span>Active Follow-up ({activeFup.dateTime})</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFollowUpModal(activeDetailLead, activeFup.type || 'Call')}
+                            className="flex-1 sm:flex-none px-3.5 py-2 text-xs font-extrabold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shrink-0"
+                            title={`Follow-up already scheduled for ${activeFup.dateTime}. Click to view or manage.`}
+                          >
+                            <Clock className="w-3.5 h-3.5 text-amber-700" />
+                            <span>Active Follow-up ({activeFup.dateTime})</span>
+                          </button>
+                          {!isSiteVisitActive && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenFollowUpModal(activeDetailLead, 'Site Visit')}
+                              className="flex-1 sm:flex-none px-3.5 py-2 text-xs font-extrabold text-white bg-purple-700 hover:bg-purple-800 rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shrink-0"
+                              title="Schedule a Site Visit for this lead"
+                            >
+                              <Building2 className="w-3.5 h-3.5" />
+                              <span>+ Schedule Site Visit</span>
+                            </button>
+                          )}
+                        </>
                       );
                     }
 
@@ -7135,7 +7465,7 @@ export default function LeadsView({
                         onChange={(e) => setSelectedVisitConductorId(e.target.value)}
                         className="w-full text-xs rounded-lg bg-white border border-slate-200 p-2.5 text-slate-800 font-bold focus:border-purple-500 focus:outline-none"
                       >
-                        {allStaff.filter(s => !isAdminStaff(s)).map(s => (
+                        {allStaff.map(s => (
                           <option key={s.id} value={s.id}>
                             {s.name} ({s.designation || s.role})
                           </option>
@@ -7174,13 +7504,17 @@ export default function LeadsView({
                           }
 
                           const isRevisitTab = activeDetailsTab === 'Revisit';
+                          const tabTargetStage = resolveConfiguredStageName(
+                            isRevisitTab ? 'Revisit Done' : 'Site Visit done',
+                            pipelineStages
+                          );
                           const success = await saveSiteVisitAction(
                             activeDetailLead,
                             propsToSave,
                             newDetailsNoteText,
                             selectedVisitConductorId || currentUser.id,
                             undefined,
-                            isRevisitTab ? 'Revisit based' : 'Visit done'
+                            tabTargetStage
                           );
 
                           if (success) {
@@ -7366,11 +7700,11 @@ export default function LeadsView({
         </div>
 
         {/* Sell.do Style Followup Right Slide-Over Sidebar Drawer */}
-        {isFollowUpModalOpen && followUpLead && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200 font-sans">
+        {isFollowUpModalOpen && followUpLead && (typeof document !== 'undefined' ? createPortal(
+          <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200 font-sans">
             <form
               onSubmit={handleSaveFollowUp}
-              className="bg-white w-full max-w-lg md:max-w-xl h-full shadow-2xl flex flex-col justify-between border-l border-slate-200 animate-in slide-in-from-right duration-300"
+              className="bg-white w-full max-w-lg md:max-w-xl h-[100dvh] max-h-[100dvh] shadow-2xl flex flex-col justify-between border-l border-slate-200 animate-in slide-in-from-right duration-300"
             >
               {/* Drawer Header */}
               <div className="shrink-0 bg-slate-900 text-white p-5 px-6 flex justify-between items-center border-b border-slate-800">
@@ -7412,10 +7746,11 @@ export default function LeadsView({
               {/* Drawer Scrollable Body Content */}
               <div className="flex-1 overflow-y-auto p-6 space-y-6 text-xs font-medium bg-slate-50/50">
 
-                {/* Active Follow-up Warning Banner if already scheduled */}
+                {/* Active Follow-up Warning Banner if already scheduled for same category */}
                 {(() => {
                   const existingActive = detectActiveScheduledFollowUp(followUpLead);
-                  if (existingActive.isScheduled) {
+                  const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
+                  if (sameCategoryActive) {
                     return (
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
                         <div className="flex items-center gap-2 text-slate-800 font-bold text-xs uppercase tracking-wider">
@@ -7644,13 +7979,14 @@ export default function LeadsView({
                   {/* Agenda / Notes */}
                   <div className="space-y-1.5">
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                      AGENDA / FOLLOWUP NOTES
+                      AGENDA / FOLLOWUP NOTES <span className="text-rose-600">*</span>
                     </label>
                     <textarea
                       rows={4}
+                      required
                       value={followUpNotes}
                       onChange={(e) => setFollowUpNotes(e.target.value)}
-                      placeholder="Enter discussion notes, call objective, or specific lead requirement details..."
+                      placeholder="Compulsory: Enter discussion notes, call objective, or specific lead requirement details..."
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-800 font-medium focus:border-[#6b52d1] focus:outline-none resize-none text-xs"
                     />
                   </div>
@@ -7693,26 +8029,28 @@ export default function LeadsView({
                 </button>
                 {(() => {
                   const existingActive = detectActiveScheduledFollowUp(followUpLead);
+                  const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
                   return (
                     <button
                       type="submit"
-                      disabled={existingActive.isScheduled}
-                      title={existingActive.isScheduled ? 'Complete or cancel the existing follow-up before scheduling a new one' : undefined}
+                      disabled={sameCategoryActive}
+                      title={sameCategoryActive ? 'Complete or cancel the existing scheduled item before adding a new one' : undefined}
                       className={`px-6 py-2.5 rounded-xl font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 ${
-                        existingActive.isScheduled
+                        sameCategoryActive
                           ? 'bg-slate-300 text-slate-500 cursor-not-allowed border border-slate-300'
                           : 'bg-[#6b52d1] hover:bg-[#583fc0] text-white cursor-pointer'
                       }`}
                     >
                       <Check className="w-4 h-4" />
-                      {existingActive.isScheduled ? 'Follow-up Already Scheduled' : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
+                      {sameCategoryActive ? (followUpType === 'Site Visit' ? 'Site Visit Already Scheduled' : 'Follow-up Already Scheduled') : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
                     </button>
                   );
                 })()}
               </div>
             </form>
-          </div>
-        )}
+          </div>,
+          document.body
+        ) : null)}
 
         {/* Cancel Assigned Site Visit Modal */}
         {isCancelSiteVisitModalOpen && activeDetailLead && assignedSiteVisitInfo && (
@@ -7875,7 +8213,7 @@ export default function LeadsView({
                     </span>
                   </div>
                   <h3 className="text-base font-black text-slate-900 mt-1">
-                    Specify Reason for Lead Drop / Unqualification
+                    {isDealCancelStage(unqualifiedTargetStage) ? 'Specify Reason for Deal Cancellation' : 'Specify Reason for Lead Drop / Unqualification'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
                     Lead: <strong className="text-slate-800">{unqualifiedTargetLead.name}</strong> ({unqualifiedTargetLead.phone})
@@ -8097,6 +8435,22 @@ export default function LeadsView({
             }}
           />
         )}
+        {renderStageNotesModal()}
+        {renderBookingDetailsModal()}
+        {renderSiteVisitToast()}
+        <SiteVisitDoneModal
+          isOpen={isSvCompletedModalOpen}
+          onClose={() => setIsSvCompletedModalOpen(false)}
+          lead={svCompletedTargetLead}
+          conductorName={svCompletedConductorName}
+          conductorAvatar={svCompletedConductorAvatar}
+          propertiesList={svCompletedProperties}
+          notes={svCompletedNotes}
+          allStaff={allStaff}
+          currentUser={currentUser}
+          targetStage={svCompletedTargetStage}
+          onSaveVisitedProperties={handleConfirmSiteVisitDone}
+        />
       </div>
     );
   }
@@ -8428,15 +8782,15 @@ export default function LeadsView({
           {/* Mobile Clean Header (< md screen) */}
           <div className="md:hidden flex flex-col gap-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl shadow-xs">
             {/* Top row: Search input + Filter button + Add Lead */}
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="relative flex-1 min-w-0">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5" />
                 <input
                   type="text"
                   placeholder="Search name, phone..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 pl-8 pr-7 py-2 focus:border-[#6b52d1] focus:outline-none font-medium"
+                  className="w-full min-w-0 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 pl-8 pr-7 py-2 focus:border-[#6b52d1] focus:outline-none font-medium"
                 />
                 {searchTerm && (
                   <button
@@ -8453,7 +8807,7 @@ export default function LeadsView({
               <button
                 type="button"
                 onClick={() => setIsFilterDrawerOpen(true)}
-                className={`flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-black transition-all cursor-pointer border shrink-0 ${
+                className={`flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer border shrink-0 ${
                   activeFilterCount > 0
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
@@ -8461,7 +8815,7 @@ export default function LeadsView({
                 title="Open Advanced Filters Sidebar"
               >
                 <Filter className="w-3.5 h-3.5" />
-                <span>Filters</span>
+                <span className="hidden min-[400px]:inline">Filters</span>
                 {activeFilterCount > 0 && (
                   <span className="px-1.5 py-0.2 bg-white text-emerald-800 rounded-full text-[9px] font-mono font-black">
                     {activeFilterCount}
@@ -8474,10 +8828,11 @@ export default function LeadsView({
                 <button
                   type="button"
                   onClick={handleOpenAddLeadModal}
-                  className="p-2 bg-[#6366f1] hover:bg-[#5558e6] text-white rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-2 bg-[#6366f1] hover:bg-[#5558e6] text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer shrink-0 active:scale-95"
                   title="Add New Lead"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Add Lead</span>
                 </button>
               )}
             </div>
@@ -8664,6 +9019,9 @@ export default function LeadsView({
                   setSelectedSourceFilter(prev => {
                     const is99 = prev.toLowerCase().includes('99') || prev === '99acres';
                     const next = is99 ? 'All' : '99acres';
+                    if (next === '99acres' && bookingDateFilter === 'YesterdayOnwards') {
+                      setBookingDateFilter('All');
+                    }
                     try {
                       const url = new URL(window.location.href);
                       if (next === 'All') url.searchParams.delete('source');
@@ -8695,6 +9053,94 @@ export default function LeadsView({
                   {count99AcresLeads}
                 </span>
                 {(selectedSourceFilter.toLowerCase().includes('99') || selectedSourceFilter === '99acres') && (
+                  <span className="text-[9px] bg-white/25 px-1 py-0.2 rounded-sm uppercase tracking-wider font-sans font-black">
+                    ACTIVE
+                  </span>
+                )}
+              </button>
+
+              {/* 🌐 Meta Leads Direct Filter Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSourceFilter(prev => {
+                    const isMeta = prev === 'meta';
+                    const next = isMeta ? 'All' : 'meta';
+                    try {
+                      const url = new URL(window.location.href);
+                      if (next === 'All') url.searchParams.delete('source');
+                      else url.searchParams.set('source', 'meta');
+                      window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+                    } catch (e) {}
+                    return next;
+                  });
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs shrink-0 ${
+                  selectedSourceFilter === 'meta'
+                    ? 'bg-[#0866FF] text-white ring-2 ring-blue-300 shadow-md'
+                    : 'bg-blue-50/80 dark:bg-blue-950/30 hover:bg-blue-100 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-800'
+                }`}
+                title={
+                  selectedSourceFilter === 'meta'
+                    ? "Currently showing only Meta leads. Click to show all leads"
+                    : "Click to filter and view only Meta Ads leads"
+                }
+              >
+                <span>🌐</span>
+                <span>Meta Leads</span>
+                <span className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                  selectedSourceFilter === 'meta'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-blue-200/80 dark:bg-blue-900 text-blue-900 dark:text-blue-100'
+                }`}>
+                  {countMetaLeads}
+                </span>
+                {selectedSourceFilter === 'meta' && (
+                  <span className="text-[9px] bg-white/25 px-1 py-0.2 rounded-sm uppercase tracking-wider font-sans font-black">
+                    ACTIVE
+                  </span>
+                )}
+              </button>
+
+              {/* ✍️ Custom Added Leads Filter Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSourceFilter(prev => {
+                    const isCustom = prev === 'custom';
+                    const next = isCustom ? 'All' : 'custom';
+                    try {
+                      const url = new URL(window.location.href);
+                      if (next === 'All') url.searchParams.delete('source');
+                      else url.searchParams.set('source', 'custom');
+                      window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+                    } catch (e) {}
+                    return next;
+                  });
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs shrink-0 ${
+                  selectedSourceFilter === 'custom'
+                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 shadow-md'
+                    : 'bg-emerald-50/80 dark:bg-emerald-950/30 hover:bg-emerald-100 text-emerald-900 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+                }`}
+                title={
+                  selectedSourceFilter === 'custom'
+                    ? "Currently showing only Custom Added leads. Click to show all leads"
+                    : "Click to filter and view only Custom Added leads (Walk-in, Referral, Direct, etc.)"
+                }
+              >
+                <span>✍️</span>
+                <span>Custom Leads</span>
+                <span className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                  selectedSourceFilter === 'custom'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-emerald-200/80 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100'
+                }`}>
+                  {countCustomLeads}
+                </span>
+                {selectedSourceFilter === 'custom' && (
                   <span className="text-[9px] bg-white/25 px-1 py-0.2 rounded-sm uppercase tracking-wider font-sans font-black">
                     ACTIVE
                   </span>
@@ -8874,8 +9320,10 @@ export default function LeadsView({
                   title="Filter leads by acquisition source / portal"
                 >
                   <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">All Sources ({sourceList.length})</option>
-                  <option value="99acres" className="bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 font-black">🌐 99acres ({count99AcresLeads})</option>
-                  {sourceList.filter(s => s !== '99acres').map(s => (
+                  <option value="99acres" className="bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 font-black">🏢 99acres ({count99AcresLeads})</option>
+                  <option value="meta" className="bg-white dark:bg-slate-800 text-[#0866FF] font-black">🌐 Meta Leads ({countMetaLeads})</option>
+                  <option value="custom" className="bg-white dark:bg-slate-800 text-emerald-600 font-black">✍️ Custom Added ({countCustomLeads})</option>
+                  {sourceList.filter(s => s !== '99acres' && s !== 'Meta Ads' && s !== 'Facebook Leads').map(s => (
                     <option key={`exp_src_${s}`} value={s} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">
                       {s}
                     </option>
@@ -9694,7 +10142,7 @@ export default function LeadsView({
                       </div>
                     </th>
                     <th className="px-2 py-3 w-[70px] min-w-[65px]">REQ</th>
-                    <th className="px-2.5 py-3 w-[120px] min-w-[100px]">TAGS</th>
+                    <th className="px-2.5 py-3 w-[120px] min-w-[100px]">SOURCE</th>
                     <th className="px-2.5 py-3 text-right w-[115px] sticky right-0 bg-slate-50 dark:bg-slate-800 shadow-[-4px_0_6px_rgba(0,0,0,0.06)] z-10">ACTIONS</th>
                   </tr>
                 </thead>
@@ -9835,7 +10283,9 @@ export default function LeadsView({
                               const isPhoneDuplicate = duplicateMaps.dupPhoneLeadIds.has(lead.id);
                               const isNameDuplicate = duplicateMaps.dupNameLeadIds.has(lead.id);
                               const isAnyDuplicate = isExactNameAndPhoneDuplicate || isPhoneDuplicate || isNameDuplicate;
-                              const is99Acres = (lead.source && lead.source.toLowerCase().includes('99acres')) || (lead.campaign && lead.campaign.toLowerCase().includes('99acres'));
+                              const is99Acres = is99Lead(lead);
+                              const isMeta = !is99Acres && isMetaLead(lead);
+                              const isCustomAdded = !is99Acres && !isMeta;
                               const isHot = lead.subStatus === 'Hot' || (lead as any).score > 80 || lead.priority === 'High';
 
                               return (
@@ -9850,11 +10300,21 @@ export default function LeadsView({
                                     </span>
                                   </div>
 
-                                  {(is99Acres || isHot || isAnyDuplicate) && (
+                                  {(is99Acres || isMeta || isCustomAdded || isHot || isAnyDuplicate) && (
                                     <div className="flex items-center gap-1 flex-wrap">
                                       {is99Acres && (
-                                        <span className="px-2 py-0.5 bg-blue-600 text-white rounded font-black text-[9.5px] border border-blue-500 inline-flex items-center gap-1 shadow-2xs shrink-0">
+                                        <span className="px-2 py-0.5 bg-blue-600 text-white rounded font-black text-[9.5px] border border-blue-500 inline-flex items-center gap-1 shadow-2xs shrink-0" title="Acquired via 99acres Portal Direct Integration">
                                           🏢 99ACRES LEAD
+                                        </span>
+                                      )}
+                                      {isMeta && (
+                                        <span className="px-2 py-0.5 bg-[#0866FF] text-white rounded font-black text-[9.5px] border border-blue-600 inline-flex items-center gap-1 shadow-2xs shrink-0" title="Acquired via Meta Ads (Facebook / Instagram)">
+                                          🌐 META LEAD
+                                        </span>
+                                      )}
+                                      {isCustomAdded && (
+                                        <span className="px-2 py-0.5 bg-emerald-600 text-white rounded font-black text-[9.5px] border border-emerald-500 inline-flex items-center gap-1 shadow-2xs shrink-0" title={`Custom added lead (${lead.source || 'Manual Entry'})`}>
+                                          ✍️ CUSTOM ADDED
                                         </span>
                                       )}
                                       {isHot && (
@@ -9981,7 +10441,7 @@ export default function LeadsView({
                                         title={`Re-enquiry received (${lead.reEnquiryCount || 1}x)${lead.lastReEnquiredProject ? ` for ${lead.lastReEnquiredProject}` : ''}`}
                                       >
                                         <Zap className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                                        <span>Re-Enquired</span>
+                                        <span>Re-Enquired{lead.lastReEnquiredProject ? ` · ${lead.lastReEnquiredProject}` : ''}</span>
                                       </span>
                                     )}
                                   </div>
@@ -10019,55 +10479,47 @@ export default function LeadsView({
                             onPointerDown={(e) => e.stopPropagation()}
                           >
                             <div className="space-y-1">
-                              <select
-                                value={getStageSelectValue(lead, pipelineStages)}
-                                onChange={(e) => {
-                                  e.stopPropagation();
-                                  const newStatus = e.target.value as LeadStatus;
-
-                                  if (newStatus === 'Unqualified' || newStatus === 'Lost' || (newStatus as string) === 'Not Interested') {
-                                    handleOpenUnqualifiedModal(lead, newStatus);
-                                    return;
-                                  }
-
-                                  if (newStatus === 'Follow-up' || (newStatus as string) === 'Follow up' || (newStatus as string) === 'Followup' || (newStatus as string) === 'Followup Scheduled' || (newStatus as string) === 'Schedule Follow-up') {
-                                    handleOpenFollowUpModal(lead, 'Call');
-                                    return;
-                                  }
-
-                                  if (newStatus === 'Visit Scheduled' || (newStatus as string) === 'Visit Schedule' || (newStatus as string) === 'Site Visit Scheduled') {
-                                    handleOpenFollowUpModal(lead, 'Site Visit');
-                                    return;
-                                  }
-
-                                  if (newStatus === 'Revisit' || (newStatus as string) === 'Revisit based') {
-                                    handleOpenSiteVisitDoneModal(lead, currentUser.id, undefined, undefined, 'Revisit based');
-                                    return;
-                                  }
-
-                                  handleQuickStatusChange(lead, newStatus);
-                                }}
-                                className="text-xs font-bold rounded-lg px-2 py-1 border transition-all cursor-pointer appearance-none bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600"
-                              >
-                                {pipelineStages.map(st => (
-                                  <option key={st.id || st.name} value={st.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                    {st.name}
-                                  </option>
-                                ))}
-                                {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                                  <option value="Follow-up" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                    Follow-up
-                                  </option>
-                                )}
-                                {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
-                                  <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                    Revisit
-                                  </option>
-                                )}
-                                <option value="Schedule Follow-up" className="bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 font-bold">
-                                  ⏰ Record / Schedule Follow-up...
-                                </option>
-                              </select>
+                              {(() => {
+                                const rowStageVal = getStageSelectValue(lead, pipelineStages);
+                                return (
+                                  <select
+                                    value={rowStageVal}
+                                    onChange={(e) => {
+                                      e.stopPropagation();
+                                      const newStatus = e.target.value as LeadStatus;
+                                      handleQuickStatusChange(lead, newStatus);
+                                    }}
+                                    className="text-xs font-bold rounded-lg px-2 py-1 border transition-all cursor-pointer appearance-none bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600"
+                                  >
+                                    {pipelineStages.map(st => (
+                                      <option key={st.id || st.name} value={st.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                        {st.name}
+                                      </option>
+                                    ))}
+                                    {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
+                                      <option value="Follow-up" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                        Follow-up
+                                      </option>
+                                    )}
+                                    {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                                      <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                        Revisit
+                                      </option>
+                                    )}
+                                    {rowStageVal &&
+                                      !pipelineStages.some(st => st.name.trim().toLowerCase() === rowStageVal.trim().toLowerCase()) &&
+                                      !(rowStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
+                                      !(rowStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
+                                      <option value={rowStageVal} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                        {rowStageVal}
+                                      </option>
+                                    )}
+                                    <option value="Schedule Follow-up" className="bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 font-bold">
+                                      ⏰ Record / Schedule Follow-up...
+                                    </option>
+                                  </select>
+                                );
+                              })()}
                               {isNewLead(lead) && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[9.5px] border border-blue-200 dark:border-blue-800">
                                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
@@ -10125,9 +10577,11 @@ export default function LeadsView({
                           <td className="px-2.5 py-3 w-[130px]">
                             <div>
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className={`block font-medium ${timeInfo.isToday ? 'text-indigo-600 dark:text-indigo-400 font-bold' : timeInfo.isYesterday ? 'text-blue-700 dark:text-blue-300 font-bold' : 'text-slate-800 dark:text-slate-200'}`}>
-                                  {timeInfo.date}
-                                </span>
+                                {!timeInfo.isToday && !timeInfo.isYesterday && (
+                                  <span className="block font-medium text-slate-800 dark:text-slate-200">
+                                    {timeInfo.date}
+                                  </span>
+                                )}
                                 {timeInfo.isToday && (
                                   <span className="px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 rounded text-[9px] font-black uppercase tracking-wider">
                                     ⚡ Today
@@ -10186,15 +10640,19 @@ export default function LeadsView({
                             {lead.propertyType || '-'}
                           </td>
 
-                          {/* Column 6: TAGS / SOURCE */}
+                          {/* Column 6: SOURCE */}
                           <td className="px-2.5 py-3 w-[120px] min-w-[100px] text-[11px] font-bold">
-                            {((lead.source && lead.source.toLowerCase().includes('99acres')) || (lead.campaign && lead.campaign.toLowerCase().includes('99acres'))) ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-black text-[10px] shadow-2xs">
+                            {is99Lead(lead) ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-black text-[10px] shadow-2xs whitespace-nowrap">
                                 <span>🏢</span> 99acres
                               </span>
+                            ) : isMetaLead(lead) ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-[#0866FF] dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
+                                <span>🌐</span> {formatLeadSourceDisplay(lead.source) || 'Meta Ads'}
+                              </span>
                             ) : (
-                              <span className="text-slate-700 dark:text-slate-300 font-bold truncate block" title={[`${lead.source} campaign`, lead.campaign, `${lead.projectInterested} lead`, 'housing'].filter(Boolean).join(', ')}>
-                                {[`${lead.source} campaign`, lead.campaign, `${lead.projectInterested} lead`, 'housing'].filter(Boolean).join(', ')}
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
+                                <span>✍️</span> {formatLeadSourceDisplay(lead.source) || lead.source || 'Custom'}
                               </span>
                             )}
                           </td>
@@ -10213,16 +10671,40 @@ export default function LeadsView({
                                 }
                                 const activeFup = detectActiveScheduledFollowUp(lead);
                                 if (activeFup.isScheduled) {
+                                  const activeIsVisit = activeFup.type.toLowerCase().includes('visit');
                                   return (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenFollowUpModal(lead, activeFup.type || 'Call')}
-                                      className="px-2.5 py-1 text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-3xs"
-                                      title={`Follow-up already scheduled on ${activeFup.dateTime}. Click to view, complete or cancel.`}
-                                    >
-                                      <Clock className="w-3 h-3 text-amber-600" />
-                                      <span>Scheduled</span>
-                                    </button>
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenFollowUpModal(lead, activeFup.type || 'Call')}
+                                        className="px-2.5 py-1 text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-3xs"
+                                        title={`Follow-up already scheduled on ${activeFup.dateTime}. Click to view, complete or cancel.`}
+                                      >
+                                        <Clock className="w-3 h-3 text-amber-600" />
+                                        <span>Scheduled</span>
+                                      </button>
+                                      {!activeIsVisit ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenFollowUpModal(lead, 'Site Visit')}
+                                          className="px-2.5 py-1 text-[10px] font-bold bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-950/80 text-purple-700 dark:text-purple-300 border border-purple-200/90 dark:border-purple-800 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-3xs"
+                                          title="Schedule Site Visit"
+                                        >
+                                          <Building2 className="w-3 h-3" />
+                                          Site Visit
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenFollowUpModal(lead, 'Call')}
+                                          className="px-2.5 py-1 text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200/90 dark:border-blue-800 rounded-lg transition-colors cursor-pointer flex items-center gap-1 shadow-3xs"
+                                          title="Add Follow-up"
+                                        >
+                                          <Plus className="w-3 h-3" />
+                                          Follow-up
+                                        </button>
+                                      )}
+                                    </>
                                   );
                                 }
                                 return (
@@ -10352,8 +10834,16 @@ export default function LeadsView({
                 return (
                   <div
                     key={lead.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleOpenDrawer(lead)}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-2xs space-y-3 cursor-pointer hover:border-emerald-400 active:scale-[0.99] transition-all"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleOpenDrawer(lead);
+                      }
+                    }}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-2xs space-y-3 cursor-pointer touch-manipulation hover:border-emerald-400 active:scale-[0.99] transition-all"
                   >
                     {/* Top Row: Name, ID, Stage Badge */}
                     <div className="flex items-start justify-between gap-2">
@@ -10908,10 +11398,12 @@ export default function LeadsView({
                     {/* Assigned Executive Transfer Control */}
                     <div className="flex items-center gap-2 mt-2 flex-wrap">
                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Assigned To:</span>
-                      <select
+                      <SearchableSelect
+                        label="Employee"
+                        showAllOption={false}
+                        placeholder="Search employee..."
                         value={selectedLead.assignedStaffId || ''}
-                        onChange={(e) => {
-                          const newStaffId = e.target.value;
+                        onChange={(newStaffId) => {
                           if (newStaffId === 'ROUTE_AUTO_ASSIGN') {
                             const routed = applyAutomaticLeadRouting(selectedLead);
                             if (routed.assignedStaffId !== selectedLead.assignedStaffId || routed.assignedTo !== selectedLead.assignedTo) {
@@ -10932,7 +11424,7 @@ export default function LeadsView({
                             targetStaffObj.id === 'emp_9' ||
                             isNeetuOrNitu(targetName)
                           );
-                          if (targetStaffObj && selectedLead) {
+                          if ((targetStaffObj || isUnassigning) && selectedLead) {
                             const nowStr = formatDate(new Date());
                             const transferLog: LeadLog = {
                               id: `log_transfer_${Date.now()}`,
@@ -10942,7 +11434,7 @@ export default function LeadsView({
                               action: isUnassigning ? 'Lead Unassigned' : 'Single Lead Transferred',
                               details: isUnassigning
                                 ? `Lead unassigned by ${currentUser.name}`
-                                : `Lead transferred to ${targetName} (${targetStaffObj.role} - ${targetStaffObj.location || 'HQ'})`
+                                : `Lead transferred to ${targetName} (${targetStaffObj?.role} - ${targetStaffObj?.location || 'HQ'})`
                             };
                             const updatedLead: Lead = {
                               ...selectedLead,
@@ -10959,19 +11451,20 @@ export default function LeadsView({
                             setSelectedLead(updatedLead);
                           }
                         }}
-                        className="text-[11px] font-bold bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 rounded-lg px-2 py-0.5 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                        title="Transfer single lead to team executive"
-                      >
-                        <option value="" disabled>Transfer Lead...</option>
-                        <option value="ROUTE_AUTO_ASSIGN">⚡ Transfer via Active Route Rules</option>
-                        {allStaff
-                          .filter(s => !isAdminStaff(s) && (currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (s.location && currentUser.location && s.location.toLowerCase() === currentUser.location.toLowerCase())))
-                          .map(s => (
-                            <option key={s.id} value={s.id}>
-                              {s.name} ({s.role.split(' ')[0]})
-                            </option>
-                          ))}
-                      </select>
+                        className="flex-1 min-w-[180px]"
+                        buttonClassName="w-full justify-between bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800 text-[11px] font-bold py-1 px-2"
+                        options={[
+                          { id: 'unassigned', label: 'Unassigned' },
+                          { id: 'ROUTE_AUTO_ASSIGN', label: '⚡ Transfer via Active Route Rules' },
+                          ...allStaff
+                            .filter(s => !isAdminStaff(s) && (currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (s.location && currentUser.location && s.location.toLowerCase() === currentUser.location.toLowerCase())))
+                            .map(s => ({
+                              id: s.id,
+                              label: `${s.name} (${s.location || s.role.split(' ')[0]})`,
+                              sub: s.designation || s.role
+                            }))
+                        ]}
+                      />
                     </div>
 
                     {/* Duplicate Record Notice */}
@@ -11016,18 +11509,23 @@ export default function LeadsView({
                     <div className="flex items-center gap-2 mt-2">
                       {/* Status Pill */}
                       <div className="relative">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActivePriorityMenuLeadId(null);
-                            setActiveStatusMenuLeadId(activeStatusMenuLeadId === `drawer_${selectedLead.id}` ? null : `drawer_${selectedLead.id}`);
-                          }}
-                          className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition-all hover:scale-105 flex items-center gap-1 cursor-pointer border shadow-2xs ${statusStylesMap[migrateLeadStage(selectedLead.status)] || 'bg-slate-100 text-slate-700'}`}
-                          title="Click to change status"
-                        >
-                          <span>{migrateLeadStage(selectedLead.status)}</span>
-                          <ChevronDown className="w-3 h-3 opacity-60" />
-                        </button>
+                        {(() => {
+                          const drawerStage = getStageSelectValue(selectedLead, pipelineStages);
+                          return (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActivePriorityMenuLeadId(null);
+                                setActiveStatusMenuLeadId(activeStatusMenuLeadId === `drawer_${selectedLead.id}` ? null : `drawer_${selectedLead.id}`);
+                              }}
+                              className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition-all hover:scale-105 flex items-center gap-1 cursor-pointer border shadow-2xs ${statusStylesMap[drawerStage] || 'bg-slate-100 text-slate-700 border-slate-200'}`}
+                              title="Click to change status"
+                            >
+                              <span>{drawerStage}</span>
+                              <ChevronDown className="w-3 h-3 opacity-60" />
+                            </button>
+                          );
+                        })()}
 
                         {/* Status Popover Menu */}
                         {activeStatusMenuLeadId === `drawer_${selectedLead.id}` && (
@@ -11038,19 +11536,23 @@ export default function LeadsView({
                             <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 mb-1">
                               Update Lead Status
                             </div>
-                            {quickStatusOptions.map((opt) => (
-                              <button
-                                key={opt.id}
-                                onClick={() => handleQuickStatusChange(selectedLead, opt.id)}
-                                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg transition-colors flex items-center justify-between cursor-pointer ${selectedLead.status === opt.id
-                                  ? 'bg-emerald-50 text-emerald-800 font-bold'
-                                  : 'text-slate-700 hover:bg-slate-100 font-semibold'
-                                  }`}
-                              >
-                                <span>{opt.label}</span>
-                                {selectedLead.status === opt.id && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                              </button>
-                            ))}
+                            {pipelineStages.map((st) => {
+                              const currentStageVal = getStageSelectValue(selectedLead, pipelineStages);
+                              const isCurrent = currentStageVal.toLowerCase() === st.name.toLowerCase();
+                              return (
+                                <button
+                                  key={st.id || st.name}
+                                  onClick={() => handleQuickStatusChange(selectedLead, st.name as LeadStatus)}
+                                  className={`w-full text-left px-2.5 py-1.5 text-xs rounded-lg transition-colors flex items-center justify-between cursor-pointer ${isCurrent
+                                    ? 'bg-emerald-50 text-emerald-800 font-bold'
+                                    : 'text-slate-700 hover:bg-slate-100 font-semibold'
+                                    }`}
+                                >
+                                  <span>Mark as {st.name}</span>
+                                  {isCurrent && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -11557,23 +12059,25 @@ export default function LeadsView({
 
       {/* Add Lead Form Modal */}
       {isAddModalOpen && (
-        <div data-modal="true" className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="flex justify-between items-center mb-5 pb-3 border-b border-slate-200">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Plus className="w-5 h-5 text-emerald-600" />
+        <div data-modal="true" className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex justify-between items-center px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-200 shrink-0 bg-white">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                <Plus className="w-5 h-5 text-emerald-600 shrink-0" />
                 Register New Real Estate Lead
               </h3>
               <button
+                type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1 rounded-md text-slate-400 hover:text-slate-800"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <form onSubmit={handleAddSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs">
+              <div className="flex-1 overflow-y-auto mobile-scroll-smooth px-4 py-4 sm:px-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Lead Name *</label>
                   <input
@@ -11727,10 +12231,10 @@ export default function LeadsView({
                   </select>
                 </div>
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                     <label className="block text-slate-700 font-bold">Assign To Executive *</label>
                     {newLeadForm.assignedStaffId === currentUser?.id && (
-                      <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 shrink-0">
                         ✓ Assigned to Self
                       </span>
                     )}
@@ -11792,18 +12296,22 @@ export default function LeadsView({
                   className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none resize-none"
                 />
               </div>
+              </div>
 
-              <div className="flex gap-2 justify-end pt-3 border-t border-slate-200">
+              <div
+                className="shrink-0 flex items-center justify-end gap-2 px-4 py-3 sm:px-6 sm:py-4 border-t border-slate-200 bg-white"
+                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}
+              >
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-slate-500 hover:text-slate-800 rounded-lg bg-slate-100 hover:bg-slate-200"
+                  className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 text-slate-600 hover:text-slate-800 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-md shadow-emerald-600/10 cursor-pointer"
+                  className="flex-1 sm:flex-none px-5 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-lg font-bold shadow-md shadow-emerald-600/10 cursor-pointer"
                 >
                   Save Lead
                 </button>
@@ -11970,41 +12478,43 @@ export default function LeadsView({
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Status Stage</label>
-                  <select
-                    value={getStageSelectValue(editLeadForm, pipelineStages)}
-                    onChange={(e) => {
-                      const val = e.target.value as LeadStatus;
-                      setEditLeadForm({ ...editLeadForm, status: val, stage: val });
-                      if (val === 'Unqualified' || val === 'Lost' || (val as string) === 'Not Interested') {
-                        handleOpenUnqualifiedModal(editLeadForm, val);
-                      } else if (val === 'Follow-up' || (val as string) === 'Follow up' || (val as string) === 'Followup' || (val as string) === 'Followup Scheduled' || (val as string) === 'Schedule Follow-up') {
-                        handleOpenFollowUpModal(editLeadForm, 'Call');
-                      } else if (val === 'Visit Scheduled' || (val as string) === 'Visit Schedule' || (val as string) === 'Site Visit Scheduled') {
-                        handleOpenFollowUpModal(editLeadForm, 'Site Visit');
-                      } else if (val === 'Revisit' || (val as string) === 'Revisit based') {
-                        handleOpenSiteVisitDoneModal(editLeadForm, currentUser.id, undefined, undefined, 'Revisit based');
-                      } else {
-                        handleQuickStatusChange(editLeadForm, val);
-                      }
-                    }}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                  >
-                    {pipelineStages.map(st => (
-                      <option key={st.id || st.name} value={st.name}>
-                        {st.name}
-                      </option>
-                    ))}
-                    {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                      <option value="Follow-up">
-                        Follow-up
-                      </option>
-                    )}
-                    {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
-                      <option value="Revisit">
-                        Revisit
-                      </option>
-                    )}
-                  </select>
+                  {(() => {
+                    const editStageVal = getStageSelectValue(editLeadForm, pipelineStages);
+                    return (
+                      <select
+                        value={editStageVal}
+                        onChange={(e) => {
+                          const val = e.target.value as LeadStatus;
+                          handleQuickStatusChange(editLeadForm, val);
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                      >
+                        {pipelineStages.map(st => (
+                          <option key={st.id || st.name} value={st.name}>
+                            {st.name}
+                          </option>
+                        ))}
+                        {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
+                          <option value="Follow-up">
+                            Follow-up
+                          </option>
+                        )}
+                        {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                          <option value="Revisit">
+                            Revisit
+                          </option>
+                        )}
+                        {editStageVal &&
+                          !pipelineStages.some(st => st.name.trim().toLowerCase() === editStageVal.trim().toLowerCase()) &&
+                          !(editStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
+                          !(editStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
+                          <option value={editStageVal}>
+                            {editStageVal}
+                          </option>
+                        )}
+                      </select>
+                    );
+                  })()}
                 </div>
                 {editLeadForm.status === 'Opportunity' && (
                   <div>
@@ -12158,11 +12668,11 @@ export default function LeadsView({
           </div>
         </div>
       )}
-      {isFollowUpModalOpen && followUpLead && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200 font-sans">
+      {isFollowUpModalOpen && followUpLead && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-200 font-sans">
           <form
             onSubmit={handleSaveFollowUp}
-            className="bg-white w-full max-w-lg md:max-w-xl h-full shadow-2xl flex flex-col justify-between border-l border-slate-200 animate-in slide-in-from-right duration-300"
+            className="bg-white w-full max-w-lg md:max-w-xl h-[100dvh] max-h-[100dvh] shadow-2xl flex flex-col justify-between border-l border-slate-200 animate-in slide-in-from-right duration-300"
           >
             {/* Drawer Header */}
             <div className="shrink-0 bg-slate-900 text-white p-5 px-6 flex justify-between items-center border-b border-slate-800">
@@ -12204,10 +12714,11 @@ export default function LeadsView({
             {/* Drawer Scrollable Body Content */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6 text-xs font-medium bg-slate-50/50">
 
-              {/* Active Follow-up Warning Banner if already scheduled */}
+              {/* Active Follow-up Warning Banner if already scheduled for same category */}
               {(() => {
                 const existingActive = detectActiveScheduledFollowUp(followUpLead);
-                if (existingActive.isScheduled) {
+                const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
+                if (sameCategoryActive) {
                   return (
                     <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
                       <div className="flex items-center gap-2 text-slate-800 font-bold text-xs uppercase tracking-wider">
@@ -12436,13 +12947,14 @@ export default function LeadsView({
                 {/* Agenda / Notes */}
                 <div className="space-y-1.5">
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                    AGENDA / FOLLOWUP NOTES
+                    AGENDA / FOLLOWUP NOTES <span className="text-rose-600">*</span>
                   </label>
                   <textarea
                     rows={4}
+                    required
                     value={followUpNotes}
                     onChange={(e) => setFollowUpNotes(e.target.value)}
-                    placeholder="Enter discussion notes, call objective, or specific lead requirement details..."
+                    placeholder="Compulsory: Enter discussion notes, call objective, or specific lead requirement details..."
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-800 font-medium focus:border-[#6b52d1] focus:outline-none resize-none text-xs"
                   />
                 </div>
@@ -12485,26 +12997,28 @@ export default function LeadsView({
               </button>
               {(() => {
                 const existingActive = detectActiveScheduledFollowUp(followUpLead);
+                const sameCategoryActive = existingActive.isScheduled && (existingActive.type.toLowerCase().includes('visit') === (followUpType === 'Site Visit'));
                 return (
                   <button
                     type="submit"
-                    disabled={existingActive.isScheduled}
-                    title={existingActive.isScheduled ? 'Complete or cancel the existing follow-up before scheduling a new one' : undefined}
+                    disabled={sameCategoryActive}
+                    title={sameCategoryActive ? 'Complete or cancel the existing scheduled item before adding a new one' : undefined}
                     className={`px-6 py-2.5 rounded-xl font-extrabold text-xs shadow-md transition-all flex items-center gap-1.5 ${
-                      existingActive.isScheduled
+                      sameCategoryActive
                         ? 'bg-slate-300 text-slate-500 cursor-not-allowed border border-slate-300'
                         : 'bg-[#6b52d1] hover:bg-[#583fc0] text-white cursor-pointer'
                     }`}
                   >
                     <Check className="w-4 h-4" />
-                    {existingActive.isScheduled ? 'Follow-up Already Scheduled' : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
+                    {sameCategoryActive ? (followUpType === 'Site Visit' ? 'Site Visit Already Scheduled' : 'Follow-up Already Scheduled') : (followUpType === 'Site Visit' ? 'Schedule Site Visit' : 'Schedule Followup')}
                   </button>
                 );
               })()}
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
 
 
@@ -12522,7 +13036,7 @@ export default function LeadsView({
                   </span>
                 </div>
                 <h3 className="text-base font-black text-slate-900 mt-1">
-                  Specify Reason for Lead Drop / Unqualification
+                  {isDealCancelStage(unqualifiedTargetStage) ? 'Specify Reason for Deal Cancellation' : 'Specify Reason for Lead Drop / Unqualification'}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
                   Lead: <strong className="text-slate-800">{unqualifiedTargetLead.name}</strong> ({unqualifiedTargetLead.phone})
@@ -12681,679 +13195,14 @@ export default function LeadsView({
       />
 
       {/* Site Visit Feedback & Action Toast Banner */}
-      {siteVisitToast && (
-        <div className="fixed bottom-6 right-6 z-[99999] animate-in slide-in-from-bottom-5 fade-in duration-200">
-          <div className={`flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold max-w-md ${
-            siteVisitToast.type === 'error'
-              ? 'bg-rose-950 text-rose-100 border-rose-500/50 shadow-rose-950/40'
-              : 'bg-slate-900 text-white border-purple-500/50 shadow-purple-950/40'
-          }`}>
-            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              siteVisitToast.type === 'error' ? 'bg-rose-400 animate-ping' : 'bg-emerald-400'
-            }`} />
-            <span className="flex-1">{siteVisitToast.message}</span>
-            <button
-              type="button"
-              onClick={() => setSiteVisitToast(null)}
-              className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      {renderSiteVisitToast()}
 
       {/* Call Details & Stage Notes Modal (Universal across Leads views) */}
       {renderStageNotesModal()}
 
       {/* Booked / Deal Closed Project & Agreement Value Modal */}
-      {isBookingModalOpen && bookingTargetLead && (
-        <div className="fixed inset-0 z-[9999] bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl space-y-4 font-sans animate-in zoom-in-95 duration-150">
+      {renderBookingDetailsModal()}
 
-            {/* Modal Header */}
-            <div className="flex justify-between items-center p-6 pb-4 border-b border-slate-100 shrink-0">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px] uppercase flex items-center gap-1">
-                    🎉 Stage: {bookingTargetStage || 'Booked'}
-                  </span>
-                </div>
-                <h3 className="text-lg font-black text-slate-900 mt-1 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-emerald-600" />
-                  Manual Property Booking & Agreement Details
-                </h3>
-                <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  Confirm project, property specs, pricing, and buyer information.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBookingModalOpen(false);
-                  setBookingTargetLead(null);
-                }}
-                className="p-2 text-slate-400 hover:text-slate-800 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveBookingDetails} className="flex-1 overflow-y-auto px-6 space-y-5 text-xs pb-4">
-
-              {/* STAGE SELECTION: TENTATIVE CONFIRM VS CONFIRMED BOOKING */}
-              <div className="bg-gradient-to-r from-amber-50 via-purple-50 to-emerald-50 p-4 rounded-2xl border-2 border-amber-300 shadow-2xs space-y-2">
-                <label className="block text-[11px] font-black text-slate-800 uppercase tracking-widest flex items-center justify-between">
-                  <span>🎯 SELECT BOOKING CONFIRMATION STAGE <span className="text-rose-500">*</span></span>
-                  <span className="text-[10px] text-slate-500 font-bold font-mono">Executive Stage Selection</span>
-                </label>
-                
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setBookingConfirmationStage('Tentative')}
-                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
-                      bookingConfirmationStage === 'Tentative'
-                        ? 'bg-amber-500 text-white border-amber-600 shadow-md font-extrabold scale-[1.01]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
-                    }`}
-                  >
-                    <div>
-                      <p className="text-xs font-black flex items-center gap-1.5">
-                        🟡 Tentative Confirm
-                      </p>
-                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Tentative' ? 'text-amber-100 font-medium' : 'text-slate-500'}`}>
-                        Token Amount Paid / Pending Final Deal
-                      </p>
-                    </div>
-                    {bookingConfirmationStage === 'Tentative' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setBookingConfirmationStage('Confirmed')}
-                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
-                      bookingConfirmationStage === 'Confirmed'
-                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-md font-extrabold scale-[1.01]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
-                    }`}
-                  >
-                    <div>
-                      <p className="text-xs font-black flex items-center gap-1.5">
-                        🟢 Confirmed Booking
-                      </p>
-                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Confirmed' ? 'text-emerald-100 font-medium' : 'text-slate-500'}`}>
-                        Deal Closed & Agreement Initiated
-                      </p>
-                    </div>
-                    {bookingConfirmationStage === 'Confirmed' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* BOOKING CONDUCTED TOGGLE & TIMESTAMP NOTICE */}
-              <div className="bg-emerald-50/90 p-3.5 rounded-2xl border-2 border-emerald-300 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-emerald-950">Booking Conducted</span>
-                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 font-mono">
-                        Live Record Timestamp
-                      </span>
-                    </div>
-                    <p className="text-[10.5px] text-emerald-800 font-medium mt-0.5">
-                      Records execution date & time upon submission and marks this lead as <strong>Conducted</strong> in Bookings Details.
-                    </p>
-                  </div>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={isBookingConducted}
-                    onChange={(e) => setIsBookingConducted(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                </label>
-              </div>
-
-              {/* CANCEL & CLEAR ALL SCHEDULED FOLLOW-UPS & SITE VISITS CHECKBOX */}
-              <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-300 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-2xl bg-amber-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                    <CalendarOff className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-amber-950">Cancel All Scheduled Follow-ups & Site Visits</span>
-                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-mono">
-                        Auto-Clean
-                      </span>
-                    </div>
-                    <p className="text-[10.5px] text-amber-800 font-medium mt-0.5">
-                      Automatically cancel & clear all scheduled follow-up reminders and upcoming site visits for this client upon booking.
-                    </p>
-                  </div>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={cancelScheduledFollowupsAndVisits}
-                    onChange={(e) => setCancelScheduledFollowupsAndVisits(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
-                </label>
-              </div>
-
-              {/* SECTION 1: CUSTOMER CONTACT DETAILS */}
-              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
-                  👤 BUYER / CUSTOMER DETAILS
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CUSTOMER NAME <span className="text-emerald-600">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Full Buyer Name"
-                      value={bookingCustomerName}
-                      onChange={(e) => setBookingCustomerName(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      EMAIL ADDRESS <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="buyer@gmail.com"
-                      value={bookingCustomerEmail}
-                      onChange={(e) => setBookingCustomerEmail(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      PHONE NUMBER <span className="text-emerald-600">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="+91 9876543210"
-                      value={bookingCustomerPhone}
-                      onChange={(e) => setBookingCustomerPhone(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-mono font-bold focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 2: TELECALLER & SALES EXECUTIVE ATTRIBUTION */}
-              <div className="bg-gradient-to-r from-indigo-50 via-purple-50 to-slate-50 p-4 rounded-2xl border border-indigo-200 space-y-3 shadow-2xs">
-                <h4 className="text-[11px] font-black text-indigo-900 uppercase tracking-widest flex items-center gap-1.5">
-                  👥 TELECALLER & SALES EXECUTIVE ATTRIBUTION
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-widest mb-1">
-                      📞 TELECALLER / PRESALES EXECUTIVE <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
-                    </label>
-                    <SearchableStaffPicker
-                      value={bookingTelecallerStaffId}
-                      onChange={setBookingTelecallerStaffId}
-                      staffList={uniqueStaffList}
-                      placeholder="Search & select telecaller / presales..."
-                      icon={Phone}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-widest mb-1">
-                      🤝 SALES EXECUTIVE / CLOSER <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
-                    </label>
-                    <SearchableStaffPicker
-                      value={bookingSalesExecutiveStaffId}
-                      onChange={setBookingSalesExecutiveStaffId}
-                      staffList={uniqueStaffList}
-                      placeholder="Search & select sales executive / closer..."
-                      icon={Users}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 3: PROJECT & PROPERTY SPECIFICATIONS */}
-              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
-                  🏢 PROPERTY & BUILDING SPECIFICATIONS
-                </h4>
-
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                      BOOKED PROJECT <span className="text-emerald-600">*</span>
-                    </label>
-                    {isBranchHeadOrAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCustomProjectMode(!isCustomProjectMode);
-                          if (!isCustomProjectMode && !customProjectInput) {
-                            setCustomProjectInput(bookingProject || '');
-                          }
-                        }}
-                        className="text-[10px] font-extrabold text-emerald-600 hover:text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
-                      >
-                        {isCustomProjectMode ? '📋 Pick from Listed Projects' : '➕ Manually Type New Project'}
-                      </button>
-                    )}
-                  </div>
-
-                  {isCustomProjectMode ? (
-                    <div className="space-y-1 animate-in fade-in duration-150">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Type custom project name (e.g. Sunrise Residency - Tower B)..."
-                        value={customProjectInput}
-                        onChange={(e) => setCustomProjectInput(e.target.value)}
-                        className="w-full bg-emerald-50/70 border border-emerald-500 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                      />
-                      <p className="text-[10px] text-slate-400 font-medium">
-                        ✨ Manually entered projects will be automatically saved to your projects list.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="relative font-sans">
-                      <button
-                        type="button"
-                        onClick={() => setIsProjectPickerOpen(prev => !prev)}
-                        className="w-full bg-emerald-50/70 border border-emerald-500/60 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 cursor-pointer flex items-center justify-between gap-2 shadow-2xs hover:bg-emerald-100/50 transition-colors"
-                      >
-                        <span className="flex items-center gap-2 truncate">
-                          <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="truncate">{bookingProject || 'Select Listed Project...'}</span>
-                        </span>
-                        <ChevronDown className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${isProjectPickerOpen ? 'rotate-180' : ''}`} />
-                      </button>
-
-                      {isProjectPickerOpen && (
-                        <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 p-2 space-y-2 font-sans animate-in fade-in duration-150 flex flex-col">
-                          <div className="relative shrink-0">
-                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="text"
-                              autoFocus
-                              value={bookingProjectSearch}
-                              onChange={e => setBookingProjectSearch(e.target.value)}
-                              placeholder="Type to search property or project..."
-                              className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 font-semibold"
-                            />
-                          </div>
-
-                          <div className="overflow-y-auto space-y-1 max-h-60 pr-1 divide-y divide-slate-100">
-                            {isBranchHeadOrAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsCustomProjectMode(true);
-                                  setCustomProjectInput('');
-                                  setIsProjectPickerOpen(false);
-                                }}
-                                className="w-full text-left px-3 py-2 text-xs font-black text-emerald-700 hover:bg-emerald-50 rounded-xl flex items-center gap-2 cursor-pointer"
-                              >
-                                <span>➕ Add Custom / New Project...</span>
-                              </button>
-                            )}
-
-                            {customProjectsList.length > 0 && (
-                              <div className="pt-1">
-                                <span className="px-3 py-1 text-[9.5px] font-black uppercase text-indigo-600 tracking-wider block">⭐ Custom Added Projects</span>
-                                {customProjectsList
-                                  .filter(cp => !bookingProjectSearch || cp.toLowerCase().includes(bookingProjectSearch.toLowerCase()))
-                                  .map(cp => (
-                                    <button
-                                      key={cp}
-                                      type="button"
-                                      onClick={() => {
-                                        setBookingProject(cp);
-                                        setIsProjectPickerOpen(false);
-                                      }}
-                                      className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer ${bookingProject === cp ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-50 text-slate-700'}`}
-                                    >
-                                      <span>{cp}</span>
-                                      {bookingProject === cp && <Check className="w-3 h-3 text-emerald-600 stroke-[3]" />}
-                                    </button>
-                                  ))}
-                              </div>
-                            )}
-
-                            <div className="pt-1">
-                              <span className="px-3 py-1 text-[9.5px] font-black uppercase text-slate-400 tracking-wider block">🏢 Master Projects List</span>
-                              {MASTER_PROJECTS_LIST
-                                .filter(p => !bookingProjectSearch || p.toLowerCase().includes(bookingProjectSearch.toLowerCase()))
-                                .map(proj => (
-                                  <button
-                                    key={proj}
-                                    type="button"
-                                    onClick={() => {
-                                      setBookingProject(proj);
-                                      setIsProjectPickerOpen(false);
-                                    }}
-                                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer ${bookingProject === proj ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-50 text-slate-700 font-semibold'}`}
-                                  >
-                                    <span className="truncate">{proj}</span>
-                                    {bookingProject === proj && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[3]" />}
-                                  </button>
-                                ))}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      UNIT TYPE <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      required
-                      value={bookingUnitType}
-                      onChange={(e) => setBookingUnitType(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
-                    >
-                      <option value="Flat">Flat</option>
-                      <option value="Villa">Villa / Row House</option>
-                      <option value="Penthouse">Penthouse</option>
-                      <option value="Commercial Shop">Commercial Shop</option>
-                      <option value="Office Space">Office Space</option>
-                      <option value="Plot">Plot / Land</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CONFIG / TYPE <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      required
-                      value={bookingPropertyType}
-                      onChange={(e) => setBookingPropertyType(e.target.value as any)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
-                    >
-                      <option value="1 RK">1 RK</option>
-                      <option value="1 BHK">1 BHK</option>
-                      <option value="2 BHK">2 BHK</option>
-                      <option value="3 BHK">3 BHK</option>
-                      <option value="4 BHK+">4 BHK+</option>
-                      <option value="Shop">Shop / Commercial</option>
-                      <option value="Rent">Rent / Lease</option>
-                      <option value="Commercial">Commercial</option>
-                      <option value="Plot">Plot</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      BUILDING / TOWER NAME
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Tower A / Wing B"
-                      value={bookingBuildingName}
-                      onChange={(e) => setBookingBuildingName(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      FLOOR NO. & UNIT NO.
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        placeholder="Floor (e.g. 5th)"
-                        value={bookingFloorNumber}
-                        onChange={(e) => setBookingFloorNumber(e.target.value)}
-                        className="w-1/2 bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Flat No. 402"
-                        value={bookingUnitNumber}
-                        onChange={(e) => setBookingUnitNumber(e.target.value)}
-                        className="w-1/2 bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CARPET AREA (SQ. FT.)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 650 sqft"
-                      value={bookingCarpetArea}
-                      onChange={(e) => setBookingCarpetArea(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      SALEABLE / BUILT-UP AREA (SQ. FT.)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 950 sqft"
-                      value={bookingSaleableArea}
-                      onChange={(e) => setBookingSaleableArea(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 4: PRICING & FINANCIAL DEALS */}
-              <div className="bg-emerald-50/50 p-4 rounded-2xl border border-emerald-200/80 space-y-3">
-                <h4 className="text-[11px] font-black text-emerald-900 uppercase tracking-widest flex items-center gap-1.5">
-                  💰 PRICING & TOKEN AMOUNT
-                </h4>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
-                      BASIC PROPERTY COST
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. ₹ 40,00,000"
-                      value={bookingBasicCost}
-                      onChange={(e) => setBookingBasicCost(e.target.value)}
-                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-600 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      ALL-INCLUSIVE PACKAGE / STAMP DUTY INCLUDED?
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. All-Inclusive package with Stamp Duty & Registration"
-                      value={bookingAllInclusive}
-                      onChange={(e) => setBookingAllInclusive(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
-                      TOKEN AMOUNT RECEIVED <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. ₹ 1,00,000"
-                      value={bookingTokenAmount}
-                      onChange={(e) => setBookingTokenAmount(e.target.value)}
-                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-600 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
-                      BROKERAGE AMOUNT (₹) <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. ₹ 50,000 / 1,00,000"
-                      value={bookingBrokerageAmount}
-                      onChange={(e) => setBookingBrokerageAmount(e.target.value)}
-                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-emerald-950 font-bold focus:border-emerald-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                    SPECIAL OFFERS / DISCOUNTS APPLIED <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 50,000 Spot Booking Discount + Free Modular Kitchen (Optional)"
-                    value={bookingOffer}
-                    onChange={(e) => setBookingOffer(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* SECTION 5: SOURCE & ATTRIBUTION (OPTIONAL) */}
-              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">📢 MARKETING SOURCE & CHANNEL PARTNER</span>
-                  <span className="text-[9px] font-extrabold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-full">OPTIONAL</span>
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CAMPAIGN NAME
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Decent Skyrise Meta Ads"
-                      value={bookingCampaign}
-                      onChange={(e) => setBookingCampaign(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      LEAD SOURCE
-                    </label>
-                    <select
-                      value={bookingSource}
-                      onChange={(e) => setBookingSource(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
-                    >
-                      <option value="">Select Lead Source (Optional)...</option>
-                      {Array.from(new Set([...allLeadSourcesOptions, bookingSource])).filter(Boolean).map(src => (
-                        <option key={src} value={src}>
-                          📢 {src}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CHANNEL PARTNER / BROKER
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. KPM Real Estate Advisory"
-                      value={bookingChannelPartner}
-                      onChange={(e) => setBookingChannelPartner(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 6: REMARKS */}
-              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
-                  📝 BOOKING REMARKS & NOTES
-                </h4>
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 flex items-center justify-between">
-                    <span>BOOKING REMARKS / NOTES</span>
-                    <span className="text-[9px] font-extrabold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-full">OPTIONAL</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Booking token amount ₹ 1,00,000 received via HDFC Cheque... (Optional)"
-                    value={bookingNotes}
-                    onChange={(e) => setBookingNotes(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Modal Action Buttons */}
-              <div className="flex gap-2 justify-end pt-3 border-t border-slate-100 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsBookingModalOpen(false);
-                    setBookingTargetLead(null);
-                  }}
-                  className="px-4 py-2 text-slate-600 hover:text-slate-800 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingBooking || !bookingProject}
-                  className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-extrabold shadow-md shadow-emerald-600/20 cursor-pointer transition-all flex items-center gap-1.5 font-sans"
-                >
-                  {isSavingBooking ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      Saving Booking...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-4 h-4" />
-                      Confirm Property Booking & Save
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Branch Head Continuous Ringing Lead Transfer Modal */}
       {isRingingTransferModalOpen && ringingTargetLead && (
@@ -13900,6 +13749,667 @@ export default function LeadsView({
 
     </div>
   );
+
+  function renderBookingDetailsModal() {
+          if (!isBookingModalOpen || !bookingTargetLead) return null;
+          const modalNode = (
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl space-y-4 font-sans animate-in zoom-in-95 duration-150">
+
+            {/* Modal Header */}
+            <div className="flex justify-between items-center p-6 pb-4 border-b border-slate-100 shrink-0">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px] uppercase flex items-center gap-1">
+                    🎉 Stage: {bookingTargetStage || 'Booked'}
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-slate-900 mt-1 flex items-center gap-2">
+                  <Building2 className="w-5 h-5 text-emerald-600" />
+                  Manual Property Booking & Agreement Details
+                </h3>
+                <p className="text-xs text-slate-500 font-medium mt-0.5">
+                  Confirm project, property specs, pricing, and buyer information.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBookingModalOpen(false);
+                  setBookingTargetLead(null);
+                }}
+                className="p-2 text-slate-400 hover:text-slate-800 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBookingDetails} className="flex-1 overflow-y-auto px-6 space-y-5 text-xs pb-4">
+
+              {/* STAGE SELECTION: TENTATIVE CONFIRM VS CONFIRMED BOOKING */}
+              <div className="bg-gradient-to-r from-amber-50 via-purple-50 to-emerald-50 p-4 rounded-2xl border-2 border-amber-300 shadow-2xs space-y-2">
+                <label className="block text-[11px] font-black text-slate-800 uppercase tracking-widest flex items-center justify-between">
+                  <span>🎯 SELECT BOOKING CONFIRMATION STAGE <span className="text-rose-500">*</span></span>
+                  <span className="text-[10px] text-slate-500 font-bold font-mono">Executive Stage Selection</span>
+                </label>
+                
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBookingConfirmationStage('Tentative')}
+                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                      bookingConfirmationStage === 'Tentative'
+                        ? 'bg-amber-500 text-white border-amber-600 shadow-md font-extrabold scale-[1.01]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-black flex items-center gap-1.5">
+                        🟡 Tentative Confirm
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Tentative' ? 'text-amber-100 font-medium' : 'text-slate-500'}`}>
+                        Token Amount Paid / Pending Final Deal
+                      </p>
+                    </div>
+                    {bookingConfirmationStage === 'Tentative' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBookingConfirmationStage('Confirmed')}
+                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                      bookingConfirmationStage === 'Confirmed'
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-md font-extrabold scale-[1.01]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-black flex items-center gap-1.5">
+                        🟢 Confirmed Booking
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Confirmed' ? 'text-emerald-100 font-medium' : 'text-slate-500'}`}>
+                        Deal Closed & Agreement Initiated
+                      </p>
+                    </div>
+                    {bookingConfirmationStage === 'Confirmed' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* BOOKING CONDUCTED TOGGLE & TIMESTAMP NOTICE */}
+              <div className="bg-emerald-50/90 p-3.5 rounded-2xl border-2 border-emerald-300 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-emerald-950">Booking Conducted</span>
+                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 font-mono">
+                        Live Record Timestamp
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-emerald-800 font-medium mt-0.5">
+                      Records execution date & time upon submission and marks this lead as <strong>Conducted</strong> in Bookings Details.
+                    </p>
+                  </div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={isBookingConducted}
+                    onChange={(e) => setIsBookingConducted(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                </label>
+              </div>
+
+              {/* CANCEL & CLEAR ALL SCHEDULED FOLLOW-UPS & SITE VISITS CHECKBOX */}
+              <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-300 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-2xl bg-amber-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                    <CalendarOff className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-amber-950">Cancel All Scheduled Follow-ups & Site Visits</span>
+                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-mono">
+                        Auto-Clean
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-amber-800 font-medium mt-0.5">
+                      Automatically cancel & clear all scheduled follow-up reminders and upcoming site visits for this client upon booking.
+                    </p>
+                  </div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={cancelScheduledFollowupsAndVisits}
+                    onChange={(e) => setCancelScheduledFollowupsAndVisits(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
+                </label>
+              </div>
+
+              {/* SECTION 1: CUSTOMER CONTACT DETAILS */}
+              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                  👤 BUYER / CUSTOMER DETAILS
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      CUSTOMER NAME <span className="text-emerald-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Full Buyer Name"
+                      value={bookingCustomerName}
+                      onChange={(e) => setBookingCustomerName(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      EMAIL ADDRESS <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="buyer@gmail.com"
+                      value={bookingCustomerEmail}
+                      onChange={(e) => setBookingCustomerEmail(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      PHONE NUMBER <span className="text-emerald-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="+91 9876543210"
+                      value={bookingCustomerPhone}
+                      onChange={(e) => setBookingCustomerPhone(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-mono font-bold focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 2: TELECALLER & SALES EXECUTIVE ATTRIBUTION */}
+              <div className="bg-gradient-to-r from-indigo-50 via-purple-50 to-slate-50 p-4 rounded-2xl border border-indigo-200 space-y-3 shadow-2xs">
+                <h4 className="text-[11px] font-black text-indigo-900 uppercase tracking-widest flex items-center gap-1.5">
+                  👥 TELECALLER & SALES EXECUTIVE ATTRIBUTION
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-widest mb-1">
+                      📞 TELECALLER / PRESALES EXECUTIVE <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
+                    </label>
+                    <SearchableStaffPicker
+                      value={bookingTelecallerStaffId}
+                      onChange={setBookingTelecallerStaffId}
+                      staffList={uniqueStaffList}
+                      placeholder="Search & select telecaller / presales..."
+                      icon={Phone}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-indigo-900 uppercase tracking-widest mb-1">
+                      🤝 SALES EXECUTIVE / CLOSER <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
+                    </label>
+                    <SearchableStaffPicker
+                      value={bookingSalesExecutiveStaffId}
+                      onChange={setBookingSalesExecutiveStaffId}
+                      staffList={uniqueStaffList}
+                      placeholder="Search & select sales executive / closer..."
+                      icon={Users}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 3: PROJECT & PROPERTY SPECIFICATIONS */}
+              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                  🏢 PROPERTY & BUILDING SPECIFICATIONS
+                </h4>
+
+                <div>
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      BOOKED PROJECT <span className="text-emerald-600">*</span>
+                    </label>
+                    {isBranchHeadOrAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomProjectMode(!isCustomProjectMode);
+                          if (!isCustomProjectMode && !customProjectInput) {
+                            setCustomProjectInput(bookingProject || '');
+                          }
+                        }}
+                        className="text-[10px] font-extrabold text-emerald-600 hover:text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
+                      >
+                        {isCustomProjectMode ? '📋 Pick from Listed Projects' : '➕ Manually Type New Project'}
+                      </button>
+                    )}
+                  </div>
+
+                  {isCustomProjectMode ? (
+                    <div className="space-y-1 animate-in fade-in duration-150">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Type custom project name (e.g. Sunrise Residency - Tower B)..."
+                        value={customProjectInput}
+                        onChange={(e) => setCustomProjectInput(e.target.value)}
+                        className="w-full bg-emerald-50/70 border border-emerald-500 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                      <p className="text-[10px] text-slate-400 font-medium">
+                        ✨ Manually entered projects will be automatically saved to your projects list.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="relative font-sans">
+                      <button
+                        type="button"
+                        onClick={() => setIsProjectPickerOpen(prev => !prev)}
+                        className="w-full bg-emerald-50/70 border border-emerald-500/60 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 cursor-pointer flex items-center justify-between gap-2 shadow-2xs hover:bg-emerald-100/50 transition-colors"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="truncate">{bookingProject || 'Select Listed Project...'}</span>
+                        </span>
+                        <ChevronDown className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${isProjectPickerOpen ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {isProjectPickerOpen && (
+                        <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 p-2 space-y-2 font-sans animate-in fade-in duration-150 flex flex-col">
+                          <div className="relative shrink-0">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={bookingProjectSearch}
+                              onChange={e => setBookingProjectSearch(e.target.value)}
+                              placeholder="Type to search property or project..."
+                              className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 font-semibold"
+                            />
+                          </div>
+
+                          <div className="overflow-y-auto space-y-1 max-h-60 pr-1 divide-y divide-slate-100">
+                            {isBranchHeadOrAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCustomProjectMode(true);
+                                  setCustomProjectInput('');
+                                  setIsProjectPickerOpen(false);
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs font-black text-emerald-700 hover:bg-emerald-50 rounded-xl flex items-center gap-2 cursor-pointer"
+                              >
+                                <span>➕ Add Custom / New Project...</span>
+                              </button>
+                            )}
+
+                            {customProjectsList.length > 0 && (
+                              <div className="pt-1">
+                                <span className="px-3 py-1 text-[9.5px] font-black uppercase text-indigo-600 tracking-wider block">⭐ Custom Added Projects</span>
+                                {customProjectsList
+                                  .filter(cp => !bookingProjectSearch || cp.toLowerCase().includes(bookingProjectSearch.toLowerCase()))
+                                  .map(cp => (
+                                    <button
+                                      key={cp}
+                                      type="button"
+                                      onClick={() => {
+                                        setBookingProject(cp);
+                                        setIsProjectPickerOpen(false);
+                                      }}
+                                      className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer ${bookingProject === cp ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-50 text-slate-700'}`}
+                                    >
+                                      <span>{cp}</span>
+                                      {bookingProject === cp && <Check className="w-3 h-3 text-emerald-600 stroke-[3]" />}
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+
+                            <div className="pt-1">
+                              <span className="px-3 py-1 text-[9.5px] font-black uppercase text-slate-400 tracking-wider block">🏢 Master Projects List</span>
+                              {getStoredMasterProjects()
+                                .filter(p => !bookingProjectSearch || p.toLowerCase().includes(bookingProjectSearch.toLowerCase()))
+                                .map(proj => (
+                                  <button
+                                    key={proj}
+                                    type="button"
+                                    onClick={() => {
+                                      setBookingProject(proj);
+                                      setIsProjectPickerOpen(false);
+                                    }}
+                                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer ${bookingProject === proj ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-50 text-slate-700 font-semibold'}`}
+                                  >
+                                    <span className="truncate">{proj}</span>
+                                    {bookingProject === proj && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[3]" />}
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      UNIT TYPE <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      required
+                      value={bookingUnitType}
+                      onChange={(e) => setBookingUnitType(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="Flat">Flat</option>
+                      <option value="Villa">Villa / Row House</option>
+                      <option value="Penthouse">Penthouse</option>
+                      <option value="Commercial Shop">Commercial Shop</option>
+                      <option value="Office Space">Office Space</option>
+                      <option value="Plot">Plot / Land</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      CONFIG / TYPE <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      required
+                      value={bookingPropertyType}
+                      onChange={(e) => setBookingPropertyType(e.target.value as any)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="1 RK">1 RK</option>
+                      <option value="1 BHK">1 BHK</option>
+                      <option value="2 BHK">2 BHK</option>
+                      <option value="3 BHK">3 BHK</option>
+                      <option value="4 BHK+">4 BHK+</option>
+                      <option value="Shop">Shop / Commercial</option>
+                      <option value="Rent">Rent / Lease</option>
+                      <option value="Commercial">Commercial</option>
+                      <option value="Plot">Plot</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      BUILDING / TOWER NAME
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Tower A / Wing B"
+                      value={bookingBuildingName}
+                      onChange={(e) => setBookingBuildingName(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      FLOOR NO. & UNIT NO.
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Floor (e.g. 5th)"
+                        value={bookingFloorNumber}
+                        onChange={(e) => setBookingFloorNumber(e.target.value)}
+                        className="w-1/2 bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Flat No. 402"
+                        value={bookingUnitNumber}
+                        onChange={(e) => setBookingUnitNumber(e.target.value)}
+                        className="w-1/2 bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      CARPET AREA (SQ. FT.)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 650 sqft"
+                      value={bookingCarpetArea}
+                      onChange={(e) => setBookingCarpetArea(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      SALEABLE / BUILT-UP AREA (SQ. FT.)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 950 sqft"
+                      value={bookingSaleableArea}
+                      onChange={(e) => setBookingSaleableArea(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 4: PRICING & FINANCIAL DEALS */}
+              <div className="bg-emerald-50/50 p-4 rounded-2xl border border-emerald-200/80 space-y-3">
+                <h4 className="text-[11px] font-black text-emerald-900 uppercase tracking-widest flex items-center gap-1.5">
+                  💰 PRICING & TOKEN AMOUNT
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                      BASIC PROPERTY COST
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. ₹ 40,00,000"
+                      value={bookingBasicCost}
+                      onChange={(e) => setBookingBasicCost(e.target.value)}
+                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      ALL-INCLUSIVE PACKAGE / STAMP DUTY INCLUDED?
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. All-Inclusive package with Stamp Duty & Registration"
+                      value={bookingAllInclusive}
+                      onChange={(e) => setBookingAllInclusive(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                      TOKEN AMOUNT RECEIVED <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. ₹ 1,00,000"
+                      value={bookingTokenAmount}
+                      onChange={(e) => setBookingTokenAmount(e.target.value)}
+                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                      BROKERAGE AMOUNT (₹) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. ₹ 50,000 / 1,00,000"
+                      value={bookingBrokerageAmount}
+                      onChange={(e) => setBookingBrokerageAmount(e.target.value)}
+                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-emerald-950 font-bold focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                    SPECIAL OFFERS / DISCOUNTS APPLIED <span className="text-slate-400 text-[9px] font-normal tracking-normal lowercase">(optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 50,000 Spot Booking Discount + Free Modular Kitchen (Optional)"
+                    value={bookingOffer}
+                    onChange={(e) => setBookingOffer(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* SECTION 5: SOURCE & ATTRIBUTION (OPTIONAL) */}
+              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">📢 MARKETING SOURCE & CHANNEL PARTNER</span>
+                  <span className="text-[9px] font-extrabold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-full">OPTIONAL</span>
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      CAMPAIGN NAME
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Decent Skyrise Meta Ads"
+                      value={bookingCampaign}
+                      onChange={(e) => setBookingCampaign(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      LEAD SOURCE
+                    </label>
+                    <select
+                      value={bookingSource}
+                      onChange={(e) => setBookingSource(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Select Lead Source (Optional)...</option>
+                      {Array.from(new Set([...allLeadSourcesOptions, bookingSource])).filter(Boolean).map(src => (
+                        <option key={src} value={src}>
+                          📢 {src}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      CHANNEL PARTNER / BROKER
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. KPM Real Estate Advisory"
+                      value={bookingChannelPartner}
+                      onChange={(e) => setBookingChannelPartner(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 6: REMARKS */}
+              <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                  📝 BOOKING REMARKS & NOTES
+                </h4>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 flex items-center justify-between">
+                    <span>BOOKING REMARKS / NOTES</span>
+                    <span className="text-[9px] font-extrabold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-full">OPTIONAL</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Booking token amount ₹ 1,00,000 received via HDFC Cheque... (Optional)"
+                    value={bookingNotes}
+                    onChange={(e) => setBookingNotes(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Action Buttons */}
+              <div className="flex gap-2 justify-end pt-3 border-t border-slate-100 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBookingModalOpen(false);
+                    setBookingTargetLead(null);
+                  }}
+                  className="px-4 py-2 text-slate-600 hover:text-slate-800 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isSavingBooking ||
+                    !bookingCustomerName.trim() ||
+                    bookingCustomerPhone.replace(/\D/g, '').length < 7 ||
+                    !(isCustomProjectMode ? customProjectInput.trim() : bookingProject.trim()) ||
+                    !bookingUnitNumber.trim() ||
+                    !bookingTokenAmount.trim() ||
+                    !bookingBrokerageAmount.trim()
+                  }
+                  className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-extrabold shadow-md shadow-emerald-600/20 cursor-pointer transition-all flex items-center gap-1.5 font-sans"
+                >
+                  {isSavingBooking ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      Saving Booking...
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      Confirm Property Booking & Save
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+          );
+          return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+  }
 }
 
 // ── Lead Assignment & Distribution Matrix (Round Robin Active) Component ───

@@ -219,6 +219,7 @@ export default function EnterpriseSidebar({
   const [quickFind, setQuickFind] = useState('');
   const [recentRoutes, setRecentRoutes] = useState<MenuItem[]>([]);
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
+  const hoverTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentSearch, setCurrentSearch] = useState(() => (typeof window !== 'undefined' ? window.location.search : ''));
 
   useEffect(() => {
@@ -311,7 +312,9 @@ export default function EnterpriseSidebar({
       setRecentRoutes(prev => [item, ...prev.filter(r => r.id !== item.id)].slice(0, MAX_RECENT));
     }
     setIsSidebarOpen(false);
-  }, [onViewChange, setIsSidebarOpen, allMenuItems]);
+    // Close hover flyout in collapsed mode
+    if (isCollapsed) setHoveredGroupId(null);
+  }, [onViewChange, setIsSidebarOpen, allMenuItems, isCollapsed]);
 
   // Role-filtered groups for current user
   const visibleGroups = useMemo(() => {
@@ -473,8 +476,10 @@ export default function EnterpriseSidebar({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const showSubDrawer = isMobileScreen || !isCollapsed;
-  const displayGroup = activeGroup;
+  const showSubDrawer = isMobileScreen || !isCollapsed || (isCollapsed && hoveredGroupId !== null);
+  const displayGroup = (isCollapsed && hoveredGroupId !== null)
+    ? (visibleGroups.find(g => g.id === hoveredGroupId) ?? activeGroup)
+    : activeGroup;
 
   const currentBranchName = useMemo(() => {
     if (!isAdminSandeep) return userAssignedBranch;
@@ -571,14 +576,24 @@ export default function EnterpriseSidebar({
                 <div
                   key={group.id}
                   className="relative group/railitem"
-                  onMouseEnter={() => { if (isCollapsed) setHoveredGroupId(group.id); }}
-                  onMouseLeave={() => { if (isCollapsed) setHoveredGroupId(null); }}
+                  onMouseEnter={() => {
+                    if (isCollapsed) {
+                      if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+                      setHoveredGroupId(group.id);
+                      setActiveGroupId(group.id);
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    if (isCollapsed) {
+                      hoverTimeoutRef.current = setTimeout(() => setHoveredGroupId(null), 200);
+                    }
+                  }}
                 >
                   <button
                     type="button"
                     onClick={() => {
                       setActiveGroupId(group.id);
-                      if (isCollapsed) onToggleCollapse?.();
+                      // In collapsed mode, don't expand - hover handles flyout
                     }}
                     className={`relative w-full h-11 rounded-xl flex items-center justify-center transition-all duration-200 cursor-pointer ${
                       isSelected
@@ -646,13 +661,21 @@ export default function EnterpriseSidebar({
               animate={{ width: isMobileScreen && typeof window !== 'undefined' ? Math.min(240, Math.max(180, window.innerWidth - 75)) : 240, opacity: 1, x: 0 }}
               exit={{ width: 0, opacity: 0, x: -16 }}
               transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
-              className="h-full flex flex-col border-r border-white/5 overflow-hidden shrink-0 z-10 backdrop-blur-2xl max-w-[calc(100vw-70px)]"
+              className={`h-full flex flex-col border-r border-white/5 overflow-hidden shrink-0 z-10 backdrop-blur-2xl max-w-[calc(100vw-70px)] ${isCollapsed && hoveredGroupId !== null ? 'fixed left-[70px] top-0 z-[60]' : ''}`}
               style={{
                 background: 'linear-gradient(180deg, rgba(13, 17, 23, 0.90) 0%, rgba(10, 13, 20, 0.96) 100%)',
                 boxShadow: '10px 0 35px rgba(0,0,0,0.45)',
               }}
-              onMouseEnter={() => { if (isCollapsed && hoveredGroupId) setHoveredGroupId(displayGroup.id); }}
-              onMouseLeave={() => { if (isCollapsed) setHoveredGroupId(null); }}
+              onMouseEnter={() => {
+                if (isCollapsed && hoveredGroupId) {
+                  if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+                }
+              }}
+              onMouseLeave={() => {
+                if (isCollapsed) {
+                  hoverTimeoutRef.current = setTimeout(() => setHoveredGroupId(null), 200);
+                }
+              }}
             >
               {/* Drawer Top Header — Active Module Title */}
               <div className="shrink-0 px-3.5 py-3 border-b border-slate-800/60 flex items-center justify-between min-h-[60px]"
@@ -707,7 +730,6 @@ export default function EnterpriseSidebar({
 
               {/* Drawer Submenu Navigation List */}
               <div className="flex-1 overflow-y-auto sidebar-scrollbar px-2.5 py-2 space-y-0.5">
-                <AnimatePresence mode="popLayout">
                   {filteredModuleItems.map(item => {
                     if (item.isHeader && item.children) {
                       return (
@@ -739,7 +761,6 @@ export default function EnterpriseSidebar({
                       />
                     );
                   })}
-                </AnimatePresence>
 
                 {/* ── BRANCH TEAMS & SWITCH ID SECTION (Visible ONLY to Branch Head & Admin) ── */}
                 {displayGroup.id === 'branch_targets' && isBranchHeadOrAdmin && (

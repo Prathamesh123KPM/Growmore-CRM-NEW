@@ -15,7 +15,7 @@ import {
   KeyRound,
   Check
 } from 'lucide-react';
-import { INITIAL_STAFF, updateStoredStaff } from '../data';
+import { getStoredStaffList, updateStoredStaff } from '../data';
 import { 
   verifyStaffCredentials, 
   forceChangeStaffPassword, 
@@ -28,11 +28,12 @@ interface LoginPageProps {
 }
 
 export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) {
-  // Combine allStaff with INITIAL_STAFF to ensure no missing accounts
+  // Combine allStaff with stored staff directory so newly recruited employees can log in
   const combinedStaffList = React.useMemo(() => {
-    const existing = new Set(allStaff.map(s => s.id));
-    const missing = INITIAL_STAFF.filter(s => !existing.has(s.id));
-    return [...allStaff, ...missing];
+    const storedStaff = getStoredStaffList();
+    const existing = new Set((allStaff || []).map(s => s.id));
+    const missing = storedStaff.filter(s => !existing.has(s.id));
+    return [...(allStaff || []), ...missing];
   }, [allStaff]);
 
   // Check if current URL is /admin or hash/search contains admin
@@ -102,9 +103,10 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
 
     setTimeout(() => {
       // Find staff member by email (case-insensitive) across combinedStaffList
+      const storedFallback = getStoredStaffList();
       const targetUserRaw = combinedStaffList.find(s => s.email.toLowerCase() === email.trim().toLowerCase()) ||
                             combinedStaffList.find(s => s.id === selectedStaffId) ||
-                            INITIAL_STAFF.find(s => s.email.toLowerCase() === email.trim().toLowerCase());
+                            storedFallback.find(s => s.email.toLowerCase() === email.trim().toLowerCase());
 
       if (!targetUserRaw) {
         setErrorMessage('Invalid Email Address. Please enter your valid registered staff email.');

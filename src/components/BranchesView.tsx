@@ -40,9 +40,10 @@ import {
   getBranchTargetComparison
 } from '../services/targetService';
 import { updateStoredStaff } from '../data';
-import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted } from '../leadRouting';
+import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted, isActualBranchHead } from '../leadRouting';
 import { isLeadSiteVisitConducted } from '../services/crmMetricsService';
 import { formatINR, formatINRCompact, getBookingRevenue } from '../utils/formatUtils';
+import { DEFAULT_EMPLOYEE_TARGETS } from './EmployeeTargetsPage';
 
 export interface BranchTargetConfig {
   svTarget: number;             // Site Visit Target (Monthly)
@@ -156,9 +157,10 @@ export default function BranchesView({
     return 'All';
   });
 
-  // Target Editing State for Modal (4 Fields: SV, Bookings, Sales Target in Cr, Revenue Target in Cr)
+  // Target Editing State for Modal (4 Fields: SV, Bookings, Sales Target, Revenue Target)
   const [targetEditBranchName, setTargetEditBranchName] = useState('Palghar');
   const [targetInputMode, setTargetInputMode] = useState<'monthly' | 'yearly'>('yearly');
+  const [targetEditUnit, setTargetEditUnit] = useState<'lakhs' | 'cr'>('lakhs');
   
   // Monthly Inputs (in Cr for sales & revenue)
   const [targetEditSv, setTargetEditSv] = useState<string | number>(60);
@@ -336,15 +338,16 @@ export default function BranchesView({
   const handleSaveTargetSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    const mult = targetEditUnit === 'lakhs' ? 100000 : 10000000;
     const numSvM = Number(targetEditSv) || 0;
     const numBkM = Number(targetEditBooking) || 0;
-    const numSlM = Math.round((Number(targetEditSalesCr) || 5) * 10000000);
-    const numRvM = Math.round((Number(targetEditRevenueCr) || 1.5) * 10000000);
+    const numSlM = Math.round((Number(targetEditSalesCr) || 0) * mult);
+    const numRvM = Math.round((Number(targetEditRevenueCr) || 0) * mult);
 
     const numSvY = Number(targetEditYearlySv) || 0;
     const numBkY = Number(targetEditYearlyBooking) || 0;
-    const numSlY = Math.round((Number(targetEditYearlySalesCr) || 60) * 10000000);
-    const numRvY = Math.round((Number(targetEditYearlyRevenueCr) || 18) * 10000000);
+    const numSlY = Math.round((Number(targetEditYearlySalesCr) || 0) * mult);
+    const numRvY = Math.round((Number(targetEditYearlyRevenueCr) || 0) * mult);
 
     let svM = numSvM;
     let bkM = numBkM;
@@ -402,10 +405,11 @@ export default function BranchesView({
     const mSl = currentT.salesTarget || Math.round(ySl / 12);
     const mRv = currentT.revenueTarget || Math.round(yRv / 12);
 
-    const mSlCr = Number((mSl / 10000000).toFixed(2));
-    const mRvCr = Number((mRv / 10000000).toFixed(2));
-    const ySlCr = Number((ySl / 10000000).toFixed(2));
-    const yRvCr = Number((yRv / 10000000).toFixed(2));
+    const div = targetEditUnit === 'lakhs' ? 100000 : 10000000;
+    const mSlCr = Number((mSl / div).toFixed(2));
+    const mRvCr = Number((mRv / div).toFixed(2));
+    const ySlCr = Number((ySl / div).toFixed(2));
+    const yRvCr = Number((yRv / div).toFixed(2));
 
     setTargetEditSalesCr(mSlCr);
     setTargetEditRevenueCr(mRvCr);
@@ -625,6 +629,13 @@ export default function BranchesView({
         </div>
       )}
 
+      {/* Branch Target Label for Clarity */}
+      <div className="flex items-center justify-between px-1">
+        <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+          {effectiveActiveBranch === 'All' ? 'All Branches Combined Target' : `${effectiveActiveBranch} Branch Target (Team Total)`}
+        </span>
+      </div>
+
       {/* Aggregate Metric Summary Pills (4 Cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Metric 1: Site Visits */}
@@ -754,6 +765,94 @@ export default function BranchesView({
           );
         })()}
       </div>
+
+      {/* Branch Head Separate Personal Target + Total of All Branch Targets */}
+      {!isAdminSandeep && isActualBranchHead(currentUser) && (() => {
+        const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
+        const allScaled = branchesList.reduce(
+          (acc, k) => {
+            const cfg = branchTargetsMap[k] || DEFAULT_BRANCH_TARGETS[k] || { svTarget: 50, bookingTarget: 10, salesTarget: 50000000, revenueTarget: 15000000 };
+            const s = getScaledTargets(cfg);
+            acc.sv += s.svTarget;
+            acc.bk += s.bookingTarget;
+            acc.sales += s.salesTarget;
+            acc.rev += s.revenueTarget;
+            return acc;
+          },
+          { sv: 0, bk: 0, sales: 0, rev: 0 }
+        );
+
+        const mult = targetPeriodFilter === 'Yearly' ? 12 : targetPeriodFilter === '6 Months' ? 6 : targetPeriodFilter === 'Quarterly' ? 3 : 1;
+        const now = new Date();
+        const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const userNameLower = (currentUser.name || '').trim().toLowerCase();
+        const personalCfg = (
+          employeeTargetsMap[`${curMonthKey}_${currentUser.id}`] ||
+          employeeTargetsMap[currentUser.id] ||
+          employeeTargetsMap[userNameLower] ||
+          employeeTargetsMap[`${curMonthKey}_${userNameLower}`] ||
+          Object.values(employeeTargetsMap).find((item: any) =>
+            item && (item.staffId === currentUser.id || (item.staffName && item.staffName.trim().toLowerCase() === userNameLower))
+          ) ||
+          (DEFAULT_EMPLOYEE_TARGETS as any)[currentUser.id] ||
+          (DEFAULT_EMPLOYEE_TARGETS as any)[userNameLower] ||
+          {}
+        );
+
+        const pSv = (Number(personalCfg.siteVisitsTarget) || 15) * mult;
+        const pBk = (Number(personalCfg.bookingUnitsTarget) || 4) * mult;
+        const pSales = (Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000) * mult;
+        const pRev = (Number(personalCfg.cashCollectionsTarget) || Math.round((Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000) * 0.3)) * mult;
+
+        const myOwnLeads = leads.filter(l => {
+          const aId = (l.assignedStaffId || '').trim();
+          const aName = (l.assignedTo || '').trim().toLowerCase();
+          return aId === currentUser.id || (userNameLower && aName.includes(userNameLower));
+        });
+        const mySvDone = myOwnLeads.filter(l => (isLeadSiteVisitConducted(l) || isSiteVisitCompleted(l)) && !isBookedLead(l)).length;
+        const myConfirmed = myOwnLeads.filter(isBookingConfirmed);
+        const myBkDone = myConfirmed.length;
+        const mySalesDone = myConfirmed.reduce((sum, l) => sum + parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget), 0);
+        const myRevDone = myConfirmed.reduce((sum, l) => sum + getBookingRevenue(l), 0);
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800 block">
+                  My Personal Target ({currentUser.name})
+                </span>
+                <span className="text-[11px] text-indigo-600 font-medium">
+                  Individual {targetPeriodFilter.toLowerCase()} goal (separate from branch)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-black text-indigo-950">
+                <span>SV: {mySvDone}/{pSv}</span>
+                <span>Deals: {myBkDone}/{pBk}</span>
+                <span>Sales: {formatINRCompact(mySalesDone)}/{formatINRCompact(pSales)}</span>
+                <span>Rev: {formatINRCompact(myRevDone)}/{formatINRCompact(pRev)}</span>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 block">
+                  Total of All Branch Targets (4 Branches)
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Combined Palghar + Boisar + Saphale + Virar ({targetPeriodFilter})
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-black text-slate-900">
+                <span>SV: {allScaled.sv}</span>
+                <span>Deals: {allScaled.bk}</span>
+                <span>Sales: {formatINRCompact(allScaled.sales)}</span>
+                <span>Rev: {formatINRCompact(allScaled.rev)}</span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Branch Tab Selector Toolbar */}
       {isAdminSandeep ? (
@@ -1335,6 +1434,47 @@ export default function BranchesView({
                 </button>
               </div>
 
+              {/* Amount Unit Toggle: Lakhs (L) vs Crores (Cr) */}
+              <div className="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-700">Sales &amp; Revenue Unit</span>
+                <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetEditUnit !== 'lakhs') {
+                        setTargetEditSalesCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditRevenueCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditYearlySalesCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditYearlyRevenueCr(v => Number(((Number(v) || 0) * 100).toFixed(2)));
+                        setTargetEditUnit('lakhs');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-all ${
+                      targetEditUnit === 'lakhs' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Lakhs (L)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetEditUnit !== 'cr') {
+                        setTargetEditSalesCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditRevenueCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditYearlySalesCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditYearlyRevenueCr(v => Number(((Number(v) || 0) / 100).toFixed(2)));
+                        setTargetEditUnit('cr');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-all ${
+                      targetEditUnit === 'cr' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Crores (Cr)
+                  </button>
+                </div>
+              </div>
+
               {targetInputMode === 'yearly' ? (
                 <>
                   {/* Field 1: Yearly Site Visit (SV) Target */}
@@ -1391,9 +1531,11 @@ export default function BranchesView({
                     </span>
                   </div>
 
-                  {/* Field 3: Yearly Sales Target (Gross Value in ₹ Cr) */}
+                  {/* Field 3: Yearly Sales Target */}
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">3. Yearly Sales Target (Gross Value in ₹ Cr) *</label>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      3. Yearly Sales Target ({targetEditUnit === 'lakhs' ? 'Gross Value in ₹ Lakhs' : 'Gross Value in ₹ Cr'}) *
+                    </label>
                     <div className="relative">
                       <TrendingUp className="w-4 h-4 text-cyan-600 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -1410,17 +1552,19 @@ export default function BranchesView({
                           }
                         }}
                         className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 font-bold focus:outline-none focus:border-cyan-600 text-xs font-mono"
-                        placeholder="Type yearly sales in Cr (e.g. 60)"
+                        placeholder={targetEditUnit === 'lakhs' ? 'Type yearly sales in Lakhs (e.g. 6000 for 60 Cr)' : 'Type yearly sales in Cr (e.g. 60)'}
                       />
                     </div>
                     <span className="text-[10px] text-cyan-700 font-extrabold mt-1 block">
-                      💡 Yearly Sales Goal: ₹{Number(targetEditYearlySalesCr) || 0} Cr (Monthly ~₹{((Number(targetEditYearlySalesCr) || 0) / 12).toFixed(2)} Cr)
+                      💡 Yearly Sales Goal: {formatINRCompact((Number(targetEditYearlySalesCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))} (Monthly ~{formatINRCompact(((Number(targetEditYearlySalesCr) || 0) / 12) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))})
                     </span>
                   </div>
 
-                  {/* Field 4: Yearly Revenue Collection Target (in ₹ Cr) */}
+                  {/* Field 4: Yearly Revenue Collection Target */}
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">4. Yearly Revenue Target (Collection in ₹ Cr) *</label>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      4. Yearly Revenue Target ({targetEditUnit === 'lakhs' ? 'Collection in ₹ Lakhs' : 'Collection in ₹ Cr'}) *
+                    </label>
                     <div className="relative">
                       <IndianRupee className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -1437,11 +1581,11 @@ export default function BranchesView({
                           }
                         }}
                         className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 font-bold focus:outline-none focus:border-emerald-600 text-xs font-mono"
-                        placeholder="Type yearly revenue in Cr (e.g. 18)"
+                        placeholder={targetEditUnit === 'lakhs' ? 'Type yearly revenue in Lakhs (e.g. 1800 for 18 Cr)' : 'Type yearly revenue in Cr (e.g. 18)'}
                       />
                     </div>
                     <span className="text-[10px] text-emerald-700 font-extrabold mt-1 block">
-                      💡 Yearly Revenue Goal: ₹{Number(targetEditYearlyRevenueCr) || 0} Cr (Monthly ~₹{((Number(targetEditYearlyRevenueCr) || 0) / 12).toFixed(2)} Cr)
+                      💡 Yearly Revenue Goal: {formatINRCompact((Number(targetEditYearlyRevenueCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))} (Monthly ~{formatINRCompact(((Number(targetEditYearlyRevenueCr) || 0) / 12) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))})
                     </span>
                   </div>
                 </>
@@ -1501,9 +1645,11 @@ export default function BranchesView({
                     </span>
                   </div>
 
-                  {/* Field 3: Monthly Sales Target (Gross Value in ₹ Cr) */}
+                  {/* Field 3: Monthly Sales Target */}
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">3. Monthly Sales Target (Gross Value in ₹ Cr) *</label>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      3. Monthly Sales Target ({targetEditUnit === 'lakhs' ? 'Gross Value in ₹ Lakhs' : 'Gross Value in ₹ Cr'}) *
+                    </label>
                     <div className="relative">
                       <TrendingUp className="w-4 h-4 text-cyan-600 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -1520,17 +1666,19 @@ export default function BranchesView({
                           }
                         }}
                         className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 font-bold focus:outline-none focus:border-cyan-600 text-xs font-mono"
-                        placeholder="Type monthly sales in Cr (e.g. 5)"
+                        placeholder={targetEditUnit === 'lakhs' ? 'Type monthly sales in Lakhs (e.g. 500 for 5 Cr)' : 'Type monthly sales in Cr (e.g. 5)'}
                       />
                     </div>
                     <span className="text-[10px] text-cyan-700 font-extrabold mt-1 block">
-                      💡 Monthly Goal: ₹{Number(targetEditSalesCr) || 0} Cr (Yearly Goal: ₹{((Number(targetEditSalesCr) || 0) * 12).toFixed(2)} Cr)
+                      💡 Monthly Goal: {formatINRCompact((Number(targetEditSalesCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))} (Yearly Goal: {formatINRCompact((Number(targetEditSalesCr) || 0) * 12 * (targetEditUnit === 'lakhs' ? 100000 : 10000000))})
                     </span>
                   </div>
 
-                  {/* Field 4: Monthly Revenue Target (Collection in ₹ Cr) */}
+                  {/* Field 4: Monthly Revenue Target */}
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">4. Monthly Revenue Target (Collection in ₹ Cr) *</label>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      4. Monthly Revenue Target ({targetEditUnit === 'lakhs' ? 'Collection in ₹ Lakhs' : 'Collection in ₹ Cr'}) *
+                    </label>
                     <div className="relative">
                       <IndianRupee className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -1547,11 +1695,11 @@ export default function BranchesView({
                           }
                         }}
                         className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 font-bold focus:outline-none focus:border-emerald-600 text-xs font-mono"
-                        placeholder="Type monthly revenue in Cr (e.g. 1.5)"
+                        placeholder={targetEditUnit === 'lakhs' ? 'Type monthly revenue in Lakhs (e.g. 150 for 1.5 Cr)' : 'Type monthly revenue in Cr (e.g. 1.5)'}
                       />
                     </div>
                     <span className="text-[10px] text-emerald-700 font-extrabold mt-1 block">
-                      💡 Monthly Collection Goal: ₹{Number(targetEditRevenueCr) || 0} Cr (Yearly Goal: ₹{((Number(targetEditRevenueCr) || 0) * 12).toFixed(2)} Cr)
+                      💡 Monthly Collection Goal: {formatINRCompact((Number(targetEditRevenueCr) || 0) * (targetEditUnit === 'lakhs' ? 100000 : 10000000))} (Yearly Goal: {formatINRCompact((Number(targetEditRevenueCr) || 0) * 12 * (targetEditUnit === 'lakhs' ? 100000 : 10000000))})
                     </span>
                   </div>
                 </>

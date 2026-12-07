@@ -432,7 +432,7 @@ export async function fetchLiveCampaignsFromMeta(token?: string, adAccountId?: s
         }
         nextUrl = data.paging && data.paging.next ? data.paging.next : null;
       } catch (err) {
-        console.error(`Failed to fetch Meta campaigns for act_${accId}:`, err);
+        console.warn(`Meta campaigns fetch notice for act_${accId}:`, (err as any)?.message || err);
         break;
       }
     }
@@ -545,7 +545,7 @@ export async function fetchLiveAdSetsFromMeta(token?: string, adAccountId?: stri
         }
         nextUrl = data.paging && data.paging.next ? data.paging.next : null;
       } catch (err) {
-        console.error(`Failed to fetch Meta adsets for act_${accId}:`, err);
+        console.warn(`Meta adsets fetch notice for act_${accId}:`, (err as any)?.message || err);
         break;
       }
     }
@@ -602,7 +602,7 @@ export async function fetchLiveAdsFromMeta(token?: string, adAccountId?: string)
         }
         nextUrl = data.paging && data.paging.next ? data.paging.next : null;
       } catch (err) {
-        console.error(`Failed to fetch Meta ads for act_${accId}:`, err);
+        console.warn(`Meta ads fetch notice for act_${accId}:`, (err as any)?.message || err);
         break;
       }
     }
@@ -716,7 +716,7 @@ async function fetchFormsForSinglePage(pId: string, accessToken: string): Promis
       }
       nextUrl = data.paging && data.paging.next ? data.paging.next : null;
     } catch (err: any) {
-      console.error(`Failed to fetch lead forms for page ${pId}:`, err);
+      console.warn(`Meta lead forms fetch notice for page ${pId}:`, err?.message || err);
       if (forms.length === 0) {
         throw err;
       }

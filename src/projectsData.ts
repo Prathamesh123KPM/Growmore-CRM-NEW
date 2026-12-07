@@ -1,5 +1,5 @@
 // Master Projects Registry containing all user-defined real estate projects and their assigned locations (Deduplicated Master List)
-import { RAW_STAFF_LIST } from './data';
+import { RAW_STAFF_LIST, getStoredStaffList } from './data';
 
 export const INITIAL_PROJECT_LOCATIONS: Record<string, string> = {
   'Mahavir Kalp': 'Naigaon',
@@ -234,6 +234,41 @@ export function saveProjectReras(rerasMap: Record<string, string>): void {
   } catch (e) {}
 }
 
+export type ProjectBhkLayouts = string | {
+  bhk1?: string;
+  bhk2?: string;
+  bhk3?: string;
+};
+
+export function formatProjectLayout(val?: ProjectBhkLayouts): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val.trim();
+  const parts = [
+    val.bhk1 ? `1 BHK: ${val.bhk1}` : null,
+    val.bhk2 ? `2 BHK: ${val.bhk2}` : null,
+    val.bhk3 ? `3 BHK: ${val.bhk3}` : null
+  ].filter(Boolean);
+  return parts.join(' • ');
+}
+
+export function getStoredProjectLayouts(): Record<string, ProjectBhkLayouts> {
+  try {
+    const saved = localStorage.getItem('boss_crm_project_layouts_v1');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {}
+  return {};
+}
+
+export function saveProjectLayouts(layoutsMap: Record<string, ProjectBhkLayouts>): void {
+  try {
+    localStorage.setItem('boss_crm_project_layouts_v1', JSON.stringify(layoutsMap));
+    window.dispatchEvent(new Event('storage'));
+  } catch (e) {}
+}
+
 export const KNOWN_MAHARERA_NUMBERS: Record<string, string> = {
   'Mahavir Kalp': 'P51700015892',
   'Bafna Bungalows': 'P51700028416',
@@ -382,12 +417,15 @@ export function getStoredMasterProjects(): string[] {
       if (Array.isArray(parsed) && parsed.length > 0) {
         const canonical = parsed
           .map(p => {
-            const pLow = p.toLowerCase().trim();
+            if (typeof p !== 'string') return '';
+            const trimmed = p.trim();
+            if (!trimmed) return '';
+            const pLow = trimmed.toLowerCase();
             if (pLow.includes('bafna')) return 'Bafna Bungalows';
             if (pLow.includes('mahavir kalp')) return 'Mahavir Kalp';
-            return p;
+            return trimmed;
           })
-          .filter(p => Object.keys(INITIAL_PROJECT_LOCATIONS).includes(p));
+          .filter(Boolean);
         return Array.from(new Set(canonical));
       }
     }
@@ -398,6 +436,9 @@ export function getStoredMasterProjects(): string[] {
 export function saveMasterProjects(projectsList: string[]): void {
   try {
     localStorage.setItem('boss_crm_master_projects_v4_dedup', JSON.stringify(projectsList));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm:projects-updated'));
+    }
   } catch (e) {}
 }
 
@@ -474,13 +515,14 @@ export function addMasterProject(newProjectName: string, initialLocation: string
 export function getActiveCRMStaff(): any {
   try {
     if (typeof window === 'undefined') return null;
+    const liveStaff = getStoredStaffList() || RAW_STAFF_LIST;
     const currentId = localStorage.getItem('boss_crm_user_id') || 'emp_1';
-    const foundStaff = RAW_STAFF_LIST.find(s => s.id === currentId);
+    const foundStaff = liveStaff.find(s => s.id === currentId);
     if (foundStaff) return foundStaff;
     
     const userName = localStorage.getItem('boss_crm_user_name');
     if (userName) {
-      const foundByName = RAW_STAFF_LIST.find(s => s.name.toLowerCase() === userName.toLowerCase());
+      const foundByName = liveStaff.find(s => s.name.toLowerCase() === userName.toLowerCase());
       if (foundByName) return foundByName;
       const nameLower = userName.toLowerCase();
       if (nameLower.includes('pooja')) return { id: 'emp_3', name: 'Pooja Pandey', role: 'Sales Manager', designation: 'Branch Head - Boisar', location: 'Boisar' };
@@ -488,10 +530,10 @@ export function getActiveCRMStaff(): any {
       if (nameLower.includes('shubham')) return { id: 'emp_5', name: 'Shubham Pandey', role: 'Branch Manager', designation: 'Branch Head - Palghar', location: 'Palghar' };
       if (nameLower.includes('nandani')) return { id: 'emp_6', name: 'Nandani Yadav', role: 'Branch Manager', designation: 'Branch Head - Saphale', location: 'Saphale' };
       if (nameLower.includes('yogesh')) return { id: 'emp_7', name: 'Yogesh Sharma', role: 'Sales Executive', designation: 'Sales Head - Boisar', location: 'Boisar' };
-      if (nameLower.includes('hemlata')) return RAW_STAFF_LIST.find(s => s.id === 'emp_2') || { id: 'emp_2', name: 'Hemlata Sharma', role: 'Director', designation: 'Director', location: 'Head Office', email: 'hemlata.sharma@growmore.com', phone: '+91 74988 98723' };
-      if (nameLower.includes('sandeep')) return RAW_STAFF_LIST.find(s => s.id === 'emp_1') || { id: 'emp_1', name: 'Sandeep Sharma', role: 'Super Admin', designation: 'MD & CEO', location: 'Head Office', email: 'sandeep.sharma@growmore.com', phone: '+91 91582 56144' };
+      if (nameLower.includes('hemlata')) return liveStaff.find(s => s.id === 'emp_2') || { id: 'emp_2', name: 'Hemlata Sharma', role: 'Director', designation: 'Director', location: 'Head Office', email: 'hemlata.sharma@growmore.com', phone: '+91 74988 98723' };
+      if (nameLower.includes('sandeep')) return liveStaff.find(s => s.id === 'emp_1') || { id: 'emp_1', name: 'Sandeep Sharma', role: 'Super Admin', designation: 'MD & CEO', location: 'Head Office', email: 'sandeep.sharma@growmore.com', phone: '+91 91582 56144' };
     }
-    return RAW_STAFF_LIST[0] || null;
+    return liveStaff[0] || RAW_STAFF_LIST[0] || null;
   } catch (e) {}
   return null;
 }

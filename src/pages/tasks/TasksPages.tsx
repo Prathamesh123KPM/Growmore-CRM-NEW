@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CheckSquare, Plus, Filter, Calendar, X, Check, Clock, User, Link2, Building2, AlertCircle, Trash2, CheckCircle2, ArrowLeft, Lock, Timer, ArrowRight, FileText, Copy, Sparkles, RotateCcw, Share2, Heart, Edit3, Search, ChevronDown } from 'lucide-react';
-import { INITIAL_STAFF } from '../../data';
+import { getStoredStaffList, useLiveStaff } from '../../data';
 import { Staff } from '../../types';
 import { getEmployeeLocation, getActiveCRMStaff } from '../../projectsData';
 import { formatDate, formatDateOnly, formatTimeOnly } from '../../utils/formatUtils';
@@ -193,14 +193,15 @@ function saveTasks(tasks: TaskItem[]) {
 }
 
 function getStoredCurrentUser(): Staff {
+  const liveList = getStoredStaffList();
   try {
     const active = getActiveCRMStaff();
     if (active) return active;
     const currentId = localStorage.getItem('boss_crm_user_id') || 'emp_1';
-    const found = INITIAL_STAFF.find(s => s.id === currentId);
+    const found = liveList.find(s => s.id === currentId);
     if (found) return found;
   } catch (e) {}
-  return INITIAL_STAFF[0]; // Sandeep Sharma
+  return liveList[0]; // Sandeep Sharma
 }
 
 function formatTaskItemCompletionDuration(createdOn: string, completedAt?: string): string | null {
@@ -235,6 +236,7 @@ function formatTaskItemCompletionDuration(createdOn: string, completedAt?: strin
 
 // ── Shared Task Management View ────────────────────────────────────────────────
 function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', showEmpty = false }: { initialFilter?: string; initialOwnership?: 'All' | 'AssignedByMe' | 'AssignedToMe' | 'SelfAdded' | 'BranchHeads' | 'Members'; showEmpty?: boolean }) {
+  const liveStaff = useLiveStaff();
   const [filter, setFilter] = useState(initialFilter);
   const [staffFilter, setStaffFilter] = useState<string>('All');
   const [ownershipFilter, setOwnershipFilter] = useState<'All' | 'AssignedByMe' | 'AssignedToMe' | 'SelfAdded' | 'BranchHeads' | 'Members'>(initialOwnership);
@@ -296,13 +298,13 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
   // - Regular staff can assign only to themselves
   const allowedAssigneeStaff = useMemo(() => {
     if (isSuperAdmin) {
-      return INITIAL_STAFF;
+      return liveStaff;
     }
     if (isBranchHead) {
       const bTag = branchLocation.toLowerCase();
-      const team = INITIAL_STAFF.filter(s => {
+      const team = liveStaff.filter(s => {
         const sName = (s.name || '').toLowerCase();
-        const sLoc = (s.location || '').toLowerCase();
+        const sLoc = (s.branch || s.location || '').toLowerCase();
         const sDesig = (s.designation || '').toLowerCase();
         const sRole = (s.role || '').toLowerCase();
 
@@ -315,7 +317,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
       return team.length > 0 ? team : [currentUser];
     }
     return [currentUser];
-  }, [currentUser, isSuperAdmin, isBranchHead, branchLocation]);
+  }, [liveStaff, currentUser, isSuperAdmin, isBranchHead, branchLocation]);
 
   // Permission to delete task: Admin or Branch Head (for their branch / own tasks); Regular staff cannot delete tasks
   const canDeleteTask = (task: TaskItem): boolean => {
@@ -565,7 +567,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
 
     // For Branch Head or Admin, assign to chosen staff member within allowedAssigneeStaff; for regular staff, assign to self
     const selectedStaffId = isBranchHeadOrAdmin ? targetStaffId : currentUser.id;
-    const assignedStaffMember = allowedAssigneeStaff.find(s => s.id === selectedStaffId) || INITIAL_STAFF.find(s => s.id === selectedStaffId) || currentUser;
+    const assignedStaffMember = allowedAssigneeStaff.find(s => s.id === selectedStaffId) || liveStaff.find(s => s.id === selectedStaffId) || currentUser;
     const todayStr = formatDateOnly(new Date());
     const formattedDue = dueDate ? `${dueDate} at ${dueTime}` : `${todayStr} at ${dueTime}`;
 

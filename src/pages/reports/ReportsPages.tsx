@@ -28,7 +28,7 @@ import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
-import { RAW_STAFF_LIST } from '../../data';
+import { getStoredStaffList } from '../../data';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { parseAgreementValue, isAdminStaff, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted } from '../../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
@@ -100,7 +100,7 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
   const effectiveBranch = isBranchRestricted ? userBranch : selectedBranch;
 
   // Filter out Admins (Super Admin / Director / Sandeep Sharma / Hemlata Sharma) as they are leadership, not operational staff
-  const staffOnly = RAW_STAFF_LIST.filter(st => !isAdminStaff(st));
+  const staffOnly = getStoredStaffList().filter(st => !isAdminStaff(st));
 
   if (effectiveBranch === 'All') {
     return staffOnly;
@@ -108,7 +108,7 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
 
   const branchLower = effectiveBranch.toLowerCase();
   return staffOnly.filter(st => {
-    const stLoc = (st.location || '').toLowerCase();
+    const stLoc = (st.branch || st.location || '').toLowerCase();
     const stName = (st.name || '').toLowerCase();
     if (branchLower.includes('boisar')) {
       return stLoc.includes('boisar') || ['pooja', 'yogesh', 'gaurav', 'puspa'].some(n => stName.includes(n));
@@ -125,12 +125,12 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
     if (branchLower.includes('head office') || branchLower.includes('head')) {
       return stLoc.includes('head') || ['sandeep', 'hemlata'].some(n => stName.includes(n));
     }
-    return stLoc === branchLower;
+    return stLoc === branchLower || stLoc.includes(branchLower);
   });
 }
 
 export function ClickableStaffName({ name, designation, count, countLabel = 'Leads' }: { name: string; designation?: string; count?: number; countLabel?: string }) {
-  const staffObj = RAW_STAFF_LIST.find(s => s.name.toLowerCase() === name.toLowerCase()) || { id: 'emp_1' };
+  const staffObj = getStoredStaffList().find(s => s.name.toLowerCase() === name.toLowerCase()) || { id: 'emp_1' };
 
   return (
     <button
@@ -355,16 +355,7 @@ export function UniversalReportGraph({
 export function getRealCrmLeads(): Lead[] { return getCloudLeads(); }
 
 export function getRealCrmStaff() {
-  try {
-    const saved = localStorage.getItem('boss_crm_staff');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) { }
-  return RAW_STAFF_LIST;
+  return getStoredStaffList();
 }
 
 export function buildLiveStaffReportData() {
@@ -384,7 +375,7 @@ export function buildLiveStaffReportData() {
     const contactedCount = assignedLeads.filter(l => l.status === 'Contacted').length;
     const visitScheduledCount = assignedLeads.filter(l => l.status === 'Visit Scheduled' || l.status === 'Site Visit').length;
     const visitDoneCount = assignedLeads.filter(l => l.status === 'Visit done' || l.status === 'Post Visit' || l.siteVisitDone).length;
-    const bookedCount = assignedLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed').length;
+    const bookedCount = assignedLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
     const unqualifiedCount = assignedLeads.filter(l => l.status === 'Unqualified' || l.status === 'Lost').length;
 
     let totalFollowups = 0;
@@ -1065,7 +1056,7 @@ export function UniversalReportFilterDrawer({
                   <option value={userBranch}>{userBranch} Branch ({staffOptions.length} Staff)</option>
                 ) : (
                   <>
-                    <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                    <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                     <option value="Boisar">Boisar Branch (Pooja Pandey - 4 Staff)</option>
                     <option value="Palghar">Palghar Branch (Shubham Pandey - 6 Staff)</option>
                     <option value="Virar">Virar Branch (Arvind Sharma - 5 Staff)</option>
@@ -1336,7 +1327,7 @@ export function ReportBuilderPage({
     return getRealCrmLeads();
   }, [passedLeads]);
 
-  const currentStaffList = passedStaff && passedStaff.length > 0 ? passedStaff : RAW_STAFF_LIST;
+  const currentStaffList = passedStaff && passedStaff.length > 0 ? passedStaff : getStoredStaffList();
 
   // Dynamically calculate metrics & percentages for all staff members & all 5 branches
   const reportData = React.useMemo(() => {
@@ -1345,7 +1336,7 @@ export function ReportBuilderPage({
     // DIMENSION 1: Sales Executive
     if (dimension === 'Sales Executive') {
       const filteredStaff = currentStaffList.filter(st =>
-        branchFilter === 'All' || (st.location || 'Head Office').toLowerCase() === branchFilter.toLowerCase()
+        branchFilter === 'All' || (st.branch || st.location || 'Head Office').toLowerCase() === branchFilter.toLowerCase()
       );
 
       items = filteredStaff.map(st => {
@@ -1417,7 +1408,7 @@ export function ReportBuilderPage({
     else if (dimension === 'Branch Location') {
       const branches = ['Boisar', 'Palghar', 'Virar', 'Saphale', 'Head Office'];
       items = branches.map(br => {
-        const branchStaff = RAW_STAFF_LIST.filter(st => (st.location || 'Head Office').toLowerCase() === br.toLowerCase());
+        const branchStaff = currentStaffList.filter(st => (st.branch || st.location || 'Head Office').toLowerCase() === br.toLowerCase());
         const count = branchStaff.length * (metric === 'Bookings Closed' ? 6 : metric === 'Site Visits Conducted' ? 14 : 32);
         const rawVal = count * 3500000;
         return {
@@ -2101,7 +2092,7 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -2259,73 +2250,75 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
 
         {/* DIAGRAM VIEW 1: Horizontal Segmented Bar Diagram */}
         {chartType === 'Bar Chart' ? (
-          <div className="py-2 space-y-6 divide-y divide-slate-100">
-            {staffStageBreakdown.map((entity) => (
-              <div key={`${entity.id || entity.name}-${entity.name}`} className="pt-5 first:pt-0 flex flex-col md:flex-row md:items-center gap-4">
+          staffStageBreakdown.length === 0 ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No staff match the selected filters.
+            </div>
+          ) : (
+            <div className="py-2 space-y-5 divide-y divide-slate-100">
+              {staffStageBreakdown.map((entity) => {
+                const sharePct = grandTotalLeads > 0 ? ((entity.totalLeads / grandTotalLeads) * 100).toFixed(2) : '0.00';
+                return (
+              <div key={`${entity.id || entity.name}-${entity.name}`} className="pt-4 first:pt-0 flex flex-col md:flex-row md:items-center gap-3">
 
-                {/* Y-Axis Executive Info Box */}
-                <div className="w-64 text-xs font-bold text-slate-700 shrink-0 space-y-1">
-                  <div className="flex items-center gap-2 cursor-pointer" onClick={() => handleOpenLeadModal(entity.name, selectedStageFilter, entity.rawLeads)}>
-                    <span className="w-7 h-7 rounded-xl bg-purple-100 text-[#6b52d1] font-black flex items-center justify-center text-xs">
-                      {entity.name.substring(0, 2).toUpperCase()}
+                {/* Y-Axis Executive Info Box (Compact Sell.Do Style) */}
+                <div
+                  className="w-52 text-xs text-slate-700 shrink-0 space-y-0.5 cursor-pointer group"
+                  onClick={() => handleOpenLeadModal(entity.name, selectedStageFilter, entity.rawLeads)}
+                >
+                  <p className="text-xs font-extrabold text-slate-900 group-hover:text-[#6b52d1] transition-colors truncate">
+                    {entity.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono font-semibold">
+                    (Total Leads: {entity.totalLeads}/{grandTotalLeads})
+                  </p>
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-slate-400 font-semibold">({sharePct}%)</span>
+                    <span className="text-[10px] font-sans font-bold text-[#6b52d1] opacity-0 group-hover:opacity-100 transition-opacity">
+                      View Leads →
                     </span>
-                    <div>
-                      <p className="text-sm font-black text-slate-900 hover:text-[#6b52d1] transition-colors">{entity.name}</p>
-                      <p className="text-[10.5px] text-slate-400 font-medium">{entity.role} ({entity.branch})</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      onClick={() => handleOpenLeadModal(entity.name, selectedStageFilter, entity.rawLeads)}
-                      className="text-[11px] text-[#6b52d1] hover:underline font-mono font-bold cursor-pointer"
-                    >
-                      {entity.totalLeads} Total Leads
-                    </button>
-                    <button
-                      onClick={() => handleOpenLeadModal(entity.name, selectedStageFilter, entity.rawLeads)}
-                      className="text-[10.5px] text-[#6b52d1] hover:underline font-extrabold cursor-pointer"
-                    >
-                      👁️ View Leads →
-                    </button>
                   </div>
                 </div>
 
-                {/* Horizontal Stage Stack Diagram */}
-                <div className="flex-1 space-y-2.5 pl-4 border-l-2 border-slate-200">
-                  {entity.stages.map(stage => (
+                {/* Horizontal Compact Stage Bars */}
+                <div className="flex-1 space-y-1 pl-4 border-l border-slate-200 min-w-0">
+                  {entity.stages.filter(stage => stage.count > 0 || selectedStageFilter !== 'All').length === 0 ? (
+                    <span className="text-[11px] text-slate-400 italic font-mono">No leads in selected period</span>
+                  ) : (
+                    entity.stages.filter(stage => stage.count > 0 || selectedStageFilter !== 'All').map(stage => (
                     <div
                       key={stage.label}
-                      className="space-y-1 group cursor-pointer"
+                      className="flex items-center gap-2 group cursor-pointer py-0.5 rounded hover:bg-slate-50/80 transition-colors"
                       onClick={() => handleOpenLeadModal(entity.name, stage.key, entity.rawLeads)}
+                      title={`${entity.name} · ${stage.label}: ${stage.count} leads (${stage.pct}%)`}
                     >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className={`${stage.text} group-hover:underline`}>{stage.label}</span>
-                        <span className="font-mono text-slate-700 font-bold group-hover:text-[#6b52d1]">
-                          {stage.count} leads ({stage.pct}%) 👁️
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-6 rounded-xl overflow-hidden relative flex items-center px-2.5 shadow-2xs border border-slate-200/60 group-hover:border-[#6b52d1]">
-                        <div
-                          className={`h-6 rounded-xl transition-all ${stage.color} absolute left-0 top-0 bottom-0 shadow-2xs group-hover:opacity-90`}
-                          style={{ width: `${Math.max(stage.pct, 2)}%` }}
-                        />
-                        <span className={`relative z-10 text-[11px] font-black pl-2 font-mono ${stage.color.includes('slate-900')
-                            ? 'text-white drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)]'
-                            : 'text-slate-900 font-extrabold drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]'
-                          }`}>
-                          {stage.count} ({stage.pct}%)
-                        </span>
-                      </div>
+                      <div
+                        className={`h-2.5 rounded-r-sm transition-all shrink-0 group-hover:opacity-85 ${stage.color}`}
+                        style={{
+                          width: `${Math.max(Number(stage.pct) * 0.72, stage.count > 0 ? 1.5 : 0.5)}%`,
+                          backgroundColor: stage.barBg || '#6366f1'
+                        }}
+                      />
+                      <span className="text-[11px] font-semibold text-slate-700 group-hover:text-[#6b52d1] whitespace-nowrap font-mono">
+                        {stage.label} <span className="text-slate-500">({stage.count}/{entity.totalLeads})({stage.pct}%)</span>
+                      </span>
                     </div>
-                  ))}
+                    ))
+                  )}
                 </div>
 
               </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )
         ) : (
           /* DIAGRAM VIEW 2: Recharts Pie Chart / Donut Distribution */
+          overallStageTotals.every(s => s.count === 0) ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No lead stage data recorded for the selected filters.
+            </div>
+          ) : (
           <div className="py-6 flex flex-col lg:flex-row items-center justify-around gap-6">
             <div className="h-80 w-full max-w-xl cursor-pointer">
               <ResponsiveContainer width="100%" height="100%">
@@ -2377,6 +2370,7 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
               </div>
             </div>
           </div>
+          )
         )}
 
       </div>
@@ -2417,11 +2411,22 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {selectedStaffForLeadsModal.leads.map(l => (
-                    <tr key={l.id} className="hover:bg-slate-50 transition-colors">
+                  {selectedStaffForLeadsModal.leads.map(l => {
+                    const openLeadDetails = () => {
+                      setSelectedStaffForLeadsModal(null);
+                      window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
+                      window.dispatchEvent(new Event('popstate'));
+                    };
+                    return (
+                    <tr
+                      key={l.id}
+                      onClick={openLeadDetails}
+                      className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                      title="Click to open lead details"
+                    >
                       <td className="p-3 font-bold text-slate-900 border-r border-slate-100">
                         <span className="text-[10px] text-slate-400 block font-mono">#{l.id}</span>
-                        {l.name}
+                        <span className="text-[#6b52d1] hover:underline">{l.name}</span>
                       </td>
                       <td className="p-3 font-mono font-semibold text-slate-700 border-r border-slate-100">{l.phone}</td>
                       <td className="p-3 font-bold text-slate-800 border-r border-slate-100">{l.projectInterested || (l as any).project || 'Mahadev Complex'}</td>
@@ -2433,10 +2438,9 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
                       <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
                       <td className="p-3 text-center">
                         <button
-                          onClick={() => {
-                            setSelectedStaffForLeadsModal(null);
-                            window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
-                            window.dispatchEvent(new Event('popstate'));
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openLeadDetails();
                           }}
                           className="px-3 py-1 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl text-[11px] shadow-2xs cursor-pointer"
                         >
@@ -2444,7 +2448,8 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2473,7 +2478,8 @@ export function LeadFunnelReportPage() {
   const oppCount = realLeads.filter(l => l.status === 'Opportunity').length;
   const svDoneCount = realLeads.filter(l => l.status === 'Visit done' || l.status === 'Site Visit' || l.siteVisitDone).length;
   const revisitCount = realLeads.filter(l => l.status === 'Revisit').length;
-  const bookedCount = realLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won').length;
+  const bookedCount = realLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
+  const cancelledCount = realLeads.filter(l => (l.status as string) === 'Booking Cancelled' || l.bookingApprovalStatus === 'Cancelled' || Boolean((l as any).cancelledAt)).length;
   const unqCount = realLeads.filter(l => l.status === 'Unqualified' || l.status === 'Lost').length;
   const total = realLeads.length;
 
@@ -2497,7 +2503,7 @@ export function LeadFunnelReportPage() {
     { stage: 'Booked', count: bookedCount, width: 'w-1/2 md:w-[38%]' },
     { stage: 'SV Done', count: svDoneCount, width: 'w-2/5 md:w-[30%]' },
     { stage: 'Revisit', count: revisitCount, width: 'w-1/3 md:w-[24%]' },
-    { stage: 'Booking Cancel', count: 0, width: 'w-1/4 md:w-[20%]' },
+    { stage: 'Booking Cancel', count: cancelledCount, width: 'w-1/4 md:w-[20%]' },
   ];
 
   return (
@@ -2693,9 +2699,11 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
 
   // Filter staff list based on active branch and staff criteria
   const filteredStaffList = React.useMemo(() => {
+    const liveStaff = getStoredStaffList();
     return rawStaffUnqualifiedData.filter(st => {
-      const matchBranch = selectedBranchFilter === 'All' || (RAW_STAFF_LIST.find(s => s.name === st.name)?.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
-      const matchStaff = selectedStaffFilter === 'All' || st.name.toLowerCase() === (RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase();
+      const staffRec = liveStaff.find(s => s.name === st.name);
+      const matchBranch = selectedBranchFilter === 'All' || (staffRec?.branch || staffRec?.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
+      const matchStaff = selectedStaffFilter === 'All' || st.name.toLowerCase() === (liveStaff.find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase();
       return matchBranch && matchStaff;
     });
   }, [rawStaffUnqualifiedData, selectedBranchFilter, selectedStaffFilter]);
@@ -2885,7 +2893,7 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -2996,7 +3004,14 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
 
           {/* Left Column: Stacked Horizontal Bar for ALL STAFF (7 Cols) */}
           <div className="lg:col-span-7 space-y-4 divide-y divide-slate-100">
-            {processedStaff.map((staff) => (
+            {(() => {
+              const activeStaff = processedStaff.filter(s => s.staffTotal > 0);
+              return activeStaff.length === 0 ? (
+                <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+                  No unqualified leads recorded for the selected filters.
+                </div>
+              ) : (
+                activeStaff.map((staff) => (
               <div key={staff.name} className="pt-3.5 first:pt-0 space-y-1.5">
 
                 {/* Staff Name Label */}
@@ -3026,11 +3041,13 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
                 </div>
 
               </div>
-            ))}
+                ))
+              );
+            })()}
           </div>
 
           {/* Right Column: Donut Pie Distribution (5 Cols) */}
-          <div className="lg:col-span-5 sticky top-4 flex flex-col items-center justify-center p-5 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
+          <div className="lg:col-span-5 sticky top-4 flex flex-col items-center justify-start p-5 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
 
             <div className="text-center">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">Distribution by Reason</h3>
@@ -3038,26 +3055,35 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
 
             {/* Recharts Pie Donut Chart */}
             <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RePieChart>
-                  <RePie
-                    data={aggregateReasons}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={95}
-                    paddingAngle={2}
-                    dataKey="count"
-                    nameKey="label"
-                    label={(entry: any) => `${entry.pct}%`}
-                  >
-                    {aggregateReasons.map((entry) => (
-                      <ReCell key={entry.label} fill={entry.hex} />
-                    ))}
-                  </RePie>
-                  <ReTooltip formatter={(value: any, name: any) => [`${value} leads`, name]} />
-                </RePieChart>
-              </ResponsiveContainer>
+              {aggregateReasons.filter(r => r.count > 0).length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-1">
+                  <div className="w-16 h-16 rounded-full border-4 border-dashed border-slate-200 flex items-center justify-center text-slate-300 font-bold text-sm">
+                    0
+                  </div>
+                  <p className="text-xs font-semibold text-slate-400">No unqualified data</p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <RePieChart>
+                    <RePie
+                      data={aggregateReasons.filter(r => r.count > 0)}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={95}
+                      paddingAngle={2}
+                      dataKey="count"
+                      nameKey="label"
+                      label={(entry: any) => `${entry.pct}%`}
+                    >
+                      {aggregateReasons.filter(r => r.count > 0).map((entry) => (
+                        <ReCell key={entry.label} fill={entry.hex} />
+                      ))}
+                    </RePie>
+                    <ReTooltip formatter={(value: any, name: any) => [`${value} leads`, name]} />
+                  </RePieChart>
+                </ResponsiveContainer>
+              )}
             </div>
 
             {/* Reason Breakdown List matching Sell.Do format */}
@@ -3245,14 +3271,17 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
   }, [realLeads, filteredStaffByBranch, selectedProjectFilter, dateFilterOption, customStartDate, customEndDate]);
 
   const filteredExecutiveData = React.useMemo(() => {
+    const liveStaff = getStoredStaffList();
     return rawExecutiveData.filter(st => {
-      const matchBranch = selectedBranchFilter === 'All' || (RAW_STAFF_LIST.find(s => s.name === st.name)?.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
-      const matchStaff = selectedStaffFilter === 'All' || st.name.toLowerCase() === (RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase();
+      const staffRec = liveStaff.find(s => s.name === st.name);
+      const matchBranch = selectedBranchFilter === 'All' || (staffRec?.branch || staffRec?.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
+      const matchStaff = selectedStaffFilter === 'All' || st.name.toLowerCase() === (liveStaff.find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase();
       return matchBranch && matchStaff;
     });
   }, [rawExecutiveData, selectedBranchFilter, selectedStaffFilter]);
 
   const filteredBranchData = React.useMemo(() => {
+    const liveStaff = getStoredStaffList();
     const branchMap: Record<string, { name: string; designation: string; total: number; breakdown: Record<string, number> }> = {
       'Palghar Branch': { name: 'Palghar Branch', designation: 'Palghar Regional Hub', total: 0, breakdown: {} },
       'Boisar Branch': { name: 'Boisar Branch', designation: 'Boisar Regional Hub', total: 0, breakdown: {} },
@@ -3262,8 +3291,8 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
     };
 
     filteredExecutiveData.forEach(st => {
-      const staffObj = RAW_STAFF_LIST.find(s => s.name.toLowerCase() === st.name.toLowerCase());
-      const branchLoc = staffObj?.location || 'Head Office';
+      const staffObj = liveStaff.find(s => s.name.toLowerCase() === st.name.toLowerCase());
+      const branchLoc = staffObj?.branch || staffObj?.location || 'Head Office';
       const branchKey = branchLoc.includes('Branch') || branchLoc === 'Head Office' ? branchLoc : `${branchLoc} Branch`;
       const target = branchMap[branchKey] || branchMap['Head Office'];
 
@@ -3335,7 +3364,7 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
   const filteredLeads = lostLeadsList.filter(l => {
     const matchSearch = !searchTableQuery || l.name.toLowerCase().includes(searchTableQuery.toLowerCase()) || l.executive.toLowerCase().includes(searchTableQuery.toLowerCase()) || l.reason.toLowerCase().includes(searchTableQuery.toLowerCase());
     const matchReason = selectedReasonFilter === 'All' || l.reason === selectedReasonFilter;
-    const matchStaff = selectedStaffFilter === 'All' || l.executive.toLowerCase().includes((RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase());
+    const matchStaff = selectedStaffFilter === 'All' || l.executive.toLowerCase().includes((getStoredStaffList().find(s => s.id === selectedStaffFilter)?.name || '').toLowerCase());
     const matchProject = selectedProjectFilter === 'All' || (l.project || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) || selectedProjectFilter.toLowerCase().includes((l.project || '').toLowerCase());
     return matchSearch && matchReason && matchStaff && matchProject;
   });
@@ -3361,7 +3390,7 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-            Lead Lost Reasons Report <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-black uppercase">All {RAW_STAFF_LIST.length} Staff Covered</span>
+            Lead Lost Reasons Report <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-black uppercase">All {getStoredStaffList().length} Staff Covered</span>
           </h2>
           <p className="text-[11px] text-slate-400 mt-0.5">Detailed breakdown of lost leads by reason category and staff executive</p>
         </div>
@@ -3430,7 +3459,7 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -3620,56 +3649,68 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
         </div>
 
         {/* 2-Column Visuals Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
           {/* Left Column (7 cols): Horizontal Multi-Bar Breakdown by Executive */}
-          <div className="lg:col-span-7 space-y-5">
-            <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center justify-between">
-              <span>{viewScope === 'Branch' ? 'Lost Reasons by Branch' : 'Lost Reasons by Executive'}</span>
-              <span className="text-[10px] font-bold text-slate-400">
-                {viewScope === 'Branch' ? `${filteredBranchData.length} Branches` : `${filteredExecutiveData.length} Executives`}
-              </span>
-            </h4>
+          <div className="lg:col-span-7 space-y-4">
+            {(() => {
+              const rawItems = viewScope === 'Branch' ? filteredBranchData : filteredExecutiveData;
+              const activeItems = rawItems.filter(item => item.total > 0);
+              return (
+                <>
+                  <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center justify-between">
+                    <span>{viewScope === 'Branch' ? 'Lost Reasons by Branch' : 'Lost Reasons by Executive'}</span>
+                    <span className="text-[10px] font-bold text-slate-400">
+                      {activeItems.length} of {rawItems.length} {viewScope === 'Branch' ? 'Branches' : 'Executives'} with Lost Leads
+                    </span>
+                  </h4>
 
-            <div className="space-y-4 font-sans text-xs">
-              {(viewScope === 'Branch' ? filteredBranchData : filteredExecutiveData).map(item => (
-                <div key={item.name} className="space-y-1">
+                  {activeItems.length === 0 ? (
+                    <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                      <p className="text-xs font-semibold text-slate-500">No lost leads recorded for the selected filters.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 font-sans text-xs">
+                      {activeItems.map(item => (
+                        <div key={item.name} className="space-y-1">
+                          {/* Name & Total */}
+                          <div className="flex justify-between items-center text-xs">
+                            <ClickableStaffName
+                              name={viewScope === 'Branch' ? `🏢 ${item.name}` : item.name}
+                              designation={item.designation}
+                              count={item.total}
+                              countLabel="Leads"
+                            />
+                          </div>
 
-                  {/* Name & Total */}
-                  <div className="flex justify-between items-center text-xs">
-                    <ClickableStaffName
-                      name={viewScope === 'Branch' ? `🏢 ${item.name}` : item.name}
-                      designation={item.designation}
-                      count={item.total}
-                      countLabel="Leads"
-                    />
-                  </div>
-
-                  {/* Horizontal Bar Stack */}
-                  <div className="h-6 w-full bg-slate-100 rounded-lg overflow-hidden flex items-center p-0.5 gap-0.5">
-                    {Object.entries(item.breakdown).map(([reason, count]) => {
-                      const cat = categories.find(c => c.key === reason);
-                      const widthPct = (count / item.total) * 100;
-                      return (
-                        <div
-                          key={reason}
-                          style={{ width: `${widthPct}%`, backgroundColor: cat?.color || '#333' }}
-                          className="h-full rounded-md flex items-center justify-end px-2 text-[10px] font-black text-slate-900 shadow-2xs transition-all hover:opacity-90"
-                          title={`${reason}: ${count} lead(s)`}
-                        >
-                          {count}
+                          {/* Horizontal Bar Stack */}
+                          <div className="h-5 w-full bg-slate-100 rounded-lg overflow-hidden flex items-center p-0.5 gap-0.5">
+                            {Object.entries(item.breakdown).map(([reason, count]) => {
+                              const cat = categories.find(c => c.key === reason);
+                              const widthPct = (count / item.total) * 100;
+                              return (
+                                <div
+                                  key={reason}
+                                  style={{ width: `${widthPct}%`, backgroundColor: cat?.color || '#333' }}
+                                  className="h-full rounded-md flex items-center justify-end px-2 text-[10px] font-black text-slate-900 shadow-2xs transition-all hover:opacity-90"
+                                  title={`${reason}: ${count} lead(s)`}
+                                >
+                                  {count}
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
-
-                </div>
-              ))}
-            </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           {/* Right Column (5 cols): Donut Pie Chart & Breakdown */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-center p-4 border-l border-slate-100 space-y-4">
+          <div className="lg:col-span-5 flex flex-col items-center justify-start p-4 lg:border-l border-slate-100 space-y-4">
             <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest text-center">
               Lost Reasons Share %
             </h4>
@@ -3912,8 +3953,8 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
 
   const realLeads = React.useMemo(() => getRealCrmLeads(), []);
   const staffList = React.useMemo(() => {
-    return RAW_STAFF_LIST.filter(st => {
-      const matchBranch = selectedBranchFilter === 'All' || (st.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
+    return getStoredStaffList().filter(st => {
+      const matchBranch = selectedBranchFilter === 'All' || (st.branch || st.location || 'Head Office').toLowerCase() === selectedBranchFilter.toLowerCase();
       const matchStaff = selectedStaffFilter === 'All' || st.id === selectedStaffFilter || st.name.toLowerCase().includes(selectedStaffFilter.toLowerCase());
       return matchBranch && matchStaff;
     });
@@ -3936,7 +3977,7 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
 
       const visits = staffLeads.filter(l => l.status === 'Visit done' || l.status === 'Site Visit' || l.siteVisitDone || (l.visitHistory && l.visitHistory.length > 0)).length;
       const followups = staffLeads.filter(l => (l.followUpHistory && l.followUpHistory.length > 0) || l.status === 'Opportunity' || l.status === 'Prospect').length;
-      const bookings = staffLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won').length;
+      const bookings = staffLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
       const revenueLakhs = bookings * 45;
 
       return {
@@ -4071,13 +4112,13 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
 
 export function ExecutiveSummaryReportPage({ currentUser }: { currentUser?: Staff } = {}) {
   const realLeads = React.useMemo(() => getRealCrmLeads(), []);
-  const staffList = React.useMemo(() => RAW_STAFF_LIST, []);
+  const staffList = React.useMemo(() => getStoredStaffList(), []);
 
   const totalLeads = realLeads.length;
   const newLeads = realLeads.filter(l => l.status === 'New Lead' || l.status === 'New').length;
   const contacted = realLeads.filter(l => l.status === 'Contacted' || l.status === 'Opportunity' || l.status === 'Prospect').length;
   const siteVisits = realLeads.filter(l => l.status === 'Visit done' || l.status === 'Site Visit' || l.siteVisitDone).length;
-  const booked = realLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won').length;
+  const booked = realLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
 
   const branches = ['Boisar', 'Palghar', 'Virar', 'Saphale', 'Head Office'];
 
@@ -4092,7 +4133,7 @@ export function ExecutiveSummaryReportPage({ currentUser }: { currentUser?: Staf
       });
 
       const bVisits = bLeads.filter(l => l.status === 'Visit done' || l.status === 'Site Visit' || l.siteVisitDone).length;
-      const bBooked = bLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed').length;
+      const bBooked = bLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
 
       return {
         branch: bName,
@@ -4977,7 +5018,7 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
         if (s.toLowerCase() === 'all' || s.toLowerCase().includes('all staff')) return 'All';
         const isSandeep = s.toLowerCase().includes('sandeep sharma');
         if (!isSandeep) {
-          const found = RAW_STAFF_LIST.find(st => st.name.toLowerCase() === s.toLowerCase() || st.id === s);
+          const found = getStoredStaffList().find(st => st.name.toLowerCase() === s.toLowerCase() || st.id === s);
           if (found) return found.id;
         } else if (isSuperAdmin) {
           return 'All';
@@ -4985,7 +5026,7 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
       }
     } catch { }
     if (activeUser && !isSuperAdmin) {
-      const found = RAW_STAFF_LIST.find(st => st.name.toLowerCase() === (activeUser.name || '').toLowerCase() || st.id === activeUser.id);
+      const found = getStoredStaffList().find(st => st.name.toLowerCase() === (activeUser.name || '').toLowerCase() || st.id === activeUser.id);
       return found ? found.id : activeUser.id;
     }
     return 'All';
@@ -5025,7 +5066,7 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
   // Sync selected staff filter when currentUser changes or URL updates (e.g. navigation / popstate)
   React.useEffect(() => {
     if (activeUser && !isSuperAdmin) {
-      const found = RAW_STAFF_LIST.find(st => st.name.toLowerCase() === (activeUser.name || '').toLowerCase() || st.id === activeUser.id);
+      const found = getStoredStaffList().find(st => st.name.toLowerCase() === (activeUser.name || '').toLowerCase() || st.id === activeUser.id);
       setSelectedStaffFilter(found ? found.id : activeUser.id);
     } else if (isSuperAdmin) {
       setSelectedStaffFilter('All');
@@ -5049,7 +5090,7 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
           if (s.toLowerCase() === 'all' || s.toLowerCase().includes('all staff') || (isSuperAdmin && s.toLowerCase().includes('sandeep sharma'))) {
             setSelectedStaffFilter('All');
           } else {
-            const found = RAW_STAFF_LIST.find(st => st.name.toLowerCase() === s.toLowerCase() || st.id === s);
+            const found = getStoredStaffList().find(st => st.name.toLowerCase() === s.toLowerCase() || st.id === s);
             if (found) setSelectedStaffFilter(found.id);
           }
         }
@@ -5132,12 +5173,14 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
       leadObj: Lead;
     }> = [];
 
-    const targetStaffObj = RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter);
+    const liveStaff = getStoredStaffList();
+    const targetStaffObj = liveStaff.find(s => s.id === selectedStaffFilter);
     const targetStaffName = targetStaffObj ? targetStaffObj.name.toLowerCase() : (selectedStaffFilter !== 'All' ? selectedStaffFilter.toLowerCase() : '');
     const activeLockedStaffName = (!isSuperAdmin && currentUser?.name) ? currentUser.name.toLowerCase() : targetStaffName;
 
     leads.forEach(lead => {
-      const execBranch = RAW_STAFF_LIST.find(s => s.name === lead.assignedTo)?.location || 'Boisar';
+      const execRec = liveStaff.find(s => s.name === lead.assignedTo);
+      const execBranch = execRec?.branch || execRec?.location || 'Boisar';
       const matchBranch = selectedBranchFilter === 'All' || execBranch.toLowerCase() === selectedBranchFilter.toLowerCase();
       const matchProject = selectedProjectFilter === 'All' || (lead.projectInterested || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) || selectedProjectFilter.toLowerCase().includes((lead.projectInterested || '').toLowerCase());
 
@@ -5185,8 +5228,8 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
               sec = f.duration;
             }
 
-            const staffObj = RAW_STAFF_LIST.find(s => s.name.toLowerCase() === callExecLower);
-            const callBranch = staffObj?.location || execBranch;
+            const staffObj = liveStaff.find(s => s.name.toLowerCase() === callExecLower);
+            const callBranch = staffObj?.branch || staffObj?.location || execBranch;
 
             list.push({
               id: f.id || `CALL-${lead.id}-${idx}`,
@@ -5217,12 +5260,14 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
 
   // Aggregate call activity stats across leads (sorted with called leads first)
   const filteredLeads = React.useMemo(() => {
-    const targetStaffObj = RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter);
+    const liveStaff = getStoredStaffList();
+    const targetStaffObj = liveStaff.find(s => s.id === selectedStaffFilter);
     const targetStaffName = targetStaffObj ? targetStaffObj.name.toLowerCase() : (selectedStaffFilter !== 'All' ? selectedStaffFilter.toLowerCase() : '');
     const activeLockedStaffName = (!isSuperAdmin && currentUser?.name) ? currentUser.name.toLowerCase() : targetStaffName;
 
     const result = leads.filter(l => {
-      const execBranch = RAW_STAFF_LIST.find(s => s.name === l.assignedTo)?.location || 'Boisar';
+      const execRec = liveStaff.find(s => s.name === l.assignedTo);
+      const execBranch = execRec?.branch || execRec?.location || 'Boisar';
       const matchBranch = selectedBranchFilter === 'All' || execBranch.toLowerCase() === selectedBranchFilter.toLowerCase();
       const matchProject = selectedProjectFilter === 'All' || (l.projectInterested || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) || selectedProjectFilter.toLowerCase().includes((l.projectInterested || '').toLowerCase());
 
@@ -5363,7 +5408,8 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
     } else {
       const headers = ['Customer Lead', 'Phone Number', 'Assigned Executive', 'Branch Location', 'Lead Stage', 'Followup Status', 'Project', 'Total Calls', 'Last Call Date', 'Last Call Direction', 'Last Call Outcome', 'Last Call Duration'];
       const rows = filteredLeads.map(l => {
-        const execBranch = RAW_STAFF_LIST.find(s => s.name === l.assignedTo)?.location || 'Boisar';
+        const execRec = getStoredStaffList().find(s => s.name === l.assignedTo);
+        const execBranch = execRec?.branch || execRec?.location || 'Boisar';
         const lastCall = (l.followUpHistory && l.followUpHistory.length > 0) ? l.followUpHistory[0] : null;
         const missedText = isLeadMissedFollowup(l) ? 'Missed Followup (Overdue)' : (isLeadScheduledFollowup(l) ? 'Scheduled' : 'Normal');
         return [
@@ -5462,7 +5508,7 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -5826,7 +5872,8 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
                   </tr>
                 ) : (
                   filteredLeads.map((l) => {
-                    const execBranch = RAW_STAFF_LIST.find(s => s.name === l.assignedTo)?.location || 'Boisar';
+                    const execRec = getStoredStaffList().find(s => s.name === l.assignedTo);
+                    const execBranch = execRec?.branch || execRec?.location || 'Boisar';
                     const hasCalls = l.followUpHistory && l.followUpHistory.length > 0;
                     const lastCall = hasCalls ? l.followUpHistory[0] : null;
                     const isMissed = isLeadMissedFollowup(l);
@@ -5955,6 +6002,8 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
   const [branchFilter, setBranchFilter] = React.useState(isBranchRestricted ? userBranch : 'All');
   const [staffFilter, setStaffFilter] = React.useState('All');
   const [projectFilter, setProjectFilter] = React.useState('All');
+  const [campaignFilter, setCampaignFilter] = React.useState('All');
+  const [sourceFilter, setSourceFilter] = React.useState('All');
   const [dateFilterOption, setDateFilterOption] = React.useState<DateFilterOption>('Today');
   const [customStartDate, setCustomStartDate] = React.useState('2026-07-01');
   const [customEndDate, setCustomEndDate] = React.useState('2026-07-25');
@@ -5974,9 +6023,11 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
     if (branchFilter !== 'All' && !isBranchRestricted) count++;
     if (staffFilter !== 'All') count++;
     if (projectFilter !== 'All') count++;
+    if (campaignFilter !== 'All') count++;
+    if (sourceFilter !== 'All') count++;
     if (dateFilterOption !== 'Today') count++;
     return count;
-  }, [branchFilter, isBranchRestricted, staffFilter, projectFilter, dateFilterOption]);
+  }, [branchFilter, isBranchRestricted, staffFilter, projectFilter, campaignFilter, sourceFilter, dateFilterOption]);
 
   const realLeads = React.useMemo(() => getRealCrmLeads(), []);
 
@@ -5984,17 +6035,57 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
     return getReportScopedStaffList(activeUser, branchFilter);
   }, [activeUser, branchFilter]);
 
+  const followupProjectOptions = React.useMemo(() => {
+    return getCrmProjectsList(activeUser, branchFilter).map(p => p.label);
+  }, [activeUser, branchFilter]);
+
+  const followupCampaignOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    realLeads.forEach(l => {
+      const c = l.campaignName || (l as any).adName || (l as any).formName;
+      if (c && String(c).trim()) set.add(String(c).trim());
+    });
+    return Array.from(set).sort();
+  }, [realLeads]);
+
+  const followupSourceOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    realLeads.forEach(l => {
+      const s = normalizeReportSource(l.source || l.leadSource);
+      if (s && s !== 'All') set.add(s);
+    });
+    return Array.from(set).sort();
+  }, [realLeads]);
+
   // Real staff follow-ups computed directly from actual lead interactions & filtered by date presets
   const rawStaffFollowups = React.useMemo(() => {
-    return scopedStaffList.map(st => {
+    return scopedStaffList
+      .filter(st => staffFilter === 'All' || st.id === staffFilter || st.name === staffFilter)
+      .map(st => {
       const staffLeads = realLeads.filter(l => {
         const assigned = (l.assignedTo || '').toLowerCase();
         const sName = st.name.toLowerCase();
-        return assigned.includes(sName) || sName.includes(assigned) || l.assignedStaffId === st.id;
+        const matchStaff = assigned.includes(sName) || sName.includes(assigned) || l.assignedStaffId === st.id;
+        if (!matchStaff) return false;
+
+        if (projectFilter !== 'All') {
+          const lp = (l.projectInterested || '').toLowerCase();
+          const pf = projectFilter.toLowerCase();
+          if (!lp.includes(pf) && !pf.includes(lp)) return false;
+        }
+        if (campaignFilter !== 'All') {
+          const lc = (l.campaignName || (l as any).adName || (l as any).formName || '').toLowerCase();
+          if (lc !== campaignFilter.toLowerCase()) return false;
+        }
+        if (sourceFilter !== 'All') {
+          if (!matchesReportSource(l.source || l.leadSource, sourceFilter)) return false;
+        }
+        return true;
       });
 
       let conducted = 0;
       let scheduled = 0;
+      let pending = 0;
       let missed = 0;
       let cancelled = 0;
 
@@ -6011,7 +6102,8 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
             if (stg.includes('conducted') || stg.includes('completed') || stg.includes('done') || stg.includes('contacted')) conducted++;
             else if (stg.includes('missed')) missed++;
             else if (stg.includes('cancel')) cancelled++;
-            else scheduled++;
+            else if (stg.includes('schedul')) scheduled++;
+            else pending++;
           });
 
           // If no specific log in followUpHistory matched but lead itself was created in date range
@@ -6019,7 +6111,8 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
             if (l.status === 'Contacted' || l.status === 'Opportunity' || l.status === 'Visit done') conducted++;
             else if (l.status === 'Missed Followup' || l.status === 'Missed') missed++;
             else if (l.status === 'Lost' || l.status === 'Unqualified') cancelled++;
-            else scheduled++;
+            else if (l.status === 'Visit Scheduled') scheduled++;
+            else pending++;
           }
         } else {
           // If no followUpHistory array, check nextFollowUpDate / createdDate
@@ -6028,16 +6121,18 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
             if (l.status === 'Contacted' || l.status === 'Opportunity' || l.status === 'Visit done' || l.status === 'Booked') conducted++;
             else if (l.status === 'Missed Followup' || l.status === 'Missed') missed++;
             else if (l.status === 'Lost' || l.status === 'Unqualified') cancelled++;
-            else scheduled++;
+            else if (l.status === 'Visit Scheduled') scheduled++;
+            else pending++;
           }
         }
       });
 
       const statuses = [
-        { name: 'Pending', count: scheduled, color: 'bg-[#65a30d]', text: 'text-[#65a30d]', hex: '#65a30d' },
-        { name: 'Cancelled', count: cancelled, color: 'bg-[#0f172a]', text: 'text-[#0f172a]', hex: '#0f172a' },
-        { name: 'Missed', count: missed, color: 'bg-[#38bdf8]', text: 'text-[#0284c7]', hex: '#38bdf8' },
-        { name: 'Conducted', count: conducted, color: 'bg-[#5eead4]', text: 'text-teal-600', hex: '#5eead4' },
+        { name: 'Pending', count: pending, color: 'bg-amber-400', text: 'text-amber-600', hex: '#f59e0b' },
+        { name: 'Scheduled', count: scheduled, color: 'bg-blue-500', text: 'text-blue-600', hex: '#3b82f6' },
+        { name: 'Cancelled', count: cancelled, color: 'bg-slate-800', text: 'text-slate-800', hex: '#1e293b' },
+        { name: 'Missed', count: missed, color: 'bg-rose-500', text: 'text-rose-600', hex: '#ef4444' },
+        { name: 'Conducted', count: conducted, color: 'bg-emerald-500', text: 'text-emerald-600', hex: '#10b981' },
       ];
 
       return {
@@ -6049,7 +6144,7 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
         statuses
       };
     });
-  }, [realLeads, dateFilterOption, customStartDate, customEndDate]);
+  }, [scopedStaffList, staffFilter, projectFilter, campaignFilter, sourceFilter, realLeads, dateFilterOption, customStartDate, customEndDate]);
 
   // Process data for each staff member
   const processedStaff = React.useMemo(() => {
@@ -6088,10 +6183,11 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
           name: bName,
           staffCount: 0,
           statuses: [
-            { name: 'Pending', count: 0, color: 'bg-[#65a30d]', text: 'text-[#65a30d]', hex: '#65a30d' },
-            { name: 'Cancelled', count: 0, color: 'bg-[#0f172a]', text: 'text-[#0f172a]', hex: '#0f172a' },
-            { name: 'Missed', count: 0, color: 'bg-[#38bdf8]', text: 'text-[#0284c7]', hex: '#38bdf8' },
-            { name: 'Conducted', count: 0, color: 'bg-[#5eead4]', text: 'text-teal-600', hex: '#5eead4' },
+            { name: 'Pending', count: 0, color: 'bg-amber-400', text: 'text-amber-600', hex: '#f59e0b' },
+            { name: 'Scheduled', count: 0, color: 'bg-blue-500', text: 'text-blue-600', hex: '#3b82f6' },
+            { name: 'Cancelled', count: 0, color: 'bg-slate-800', text: 'text-slate-800', hex: '#1e293b' },
+            { name: 'Missed', count: 0, color: 'bg-rose-500', text: 'text-rose-600', hex: '#ef4444' },
+            { name: 'Conducted', count: 0, color: 'bg-emerald-500', text: 'text-emerald-600', hex: '#10b981' },
           ]
         };
       }
@@ -6208,6 +6304,8 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
         setStaffFilter={setStaffFilter}
         projectFilter={projectFilter}
         setProjectFilter={setProjectFilter}
+        sourceFilter={sourceFilter}
+        setSourceFilter={setSourceFilter}
         dateFilterOption={dateFilterOption}
         setDateFilterOption={setDateFilterOption}
         customStartDate={customStartDate}
@@ -6218,55 +6316,108 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
           setBranchFilter('All');
           setStaffFilter('All');
           setProjectFilter('All');
+          setCampaignFilter('All');
+          setSourceFilter('All');
           setDateFilterOption('Today');
         }}
       />
 
       {/* Dimension Sub-Bar & Toolbar */}
-      <div className="bg-white p-3 px-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-        {/* Sub Tabs */}
-        <div className="flex items-center gap-4 font-semibold text-slate-500">
-          {['Sales', 'Branch'].map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`hover:text-slate-800 transition-colors cursor-pointer ${activeTab === tab ? 'text-[#6b52d1] font-bold underline' : ''
-                }`}
-            >
-              {tab}
+      <div className="bg-white p-3 px-4 rounded-2xl border border-slate-200 shadow-xs space-y-2.5 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Sub Tabs */}
+          <div className="flex items-center gap-4 font-semibold text-slate-500">
+            {['Sales', 'Branch'].map(tab => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`hover:text-slate-800 transition-colors cursor-pointer ${activeTab === tab ? 'text-[#6b52d1] font-bold underline' : ''
+                  }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          {/* View Mode Selector: Table / Graph / Both */}
+          <ReportViewModeSelector
+            viewMode={viewMode}
+            setViewMode={setViewMode}
+            graphType={graphType}
+            setGraphType={setGraphType}
+          />
+
+          {/* Action Controls */}
+          <div className="flex items-center gap-3 font-medium text-slate-600 self-end sm:self-auto">
+            <button onClick={() => window.location.reload()} className="flex items-center gap-1 hover:text-slate-900 cursor-pointer">
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
             </button>
-          ))}
+            <span className="text-slate-300">|</span>
+            <button onClick={() => window.print()} className="hover:text-slate-900 cursor-pointer">Print</button>
+            <span className="text-slate-300">|</span>
+            <button
+              onClick={handleExportCSV}
+              className="flex items-center gap-1 text-[#6b52d1] font-bold hover:underline cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="whitespace-nowrap">📥 Export</span>
+            </button>
+          </div>
         </div>
 
-        {/* View Mode Selector: Table / Graph / Both */}
-        <ReportViewModeSelector
-          viewMode={viewMode}
-          setViewMode={setViewMode}
-          graphType={graphType}
-          setGraphType={setGraphType}
-        />
+        {/* Project, Campaign & Source Filters */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+          <div className="w-56">
+            <SearchableSelect
+              icon={Building2}
+              placeholder={`All Projects (${followupProjectOptions.length})`}
+              value={projectFilter}
+              onChange={setProjectFilter}
+              options={followupProjectOptions.map(p => ({ id: p, label: p }))}
+            />
+          </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center gap-3 font-medium text-slate-600 self-end sm:self-auto">
-          <button onClick={() => window.location.reload()} className="flex items-center gap-1 hover:text-slate-900 cursor-pointer">
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </button>
-          <span className="text-slate-300">|</span>
-          <button onClick={() => window.print()} className="hover:text-slate-900 cursor-pointer">Print</button>
-          <span className="text-slate-300">|</span>
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-1 text-[#6b52d1] font-bold hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          <select
+            value={campaignFilter}
+            onChange={(e) => setCampaignFilter(e.target.value)}
+            className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold text-slate-700 focus:outline-none focus:border-[#6b52d1] cursor-pointer max-w-[200px]"
           >
-            <span className="whitespace-nowrap">📥 Export</span>
-          </button>
+            <option value="All">🎯 All Campaigns</option>
+            {followupCampaignOptions.map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold text-slate-700 focus:outline-none focus:border-[#6b52d1] cursor-pointer max-w-[180px]"
+          >
+            <option value="All">🌐 All Sources</option>
+            {followupSourceOptions.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+
+          {(projectFilter !== 'All' || campaignFilter !== 'All' || sourceFilter !== 'All') && (
+            <button
+              type="button"
+              onClick={() => {
+                setProjectFilter('All');
+                setCampaignFilter('All');
+                setSourceFilter('All');
+              }}
+              className="text-[11px] font-bold text-rose-600 hover:underline px-2 py-1 cursor-pointer"
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
       </div>
 
       {/* Visual Chart Canvas when Graph or Both View Mode is Active */}
       {(viewMode === 'graph' || viewMode === 'both') && (
         <UniversalReportGraph
-          data={activeDisplayItems.map(s => ({ name: s.name, count: s.staffTotal }))}
+          data={activeDisplayItems.filter(s => s.staffTotal > 0).map(s => ({ name: s.name, count: s.staffTotal }))}
           dataKey="count"
           nameKey="name"
           chartType={graphType}
@@ -6283,19 +6434,19 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
             {/* Status Legends */}
             <div className="flex flex-wrap items-center gap-5 text-xs font-semibold text-slate-600">
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#a7f3d0]" /> Scheduled
+                <span className="w-3 h-3 rounded-full bg-blue-500" /> Scheduled
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#5eead4]" /> Conducted
+                <span className="w-3 h-3 rounded-full bg-emerald-500" /> Conducted
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#38bdf8]" /> Missed
+                <span className="w-3 h-3 rounded-full bg-rose-500" /> Missed
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#0f172a]" /> Cancelled
+                <span className="w-3 h-3 rounded-full bg-slate-800" /> Cancelled
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#65a30d]" /> Pending
+                <span className="w-3 h-3 rounded-full bg-amber-400" /> Pending
               </span>
             </div>
 
@@ -6310,12 +6461,12 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
 
             {/* Left Column: Stacked Horizontal Bar for ALL STAFF / BRANCHES (7 Cols) */}
             <div className="lg:col-span-7 space-y-3.5 divide-y divide-slate-100">
-              {activeDisplayItems.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 font-semibold">
-                  No followups found for the selected date range ({dateFilterOption}).
+              {activeDisplayItems.filter(s => s.staffTotal > 0).length === 0 ? (
+                <div className="p-8 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-400 text-xs font-semibold">
+                  No followups found for the selected filters ({dateFilterOption}).
                 </div>
               ) : (
-                activeDisplayItems.map(staff => (
+                activeDisplayItems.filter(s => s.staffTotal > 0).map(staff => (
                   <div key={staff.name} className="pt-3 first:pt-0 flex flex-col md:flex-row md:items-center gap-3">
 
                     {/* Staff / Branch Name Label */}
@@ -6817,7 +6968,7 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -6974,10 +7125,16 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
         </div>
 
         {/* DIAGRAM VIEW 1: Horizontal Segmented Bar Diagram */}
-        {chartType === 'Bar Chart' ? (
-          <div className="py-2 space-y-6 divide-y divide-slate-100">
-            {staffSiteVisitBreakdown.map((entity) => (
-              <div key={`${entity.id || entity.name}-${entity.name}`} className="pt-5 first:pt-0 flex flex-col md:flex-row md:items-center gap-4">
+        {chartType === 'Bar Chart' ? (() => {
+          const activeVisitEntities = staffSiteVisitBreakdown.filter(e => e.totalVisits > 0);
+          return activeVisitEntities.length === 0 ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No site visits recorded for the selected filters.
+            </div>
+          ) : (
+            <div className="py-2 space-y-6 divide-y divide-slate-100">
+              {activeVisitEntities.map((entity) => (
+              <div key={`${entity.id || entity.name}-${entity.name}`} className="pt-5 first:pt-0 flex flex-col md:flex-row md:items-start gap-4">
 
                 {/* Y-Axis Executive Info Box */}
                 <div className="w-64 text-xs font-bold text-slate-700 shrink-0 space-y-1">
@@ -7007,38 +7164,40 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                   </div>
                 </div>
 
-                {/* Horizontal Stage Stack Diagram */}
-                <div className="flex-1 space-y-2.5 pl-4 border-l-2 border-slate-200">
-                  {entity.stages.map(stage => (
+                {/* Horizontal Compact Stage Bars */}
+                <div className="flex-1 space-y-1 pl-4 border-l border-slate-200 min-w-0">
+                  {entity.stages.filter(stage => stage.count > 0 || selectedStageFilter !== 'All').map(stage => (
                     <div
                       key={stage.label}
-                      className="space-y-1 group cursor-pointer"
+                      className="flex items-center gap-2 group cursor-pointer py-0.5 rounded hover:bg-slate-50/80 transition-colors"
                       onClick={() => handleOpenLeadModal(entity.name, stage.key, entity.rawLeads)}
+                      title={`${entity.name} · ${stage.label}: ${stage.count} visits (${stage.pct}%)`}
                     >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className={`${stage.text} group-hover:underline`}>{stage.label}</span>
-                        <span className="font-mono text-slate-700 font-bold group-hover:text-[#6b52d1]">
-                          {stage.count} leads ({stage.pct}%) 👁️
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-6 rounded-xl overflow-hidden relative flex items-center px-2.5 shadow-2xs border border-slate-200/60 group-hover:border-[#6b52d1]">
-                        <div
-                          className={`h-6 rounded-xl transition-all absolute left-0 top-0 bottom-0 shadow-2xs group-hover:opacity-90 ${stage.color}`}
-                          style={{ width: `${Math.max(stage.pct, stage.count > 0 ? 3 : 0)}%`, backgroundColor: stage.barBg }}
-                        />
-                        <span className="relative z-10 text-[11px] font-black pl-2 font-mono text-slate-900 drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]">
-                          {stage.count} ({stage.pct}%)
-                        </span>
-                      </div>
+                      <div
+                        className={`h-2.5 rounded-r-sm transition-all shrink-0 group-hover:opacity-85 ${stage.color}`}
+                        style={{
+                          width: `${Math.max(Number(stage.pct) * 0.72, stage.count > 0 ? 1.5 : 0.5)}%`,
+                          backgroundColor: stage.barBg || '#6366f1'
+                        }}
+                      />
+                      <span className="text-[11px] font-semibold text-slate-700 group-hover:text-[#6b52d1] whitespace-nowrap font-mono">
+                        {stage.label} <span className="text-slate-500">({stage.count}/{entity.totalVisits})({stage.pct}%)</span>
+                      </span>
                     </div>
                   ))}
                 </div>
 
               </div>
-            ))}
-          </div>
-        ) : (
+              ))}
+            </div>
+          );
+        })() : (
           /* DIAGRAM VIEW 2: Recharts Pie Chart / Donut Distribution */
+          overallStageTotals.every(s => s.count === 0) ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No site visit stage data recorded for the selected filters.
+            </div>
+          ) : (
           <div className="py-6 flex flex-col lg:flex-row items-center justify-around gap-6">
             <div className="h-80 w-full max-w-xl cursor-pointer">
               <ResponsiveContainer width="100%" height="100%">
@@ -7084,6 +7243,7 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
               </div>
             </div>
           </div>
+          )
         )}
       </div>
 
@@ -7123,11 +7283,22 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {selectedStaffForLeadsModal.leads.map(l => (
-                    <tr key={l.id} className="hover:bg-slate-50 transition-colors">
+                  {selectedStaffForLeadsModal.leads.map(l => {
+                    const openLeadDetails = () => {
+                      setSelectedStaffForLeadsModal(null);
+                      window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
+                      window.dispatchEvent(new Event('popstate'));
+                    };
+                    return (
+                    <tr
+                      key={l.id}
+                      onClick={openLeadDetails}
+                      className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                      title="Click to open lead details"
+                    >
                       <td className="p-3 font-bold text-slate-900 border-r border-slate-100">
                         <span className="text-[10px] text-slate-400 block font-mono">#{l.id}</span>
-                        {l.name}
+                        <span className="text-[#6b52d1] hover:underline">{l.name}</span>
                       </td>
                       <td className="p-3 font-mono font-semibold text-slate-700 border-r border-slate-100">{l.phone}</td>
                       <td className="p-3 font-bold text-slate-800 border-r border-slate-100">{l.projectInterested || (l as any).project || 'Mahadev Complex'}</td>
@@ -7139,10 +7310,9 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                       <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
                       <td className="p-3 text-center">
                         <button
-                          onClick={() => {
-                            setSelectedStaffForLeadsModal(null);
-                            window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
-                            window.dispatchEvent(new Event('popstate'));
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openLeadDetails();
                           }}
                           className="px-3 py-1 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl text-[11px] shadow-2xs cursor-pointer"
                         >
@@ -7150,7 +7320,8 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -7662,7 +7833,7 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -7819,10 +7990,16 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
         </div>
 
         {/* DIAGRAM VIEW 1: Horizontal Segmented Bar Diagram */}
-        {chartType === 'Bar Chart' ? (
-          <div className="py-2 space-y-6 divide-y divide-slate-100">
-            {displayedCampaigns.map((camp) => (
-              <div key={camp.name} className="pt-5 first:pt-0 flex flex-col md:flex-row md:items-center gap-4">
+        {chartType === 'Bar Chart' ? (() => {
+          const activeCampaigns = displayedCampaigns.filter(c => c.totalVisits > 0);
+          return activeCampaigns.length === 0 ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No campaign site visits recorded for the selected filters.
+            </div>
+          ) : (
+            <div className="py-2 space-y-6 divide-y divide-slate-100">
+              {activeCampaigns.map((camp) => (
+              <div key={camp.name} className="pt-5 first:pt-0 flex flex-col md:flex-row md:items-start gap-4">
 
                 {/* Y-Axis Campaign Info Box */}
                 <div className="w-64 text-xs font-bold text-slate-700 shrink-0 space-y-1">
@@ -7852,38 +8029,40 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                   </div>
                 </div>
 
-                {/* Horizontal Stage Stack Diagram */}
-                <div className="flex-1 space-y-2.5 pl-4 border-l-2 border-slate-200">
-                  {camp.stages.map(stage => (
+                {/* Horizontal Compact Stage Bars */}
+                <div className="flex-1 space-y-1 pl-4 border-l border-slate-200 min-w-0">
+                  {camp.stages.filter(stage => stage.count > 0 || selectedStageFilter !== 'All').map(stage => (
                     <div
                       key={stage.label}
-                      className="space-y-1 group cursor-pointer"
+                      className="flex items-center gap-2 group cursor-pointer py-0.5 rounded hover:bg-slate-50/80 transition-colors"
                       onClick={() => handleOpenLeadModal(camp.name, stage.key, camp.rawLeads)}
+                      title={`${camp.name} · ${stage.label}: ${stage.count} visits (${stage.pct}%)`}
                     >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className={`${stage.text} group-hover:underline`}>{stage.label}</span>
-                        <span className="font-mono text-slate-700 font-bold group-hover:text-[#6b52d1]">
-                          {stage.count} leads ({stage.pct}%) 👁️
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-6 rounded-xl overflow-hidden relative flex items-center px-2.5 shadow-2xs border border-slate-200/60 group-hover:border-[#6b52d1]">
-                        <div
-                          className={`h-6 rounded-xl transition-all absolute left-0 top-0 bottom-0 shadow-2xs group-hover:opacity-90 ${stage.color}`}
-                          style={{ width: `${Math.max(stage.pct, stage.count > 0 ? 3 : 0)}%`, backgroundColor: stage.barBg }}
-                        />
-                        <span className="relative z-10 text-[11px] font-black pl-2 font-mono text-slate-900 drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]">
-                          {stage.count} ({stage.pct}%)
-                        </span>
-                      </div>
+                      <div
+                        className={`h-2.5 rounded-r-sm transition-all shrink-0 group-hover:opacity-85 ${stage.color}`}
+                        style={{
+                          width: `${Math.max(Number(stage.pct) * 0.72, stage.count > 0 ? 1.5 : 0.5)}%`,
+                          backgroundColor: stage.barBg || '#6366f1'
+                        }}
+                      />
+                      <span className="text-[11px] font-semibold text-slate-700 group-hover:text-[#6b52d1] whitespace-nowrap font-mono">
+                        {stage.label} <span className="text-slate-500">({stage.count}/{camp.totalVisits})({stage.pct}%)</span>
+                      </span>
                     </div>
                   ))}
                 </div>
 
               </div>
-            ))}
-          </div>
-        ) : (
+              ))}
+            </div>
+          );
+        })() : (
           /* DIAGRAM VIEW 2: Recharts Pie Chart / Donut Distribution */
+          overallCampaignTotals.every(c => c.count === 0) ? (
+            <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+              No campaign site visit data recorded for the selected filters.
+            </div>
+          ) : (
           <div className="py-6 flex flex-col lg:flex-row items-center justify-around gap-6">
             <div className="h-80 w-full max-w-xl cursor-pointer">
               <ResponsiveContainer width="100%" height="100%">
@@ -7929,6 +8108,7 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
               </div>
             </div>
           </div>
+          )
         )}
       </div>
 
@@ -7968,11 +8148,22 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {selectedCampaignForLeadsModal.leads.map(l => (
-                    <tr key={l.id} className="hover:bg-slate-50 transition-colors">
+                  {selectedCampaignForLeadsModal.leads.map(l => {
+                    const openLeadDetails = () => {
+                      setSelectedCampaignForLeadsModal(null);
+                      window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
+                      window.dispatchEvent(new Event('popstate'));
+                    };
+                    return (
+                    <tr
+                      key={l.id}
+                      onClick={openLeadDetails}
+                      className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                      title="Click to open lead details"
+                    >
                       <td className="p-3 font-bold text-slate-900 border-r border-slate-100">
                         <span className="text-[10px] text-slate-400 block font-mono">#{l.id}</span>
-                        {l.name}
+                        <span className="text-[#6b52d1] hover:underline">{l.name}</span>
                       </td>
                       <td className="p-3 font-mono font-semibold text-slate-700 border-r border-slate-100">{l.phone}</td>
                       <td className="p-3 font-bold text-slate-800 border-r border-slate-100">{l.projectInterested || (l as any).project || 'Mahadev Complex'}</td>
@@ -7984,10 +8175,9 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                       <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
                       <td className="p-3 text-center">
                         <button
-                          onClick={() => {
-                            setSelectedCampaignForLeadsModal(null);
-                            window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
-                            window.dispatchEvent(new Event('popstate'));
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openLeadDetails();
                           }}
                           className="px-3 py-1 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl text-[11px] shadow-2xs cursor-pointer"
                         >
@@ -7995,7 +8185,8 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -8190,9 +8381,19 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         return isAssigned && matchProject && matchSource && matchDate;
       });
 
-      const confirmedCount = staffLeads.filter(l => (l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won') && l.bookingApprovalStatus !== 'Cancelled').length;
-      const tentativeCount = staffLeads.filter(l => l.bookingApprovalStatus === 'Pending Approval' || (l.bookingApprovalStatus as string) === 'Pending' || l.status === 'Opportunity').length;
-      const cancelledCount = staffLeads.filter(l => l.status === ('Booking Cancelled' as any) || l.bookingApprovalStatus === 'Cancelled' || !!l.cancellationReason).length;
+      const cancelledCount = staffLeads.filter(l =>
+        l.status === ('Booking Cancelled' as any) ||
+        l.status === 'Cancelled' ||
+        l.bookingApprovalStatus === 'Cancelled' ||
+        (l as any).bookingStatus === 'Cancelled' ||
+        Boolean(l.cancellationReason) ||
+        Boolean((l as any).cancelledAt)
+      ).length;
+      const confirmedCount = staffLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
+      const tentativeCount = staffLeads.filter(l =>
+        !(l.status === ('Booking Cancelled' as any) || l.status === 'Cancelled' || l.bookingApprovalStatus === 'Cancelled' || (l as any).bookingStatus === 'Cancelled' || Boolean(l.cancellationReason) || Boolean((l as any).cancelledAt)) &&
+        (l.bookingApprovalStatus === 'Pending Approval' || (l.bookingApprovalStatus as string) === 'Pending' || l.status === 'Opportunity')
+      ).length;
 
       const statuses = [];
       if (confirmedCount > 0) {
@@ -8312,10 +8513,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   }, [realLeads, filteredStaffList, selectedProjectFilter, selectedSourceFilter, dateFilterOption, customStartDate, customEndDate]);
 
   const systemBookedLeads = React.useMemo(() => {
-    return filteredReportBookingLeads.filter(l =>
-      (l.status === 'Booked' || l.status === 'Deal Closed' || (l.status as string) === 'Won' || isLeadBookingConfirmed(l)) &&
-      l.bookingApprovalStatus !== 'Cancelled'
-    );
+    return filteredReportBookingLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l));
   }, [filteredReportBookingLeads]);
 
   const cancelledBookingsList = React.useMemo(() => {
@@ -8323,7 +8521,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       l.status === ('Booking Cancelled' as any) ||
       l.status === 'Cancelled' ||
       l.bookingApprovalStatus === 'Cancelled' ||
-      Boolean(l.cancellationReason)
+      l.bookingApprovalStatus === 'Rejected' ||
+      (l as any).bookingStatus === 'Cancelled' ||
+      Boolean(l.cancellationReason) ||
+      Boolean((l as any).cancelledAt)
     );
   }, [filteredReportBookingLeads]);
 
@@ -8585,7 +8786,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                 <option value={userBranch} className="text-slate-900 bg-white font-bold">{userBranch} Branch ({scopedStaffList.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All" className="text-slate-900 bg-white font-bold">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All" className="text-slate-900 bg-white font-bold">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar" className="text-slate-900 bg-white font-bold">Boisar (4 Staff)</option>
                   <option value="Palghar" className="text-slate-900 bg-white font-bold">Palghar (6 Staff)</option>
                   <option value="Virar" className="text-slate-900 bg-white font-bold">Virar (5 Staff)</option>
@@ -8617,21 +8818,19 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
             />
           </div>
 
-          {/* Project Filter */}
+          {/* Project Filter with SearchableSelect */}
           <div>
-            <label className="block text-[10px] font-black text-slate-600 uppercase tracking-widest mb-1">
-              🏢 PROPERTY PROJECT
-            </label>
-            <select
+            <SearchableSelect
+              label="Property Project"
+              icon={Building2}
+              placeholder={`All Projects (${getStoredMasterProjects().length})`}
               value={selectedProjectFilter}
-              onChange={(e) => setSelectedProjectFilter(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl p-2.5 font-bold focus:border-indigo-500 focus:bg-white focus:outline-none cursor-pointer shadow-2xs"
-            >
-              <option value="All" className="text-slate-900 bg-white font-bold">All Projects</option>
-              {MASTER_PROJECTS_LIST.map(p => (
-                <option key={p} value={p} className="text-slate-900 bg-white font-bold">{p}</option>
-              ))}
-            </select>
+              onChange={setSelectedProjectFilter}
+              options={getStoredMasterProjects().map(p => ({
+                id: p,
+                label: p
+              }))}
+            />
           </div>
 
           {/* Lead Source Filter */}
@@ -8734,13 +8933,14 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           <div className="lg:col-span-7 space-y-6 divide-y divide-slate-100">
 
             {/* TAB 1: SALES & EMPLOYEES */}
-            {activeTab === 'Sales' && (
-              processedStaff.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 font-semibold">
-                  No staff members match the selected branch/employee filters.
+            {activeTab === 'Sales' && (() => {
+              const activeBookingStaff = processedStaff.filter(s => s.staffTotal > 0);
+              return activeBookingStaff.length === 0 ? (
+                <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+                  No bookings recorded for the selected filters.
                 </div>
               ) : (
-                processedStaff.map((staff) => (
+                activeBookingStaff.map((staff) => (
                   <div key={staff.id || staff.name} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                       <ClickableStaffName name={staff.name} designation={staff.designation} count={staff.staffTotal} />
@@ -8765,12 +8965,18 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                     </div>
                   </div>
                 ))
-              )
-            )}
+              );
+            })()}
 
             {/* TAB 2: BRANCH TEAMS */}
-            {activeTab === 'Team' && (
-              branchTeamAggregates.map((team) => (
+            {activeTab === 'Team' && (() => {
+              const activeTeams = branchTeamAggregates.filter(t => t.totalBookings > 0);
+              return activeTeams.length === 0 ? (
+                <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
+                  No branch team bookings recorded for the selected filters.
+                </div>
+              ) : (
+                activeTeams.map((team) => (
                 <div key={team.branch} className="pt-4 first:pt-0 space-y-3">
                   <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
                     <div>
@@ -8778,7 +8984,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                         🏢 {team.branch} Branch Team
                       </h4>
                       <p className="text-[11px] text-slate-500 font-medium">
-                        {team.staffMembers.length} Team Members Assigned
+                        {team.staffMembers.filter(st => st.staffTotal > 0).length} Active Contributors
                       </p>
                     </div>
                     <span className="px-3 py-1 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-lg font-mono">
@@ -8787,7 +8993,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   </div>
 
                   <div className="pl-3 space-y-2">
-                    {team.staffMembers.map(st => (
+                    {team.staffMembers.filter(st => st.staffTotal > 0).map(st => (
                       <div key={st.id} className="flex justify-between items-center text-xs">
                         <ClickableStaffName name={st.name} designation={st.designation} />
                         <span className="font-mono font-bold text-slate-800">{st.staffTotal} Bookings</span>
@@ -8795,8 +9001,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                     ))}
                   </div>
                 </div>
-              ))
-            )}
+                ))
+              );
+            })()}
 
             {/* TAB 3: PROJECT DIMENSION */}
             {activeTab === 'Project' && (
@@ -8894,7 +9101,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           </div>
 
           {/* Right Column: Donut Pie Distribution (5 Cols) */}
-          <div className="lg:col-span-5 sticky top-4 flex flex-col items-center justify-center p-5 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
+          <div className="lg:col-span-5 sticky top-4 flex flex-col items-center justify-start p-5 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
 
             <div className="text-center">
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">Booking Status Distribution</h4>
@@ -8902,26 +9109,35 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
             {/* Recharts Pie Donut Chart */}
             <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RePieChart>
-                  <RePie
-                    data={aggregateStatuses}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={95}
-                    paddingAngle={2}
-                    dataKey="count"
-                    nameKey="name"
-                    label={(entry: any) => `${entry.pct}%`}
-                  >
-                    {aggregateStatuses.map((entry) => (
-                      <ReCell key={entry.name} fill={entry.hex} />
-                    ))}
-                  </RePie>
-                  <ReTooltip formatter={(value: any, name: any) => [`${value} bookings`, name]} />
-                </RePieChart>
-              </ResponsiveContainer>
+              {aggregateStatuses.filter(s => s.count > 0).length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-1">
+                  <div className="w-16 h-16 rounded-full border-4 border-dashed border-slate-200 flex items-center justify-center text-slate-300 font-bold text-sm">
+                    0
+                  </div>
+                  <p className="text-xs font-semibold text-slate-400">No booking data</p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <RePieChart>
+                    <RePie
+                      data={aggregateStatuses.filter(s => s.count > 0)}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={95}
+                      paddingAngle={2}
+                      dataKey="count"
+                      nameKey="name"
+                      label={(entry: any) => `${entry.pct}%`}
+                    >
+                      {aggregateStatuses.filter(s => s.count > 0).map((entry) => (
+                        <ReCell key={entry.name} fill={entry.hex} />
+                      ))}
+                    </RePie>
+                    <ReTooltip formatter={(value: any, name: any) => [`${value} bookings`, name]} />
+                  </RePieChart>
+                </ResponsiveContainer>
+              )}
             </div>
 
             {/* Callout List matching Sell.Do format */}
@@ -9079,6 +9295,8 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
   const [selectedBranchFilter, setSelectedBranchFilter] = React.useState(isBranchRestricted ? userBranch : 'All');
   const [selectedStaffFilter, setSelectedStaffFilter] = React.useState('All');
   const [selectedProjectFilter, setSelectedProjectFilter] = React.useState('All');
+  const [selectedSourceFilter, setSelectedSourceFilter] = React.useState('All');
+  const [selectedCampaignFilter, setSelectedCampaignFilter] = React.useState('All');
   const [dateFilterOption, setDateFilterOption] = React.useState<DateFilterOption>('Last 7 days');
   const [customStartDate, setCustomStartDate] = React.useState(() => {
     const d = new Date();
@@ -9102,9 +9320,11 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
     if (selectedBranchFilter !== 'All' && !isBranchRestricted) count++;
     if (selectedStaffFilter !== 'All') count++;
     if (selectedProjectFilter !== 'All') count++;
+    if (selectedSourceFilter !== 'All') count++;
+    if (selectedCampaignFilter !== 'All') count++;
     if (dateFilterOption !== 'Last 7 days') count++;
     return count;
-  }, [selectedBranchFilter, isBranchRestricted, selectedStaffFilter, selectedProjectFilter, dateFilterOption]);
+  }, [selectedBranchFilter, isBranchRestricted, selectedStaffFilter, selectedProjectFilter, selectedSourceFilter, selectedCampaignFilter, dateFilterOption]);
 
   const formatCurrencyAmount = (amount: number) => {
     return formatINRCompact(amount);
@@ -9121,15 +9341,56 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
     });
   }, [filteredStaffByBranch, selectedStaffFilter]);
 
-  const hasActiveFilters = (selectedBranchFilter !== 'All' && !isBranchRestricted) || selectedStaffFilter !== 'All' || dateFilterOption !== 'This month';
+  const hasActiveFilters = (selectedBranchFilter !== 'All' && !isBranchRestricted) || selectedStaffFilter !== 'All' || selectedProjectFilter !== 'All' || selectedSourceFilter !== 'All' || selectedCampaignFilter !== 'All' || dateFilterOption !== 'Last 7 days';
 
   const handleClearFilters = () => {
     setSelectedBranchFilter(isBranchRestricted ? userBranch : 'All');
     setSelectedStaffFilter('All');
-    setDateFilterOption('This month');
+    setSelectedProjectFilter('All');
+    setSelectedSourceFilter('All');
+    setSelectedCampaignFilter('All');
+    setDateFilterOption('Last 7 days');
   };
 
   const realLeads = React.useMemo(() => getRealCrmLeads(), []);
+
+  const revenueProjectOptions = React.useMemo(() => {
+    return getCrmProjectsList(activeUser, selectedBranchFilter).map(p => p.label);
+  }, [activeUser, selectedBranchFilter]);
+
+  const revenueSourceOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    realLeads.forEach(l => {
+      const s = normalizeReportSource(l.source || l.leadSource);
+      if (s && s !== 'All') set.add(s);
+    });
+    return Array.from(set).sort();
+  }, [realLeads]);
+
+  const revenueCampaignOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    realLeads.forEach(l => {
+      const c = l.campaignName || (l as any).adName || (l as any).formName;
+      if (c && String(c).trim()) set.add(String(c).trim());
+    });
+    return Array.from(set).sort();
+  }, [realLeads]);
+
+  const matchesRevenueLeadFilters = React.useCallback((l: Lead) => {
+    if (selectedProjectFilter !== 'All') {
+      const lp = (l.projectInterested || l.project || '').toLowerCase();
+      const pf = selectedProjectFilter.toLowerCase();
+      if (!lp.includes(pf) && !pf.includes(lp)) return false;
+    }
+    if (selectedSourceFilter !== 'All') {
+      if (!matchesReportSource(l.source || l.leadSource, selectedSourceFilter)) return false;
+    }
+    if (selectedCampaignFilter !== 'All') {
+      const lc = (l.campaignName || (l as any).adName || (l as any).formName || '').toLowerCase();
+      if (lc !== selectedCampaignFilter.toLowerCase()) return false;
+    }
+    return true;
+  }, [selectedProjectFilter, selectedSourceFilter, selectedCampaignFilter]);
 
   // Dynamically calculate revenue breakdown per project and staff based on real CRM leads and active date filter
   const staffRevenueBreakdown = React.useMemo(() => {
@@ -9139,7 +9400,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         const sName = st.name.toLowerCase();
         const isAssigned = assigned.includes(sName) || sName.includes(assigned) || l.assignedStaffId === st.id;
         const isBooked = isBookingConfirmed(l);
-        if (!isAssigned || !isBooked) return false;
+        if (!isAssigned || !isBooked || !matchesRevenueLeadFilters(l)) return false;
 
         const bookingDate = l.bookedAt || l.createdDate || l.createdAt;
         return isDateMatchingFilterOption(bookingDate, dateFilterOption, customStartDate, customEndDate);
@@ -9170,7 +9431,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         rate: achievedSales > 0 ? ((collectedAmount / achievedSales) * 100).toFixed(1) + '%' : '0%'
       };
     });
-  }, [filteredStaffList, realLeads, dateFilterOption, customStartDate, customEndDate]);
+  }, [filteredStaffList, realLeads, matchesRevenueLeadFilters, dateFilterOption, customStartDate, customEndDate]);
 
   const totals = React.useMemo(() => {
     const totalAchieved = staffRevenueBreakdown.reduce((acc, curr) => acc + curr.achievedSales, 0);
@@ -9183,12 +9444,13 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
 
   const revenueSummary = React.useMemo(() => {
     const projMap: Record<string, { count: number; value: number; collected: number }> = {};
+    const liveStaff = getStoredStaffList();
     const bookedLeads = realLeads.filter(l => {
       const isBooked = isBookingConfirmed(l);
-      if (!isBooked) return false;
+      if (!isBooked || !matchesRevenueLeadFilters(l)) return false;
 
       if (selectedStaffFilter !== 'All') {
-        const staffObj = RAW_STAFF_LIST.find(s => s.id === selectedStaffFilter);
+        const staffObj = liveStaff.find(s => s.id === selectedStaffFilter);
         const sName = staffObj ? staffObj.name.toLowerCase() : '';
         const assigned = (l.assignedTo || '').toLowerCase();
         if (!assigned.includes(sName) && !sName.includes(assigned) && l.assignedStaffId !== selectedStaffFilter) {
@@ -9197,7 +9459,8 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       }
 
       if (selectedBranchFilter !== 'All') {
-        const execBranch = RAW_STAFF_LIST.find(s => s.name === l.assignedTo)?.location || 'Head Office';
+        const execRec = liveStaff.find(s => s.name === l.assignedTo);
+        const execBranch = execRec?.branch || execRec?.location || 'Head Office';
         if (execBranch.toLowerCase() !== selectedBranchFilter.toLowerCase()) {
           return false;
         }
@@ -9227,7 +9490,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         pct
       };
     });
-  }, [realLeads, selectedStaffFilter, selectedBranchFilter, dateFilterOption, customStartDate, customEndDate]);
+  }, [realLeads, selectedStaffFilter, selectedBranchFilter, matchesRevenueLeadFilters, dateFilterOption, customStartDate, customEndDate]);
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200 font-sans pb-10">
@@ -9270,6 +9533,8 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         setStaffFilter={setSelectedStaffFilter}
         projectFilter={selectedProjectFilter}
         setProjectFilter={setSelectedProjectFilter}
+        sourceFilter={selectedSourceFilter}
+        setSourceFilter={setSelectedSourceFilter}
         dateFilterOption={dateFilterOption}
         setDateFilterOption={setDateFilterOption}
         customStartDate={customStartDate}
@@ -9280,15 +9545,17 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
           setSelectedBranchFilter(isBranchRestricted ? userBranch : 'All');
           setSelectedStaffFilter('All');
           setSelectedProjectFilter('All');
+          setSelectedSourceFilter('All');
+          setSelectedCampaignFilter('All');
           setDateFilterOption('Last 7 days');
         }}
       />
 
-      {/* Filters Toolbar Bar: Branch, Executive Search & Clear Filters */}
+      {/* Filters Toolbar Bar: Branch, Executive, Project, Source, Campaign & Clear Filters */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
           {/* Branch Filter */}
-          <div className="relative w-full sm:w-48">
+          <div className="relative w-full sm:w-44">
             <label className="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">🏢 Branch</label>
             <select
               value={selectedBranchFilter}
@@ -9303,7 +9570,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
                 <option value={userBranch}>{userBranch} Branch ({filteredStaffByBranch.length} Staff)</option>
               ) : (
                 <>
-                  <option value="All">All Branches ({RAW_STAFF_LIST.length} Staff)</option>
+                  <option value="All">All Branches ({getStoredStaffList().length} Staff)</option>
                   <option value="Boisar">Boisar Branch (4 Staff)</option>
                   <option value="Palghar">Palghar Branch (6 Staff)</option>
                   <option value="Virar">Virar Branch (5 Staff)</option>
@@ -9315,7 +9582,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
           </div>
 
           {/* Executive Filter Dropdown with SearchableSelect */}
-          <div className="relative w-full sm:w-60">
+          <div className="relative w-full sm:w-52">
             <SearchableSelect
               label="Staff / Executive"
               icon={Users}
@@ -9328,6 +9595,51 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
                 sub: `${st.role} (${st.location || 'HQ'})`
               }))}
             />
+          </div>
+
+          {/* Project Filter with SearchableSelect */}
+          <div className="relative w-full sm:w-56">
+            <SearchableSelect
+              label="Project"
+              icon={Building2}
+              placeholder={`All Projects (${revenueProjectOptions.length})`}
+              value={selectedProjectFilter}
+              onChange={setSelectedProjectFilter}
+              options={revenueProjectOptions.map(p => ({
+                id: p,
+                label: p
+              }))}
+            />
+          </div>
+
+          {/* Source Filter */}
+          <div className="relative w-full sm:w-40">
+            <label className="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">🌐 Source</label>
+            <select
+              value={selectedSourceFilter}
+              onChange={(e) => setSelectedSourceFilter(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-bold focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+            >
+              <option value="All">All Sources</option>
+              {revenueSourceOptions.map(s => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Campaign Filter */}
+          <div className="relative w-full sm:w-44">
+            <label className="block text-[10px] font-bold uppercase text-slate-400 mb-0.5">🎯 Campaign</label>
+            <select
+              value={selectedCampaignFilter}
+              onChange={(e) => setSelectedCampaignFilter(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-bold focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+            >
+              <option value="All">All Campaigns</option>
+              {revenueCampaignOptions.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
           </div>
 
           {/* Clear Filters Button */}

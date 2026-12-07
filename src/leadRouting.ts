@@ -8,11 +8,17 @@ export interface LeadRoutingRule {
   id: string;
   routeName: string;
   location?: string; // Specific Branch Location (Boisar, Virar, Palghar, Saphale)
+  locations?: string[]; // Multiple locations support (Sell.Do style)
   projectName?: string; // Specific Real Estate Project (e.g. Joyville virar, Shree Super Homez)
   projectNames?: string[]; // Multiple projects support
   campaignOrProject: string; // Active Facebook / Ad Campaign
+  campaigns?: string[]; // Multiple campaigns support (Sell.Do style)
   leadSource: string; // Source (Meta Ads, Google Ads, WhatsApp, Housing.com)
   leadSources?: string[]; // Multiple sources support
+  subSources?: string[]; // Sub Sources (Sell.Do style)
+  mediumTypes?: string[]; // Medium Types (Sell.Do style)
+  mediumValues?: string[]; // Medium Values (Sell.Do style)
+  allowStickiness?: boolean; // Allows Stickiness on Rule (Sell.Do style)
   assignedStaffId: string; // First assigned staff ID
   assignedStaffName: string; // Formatted list of assigned staff names
   assignedTo?: string;
@@ -122,6 +128,21 @@ export function isNeetuOrNitu(name?: string | null): boolean {
   return clean.includes('neetu') || clean.includes('nitu');
 }
 
+function readRuntimeStaffDirectory(): Staff[] {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = localStorage.getItem('boss_crm_staff_v4');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed as Staff[];
+        }
+      }
+    } catch {}
+  }
+  return KNOWN_STAFF_DIRECTORY as Staff[];
+}
+
 /**
  * Robustly resolves the assigned staff member object for a lead.
  * Correctly checks assignedStaffId, telecallerStaffId, assignedTo, telecallerName,
@@ -131,7 +152,7 @@ export function getLeadAssignedStaff(lead?: Lead | null, allStaff?: Staff[]): St
   if (!lead) return null;
   if (isLeadAssignedToAdmin(lead)) return null;
 
-  const staffList = (allStaff && allStaff.length > 0) ? allStaff : (KNOWN_STAFF_DIRECTORY as Staff[]);
+  const staffList = (allStaff && allStaff.length > 0) ? allStaff : readRuntimeStaffDirectory();
 
   const aId = (lead.assignedStaffId || '').trim();
   const aName = (lead.assignedTo || '').toLowerCase().trim();
@@ -270,49 +291,97 @@ export function isLeadAssignedToUser(lead?: Lead | null, user?: Staff | null): b
 
   // Special alias check for Neetu / Nitu Rajbhar (emp_9)
   const isTargetUserNeetu = uId === 'emp_9' || isNeetuOrNitu(uName);
-  if (isTargetUserNeetu) {
-    if (assignedId === 'emp_9') return true;
-    if (lead.telecallerStaffId === 'emp_9') return true;
-    if (isNeetuOrNitu(cleanAssignedTo)) return true;
-    if (lead.telecallerName && isNeetuOrNitu(lead.telecallerName)) return true;
-  }
 
   // 1. Direct Executive Assignment Check (Match by staff ID)
   if (assignedId && assignedId !== 'unassigned') {
     if (assignedId === uId) return true;
-
-    // If assigned to a different executive, non-telecaller staff must NEVER see it
-    if (!isUserTelecaller) {
-      return false;
-    }
+    if (isTargetUserNeetu && assignedId === 'emp_9') return true;
+    // Lead is currently assigned to a different executive — no other staff (including telecallers) should see it
+    return false;
   }
 
   // 2. Direct Executive Assignment Check (Match by assignee name)
   if (cleanAssignedTo && cleanAssignedTo !== 'unassigned' && cleanAssignedTo !== 'unassigned queue') {
-    const isNameMatch = matchesLeadAssignee(lead, user) || cleanAssignedTo === uName;
-
+    const isNameMatch = matchesLeadAssignee(lead, user) || cleanAssignedTo === uName || (isTargetUserNeetu && isNeetuOrNitu(cleanAssignedTo));
     if (isNameMatch) return true;
-
-    // If named to a different executive (e.g. "Nitu Rajbhar" vs "Yogesh Sharma"), non-telecaller staff must NEVER see it
-    if (!isUserTelecaller) {
-      return false;
-    }
+    // Lead is currently named to a different executive — no other staff should see it
+    return false;
   }
 
-  // 3. For Telecallers only: match if this telecaller is attributed to the lead
+  // 3. For Telecallers only (when lead has no active assignee): match if this telecaller is attributed to the lead
   if (isUserTelecaller) {
     const teleId = (lead.telecallerStaffId || '').trim();
     const teleName = (lead.telecallerName || '').toLowerCase().trim();
     const cleanTeleName = teleName.replace(/\s*\([^)]*\)/g, '').trim();
 
-    if (teleId && teleId !== 'unassigned' && teleId === uId) return true;
-    if (cleanTeleName && (cleanTeleName === uName || (uName.length > 3 && cleanTeleName.startsWith(uName)))) return true;
+    if (teleId && teleId !== 'unassigned' && (teleId === uId || (isTargetUserNeetu && teleId === 'emp_9'))) return true;
+    if (cleanTeleName && (cleanTeleName === uName || (uName.length > 3 && cleanTeleName.startsWith(uName)) || (isTargetUserNeetu && isNeetuOrNitu(cleanTeleName)))) return true;
   }
 
   return false;
 }
 
 export const ROUTING_STORAGE_KEY = 'boss_crm_lead_routing_rules_v1';
+export const STORAGE_KEY_STAFF_AVAILABILITY = 'boss_crm_staff_availability_v1';
+
+export interface StaffAvailabilityEntry {
+  staffId: string;
+  isAvailable: boolean;
+  fallbackStaffId?: string;
+  fallbackStaffName?: string;
+  updatedAt?: string;
+}
+
+export function getStoredStaffAvailability(): Record<string, StaffAvailabilityEntry> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STAFF_AVAILABILITY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+export function saveStoredStaffAvailability(map: Record<string, StaffAvailabilityEntry>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_STAFF_AVAILABILITY, JSON.stringify(map));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm:staff-availability-updated'));
+    }
+  } catch {}
+}
+
+export function resolveAvailableAssignee(
+  staffId: string,
+  staffName: string
+): { staffId: string; staffName: string; redirectedFrom?: string } {
+  if (!staffId || staffId === 'unassigned') return { staffId, staffName };
+  const map = getStoredStaffAvailability();
+  const visited = new Set<string>([staffId]);
+  let curId = staffId;
+  let curName = staffName;
+  let redirectedFrom: string | undefined;
+
+  for (let hop = 0; hop < 3; hop++) {
+    const entry = map[curId];
+    if (!entry || entry.isAvailable !== false) {
+      break;
+    }
+    if (entry.fallbackStaffId && !visited.has(entry.fallbackStaffId)) {
+      if (!redirectedFrom) redirectedFrom = curName;
+      visited.add(entry.fallbackStaffId);
+      curId = entry.fallbackStaffId;
+      curName = entry.fallbackStaffName || entry.fallbackStaffId;
+    } else {
+      break;
+    }
+  }
+
+  return { staffId: curId, staffName: curName, redirectedFrom };
+}
 
 export function getRoutingRuleSortTime(r: any): number {
   if (r && r.updatedAt) {
@@ -404,6 +473,12 @@ export function syncAllRulesWithLiveCampaigns(rules: LeadRoutingRule[], liveCamp
 export function getStoredRoutingRules(): LeadRoutingRule[] {
   try {
     if (typeof localStorage !== 'undefined') {
+      if (!localStorage.getItem('growmore_routing_purged_20261127')) {
+        localStorage.setItem(ROUTING_STORAGE_KEY, '[]');
+        localStorage.setItem('growmore_routing_purged_20261127', '1');
+        (globalThis as any).__routingRulesCache = [];
+        return [];
+      }
       const saved = localStorage.getItem(ROUTING_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -743,11 +818,15 @@ export function applyRuleToLead<T extends Partial<Lead>>(
     chosenIndex = getRuleDistributionIndex(rule.id, staffIds.length, lead.id);
   }
 
-  const chosenStaffId = staffIds[chosenIndex] || rule.assignedStaffId || 'unassigned';
-  const chosenStaffName = staffNames[chosenIndex] || rule.assignedStaffName || 'Unassigned';
+  const rawChosenStaffId = staffIds[chosenIndex] || rule.assignedStaffId || 'unassigned';
+  const rawChosenStaffName = staffNames[chosenIndex] || rule.assignedStaffName || 'Unassigned';
+  const resolvedAssignee = resolveAvailableAssignee(rawChosenStaffId, rawChosenStaffName);
+  const chosenStaffId = resolvedAssignee.staffId;
+  const chosenStaffName = resolvedAssignee.staffName;
 
   const updatedHistory = lead.activityHistory || [];
-  const note = `Assigned to ${chosenStaffName} (Person #${chosenIndex + 1} of ${staffIds.length}) via ${intervalLabel} rule ('${rule.routeName}')`;
+  const redirectSuffix = resolvedAssignee.redirectedFrom ? ` [Redirected from ${resolvedAssignee.redirectedFrom} - Absent]` : '';
+  const note = `Assigned to ${chosenStaffName} (Person #${chosenIndex + 1} of ${staffIds.length}) via ${intervalLabel} rule ('${rule.routeName}')${redirectSuffix}`;
 
   const newAuditLog = {
     id: `act_route_${Date.now()}_${chosenIndex}`,
@@ -1239,8 +1318,11 @@ export function processSequentialLeadEscalations(leads: Lead[], customRules?: Le
 
     const elapsedMins = Math.max(0, (nowMs - routedMs) / (1000 * 60));
     const targetIndex = Math.min(Math.floor(elapsedMins / stepMins), staffIds.length - 1);
-    const targetStaffId = staffIds[targetIndex];
-    const targetStaffName = staffNames[targetIndex];
+    const rawTargetStaffId = staffIds[targetIndex];
+    const rawTargetStaffName = staffNames[targetIndex];
+    const resolvedEsc = resolveAvailableAssignee(rawTargetStaffId, rawTargetStaffName);
+    const targetStaffId = resolvedEsc.staffId;
+    const targetStaffName = resolvedEsc.staffName;
 
     if (targetStaffId && (lead.assignedStaffId !== targetStaffId || lead.assignedTo !== targetStaffName)) {
       hasChanges = true;
@@ -1249,7 +1331,8 @@ export function processSequentialLeadEscalations(leads: Lead[], customRules?: Le
       const timeStr = formatTimeOnly(d);
 
       const intervalLabel = stepMins >= 60 ? `${(stepMins / 60).toFixed(1).replace('.0', '')} hr` : `${stepMins} min`;
-      const logMsg = `⏱️ Sequential Transfer (${intervalLabel} gap): Lead automatically routed to Person #${targetIndex + 1} (${targetStaffName}) after ${Math.floor(elapsedMins)}m without contact`;
+      const escRedirect = resolvedEsc.redirectedFrom ? ` [Redirected from ${resolvedEsc.redirectedFrom} - Absent]` : '';
+      const logMsg = `⏱️ Sequential Transfer (${intervalLabel} gap): Lead automatically routed to Person #${targetIndex + 1} (${targetStaffName}) after ${Math.floor(elapsedMins)}m without contact${escRedirect}`;
       
       const newAuditLog = {
         id: `act_seq_${Date.now()}_${targetIndex}`,
@@ -1301,7 +1384,8 @@ export function processSequentialLeadEscalations(leads: Lead[], customRules?: Le
  * Checks whether a lead is a fresh active New Enquiry (received within last 24 hours AND not yet worked on by an executive).
  */
 export function isLeadNewEnquiry(l: Partial<Lead>): boolean {
-  return isLeadNewEnquiry24h(l);
+  if (!l || isBookedLead(l)) return false;
+  return !isLeadWorkedOnOrContacted(l);
 }
 
 /**
@@ -1400,9 +1484,17 @@ export function getLeadBranch(lead: Partial<Lead>, allStaff?: Staff[]): string {
   if (!lead) return 'Boisar';
 
   // 1. Assigned staff ID (Highest Priority: e.g. Nilesh Bhagat emp_10 -> Virar)
+  const staffPool = (allStaff && allStaff.length > 0) ? allStaff : readRuntimeStaffDirectory();
   const sId = lead.assignedStaffId || lead.salesExecutiveStaffId || lead.siteVisitConductedBy;
   if (sId && STAFF_BRANCH_MAP[sId]) {
     return STAFF_BRANCH_MAP[sId];
+  }
+  if (sId) {
+    const foundById = staffPool.find(s => s && s.id === sId);
+    const bVal = foundById && ((foundById as any).branch || foundById.location);
+    if (bVal && bVal !== 'All Branch' && bVal !== 'Head Office') {
+      return bVal;
+    }
   }
 
   // 2. Assigned staff name
@@ -1421,11 +1513,10 @@ export function getLeadBranch(lead: Partial<Lead>, allStaff?: Staff[]): string {
       return 'Saphale';
     }
 
-    if (allStaff && allStaff.length > 0) {
-      const found = allStaff.find(s => (s.id && s.id === sId) || (s.name && s.name.trim().toLowerCase() === sName));
-      if (found && found.location && found.location !== 'All Branch' && found.location !== 'Head Office') {
-        return found.location;
-      }
+    const found = staffPool.find(s => (s.id && s.id === sId) || (s.name && s.name.trim().toLowerCase() === sName));
+    const bVal = found && ((found as any).branch || found.location);
+    if (bVal && bVal !== 'All Branch' && bVal !== 'Head Office') {
+      return bVal;
     }
   }
 
@@ -1615,7 +1706,7 @@ export function isBookedLead(l: Partial<Lead>): boolean {
     return false;
   }
 
-  const bookedStatuses = ['booked', 'booking', 'tentative booking', 'deal closed', 'deal won', 'won', 'booking approved'];
+  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'deal won', 'won', 'booking approved'];
 
   // If status is one of the recognized booked statuses, it is booked
   if (bookedStatuses.includes(st) || bookedStatuses.includes(stage)) {
@@ -1661,7 +1752,17 @@ export function isBookingConfirmed(item: Partial<Lead> | any): boolean {
   const bookStatus = typeof item.bookingStatus === 'string' ? item.bookingStatus.toLowerCase().trim() : '';
 
   // Explicit cancellation or rejection overrides
-  if (st === 'booking cancelled' || st === 'cancelled' || appStatus === 'cancelled' || appStatus === 'rejected' || stage === 'cancelled') {
+  if (
+    st === 'booking cancelled' ||
+    st === 'cancelled' ||
+    appStatus === 'cancelled' ||
+    appStatus === 'rejected' ||
+    stage === 'cancelled' ||
+    bookStatus === 'booking cancelled' ||
+    bookStatus === 'cancelled' ||
+    Boolean(item.cancellationReason) ||
+    Boolean(item.cancelledAt)
+  ) {
     return false;
   }
 
@@ -1720,6 +1821,11 @@ export function isBookingPendingApproval(item: Partial<Lead> | any): boolean {
     return false;
   }
 
+  // Explicitly approved/confirmed by Admin — never treat as pending
+  if (appStatus === 'approved' || appStatus === 'confirmed') {
+    return false;
+  }
+
   // Explicit pending approval states
   if (
     appStatus === 'pending approval' ||
@@ -1762,7 +1868,7 @@ export function isSiteVisitCompleted(l: Partial<Lead>): boolean {
   if (isBookedLead(l)) return false;
   const st = typeof l.status === 'string' ? l.status.toLowerCase().trim() : '';
   const stage = typeof (l as any).stage === 'string' ? (l as any).stage.toLowerCase().trim() : '';
-  if (st === 'booked' || st === 'booking' || stage === 'booked' || stage === 'booking' || st === 'deal closed' || st === 'won') {
+  if (st === 'booked' || st === 'booking' || st === 'booking done' || st === 'bookings done' || stage === 'booked' || stage === 'booking' || stage === 'booking done' || stage === 'bookings done' || st === 'deal closed' || st === 'won') {
     return false;
   }
 
@@ -1775,7 +1881,10 @@ export function isSiteVisitCompleted(l: Partial<Lead>): boolean {
   if (l.siteVisitDone === true) return true;
 
   // Completed visit stages
-  if (st === 'visit done' || st === 'sv done' || st === 'site visit done' || st === 'post visit' || st === 'visit completed' || st === 'site visit completed') {
+  if (
+    st === 'visit done' || st === 'sv done' || st === 'site visit done' || st === 'post visit' || st === 'visit completed' || st === 'site visit completed' ||
+    stage === 'visit done' || stage === 'sv done' || stage === 'site visit done' || stage === 'post visit' || stage === 'visit completed' || stage === 'site visit completed'
+  ) {
     return true;
   }
 
@@ -1850,7 +1959,12 @@ export function isRevisitCompleted(l: Partial<Lead>): boolean {
   }
 
   // If stage is Revisit and visit is explicitly marked done or notes confirm completion
-  if ((st === 'revisit' || st === 'revisit based' || st === 're-visit') && (l.siteVisitDone === true || (l.notes && (l.notes.toLowerCase().includes('revisit conducted') || l.notes.toLowerCase().includes('revisit completed'))))) {
+  const stage = typeof (l as any).stage === 'string' ? (l as any).stage.toLowerCase().trim() : '';
+  if (
+    (st === 'revisit' || st === 'revisit done' || st === 'revisit based' || st === 're-visit' ||
+     stage === 'revisit' || stage === 'revisit done' || stage === 'revisit based' || stage === 're-visit') &&
+    (l.siteVisitDone === true || st === 'revisit done' || stage === 'revisit done' || (l.notes && (l.notes.toLowerCase().includes('revisit conducted') || l.notes.toLowerCase().includes('revisit completed'))))
+  ) {
     return true;
   }
 

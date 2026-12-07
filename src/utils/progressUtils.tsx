@@ -9,17 +9,17 @@ export function getLeadProgressScore(status?: string): number {
   if (!status) return 10;
   const s = status.trim().toLowerCase();
   
-  if (s === 'unqualified' || s === 'lost' || s === 'not interested' || s === 'dead / no response' || s === 'dead') {
+  if (s === 'unqualified' || s === 'lost' || s === 'not interested' || s === 'dead / no response' || s === 'dead' || s === 'deal cancel' || s === 'deal cancelled' || s === 'booking cancelled' || s === 'cancelled') {
     return 0;
   }
   // Ringing, unanswered calls, and Prospect do not increase lead progress score (stays at baseline 10%)
   if (s === 'new lead' || s === 'new' || s === 'untouched' || s === 'enquiry' || s === 'ringing' || s === 'attempted' || s === 'call not picked up' || s === 'no answer' || s === 'not reachable' || s === 'busy' || s === 'prospect') {
     return 10;
   }
-  if (s === 'whatsapp' || s === 'details sent') {
+  if (s === 'whatsapp' || s === 'details sent' || s === 'details send' || s === 'brochure sent') {
     return 20;
   }
-  if (s === 'interested' || s === 'qualified' || s === 're-nurture') {
+  if (s === 'interested' || s === 'qualified' || s === 're-nurture' || s === 'follow-up' || s === 'follow up' || s === 'followup') {
     return 30;
   }
   if (s === 'opportunity' || s === 'call scheduled' || s === 'followup scheduled') {
@@ -28,13 +28,13 @@ export function getLeadProgressScore(status?: string): number {
   if (s === 'visit scheduled' || s === 'scheduled' || s === 'revisit') {
     return 50;
   }
-  if (s === 'visit done' || s === 'site visit' || s === 'post visit' || s === 'sv done') {
+  if (s === 'visit done' || s === 'site visit' || s === 'site visit done' || s === 'visit completed' || s === 'site visit completed' || s === 'post visit' || s === 'sv done' || s === 'revisit done' || s === 'revisit based') {
     return 60;
   }
-  if (s === 'documentation' || s === 'booking in-progress' || s === 'pending approval') {
+  if (s === 'documentation' || s === 'booking' || s === 'bookings' || s === 'booking in-progress' || s === 'pending approval') {
     return 80;
   }
-  if (s === 'booked' || s === 'deal closed' || s === 'won') {
+  if (s === 'booked' || s === 'booking done' || s === 'bookings done' || s === 'deal closed' || s === 'won') {
     return 100;
   }
   return 10;
@@ -46,7 +46,7 @@ interface LeadProgressCircleProps {
   showLabel?: boolean;
 }
 
-export function LeadProgressCircle({ status, size = 32, showLabel = false }: LeadProgressCircleProps) {
+export const LeadProgressCircle = React.memo(function LeadProgressCircle({ status, size = 32, showLabel = false }: LeadProgressCircleProps) {
   const score = getLeadProgressScore(status);
   const radius = (size - 6) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -96,4 +96,4 @@ export function LeadProgressCircle({ status, size = 32, showLabel = false }: Lea
       )}
     </div>
   );
-}
+});

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { isBookingConfirmed, isBookingPendingApproval, isBookingCompleted, parseAgreementValue } from '../src/leadRouting';
 import { getBookingRevenue } from '../src/utils/formatUtils';
 import { INITIAL_BOOKINGS } from '../src/data';
+import { getCombinedBookings, computeBookingsTotalRevenue, BookingItem } from '../src/pages/bookings/BookingsPages';
 
 test('isBookingConfirmed returns true only for status = "Confirmed" or approved bookings', () => {
   // Confirmed bookings
@@ -155,4 +156,46 @@ test('INITIAL_BOOKINGS sample verification (bk_201 Confirmed vs bk_202 Pending V
 
   const revenue = confirmed.reduce((sum, b) => sum + getBookingRevenue(b), 0);
   assert.equal(revenue, 285000, 'Only bk_201 revenue 2.85L is counted');
+});
+
+test('computeBookingsTotalRevenue resolves #lead_id booking rows and sums recorded bookingRevenue', () => {
+  const sampleLeads: any[] = [
+    {
+      id: 'lead_live_4062187897421413',
+      seqNumber: 241,
+      name: 'Mohasin',
+      phone: '+91 84337 81556',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      bookingProjectName: 'Rajlaxmi Park',
+      bookingUnitNo: '403',
+      bookingValue: '2000000',
+      bookingAgreementValue: 2000000,
+      bookingRevenue: 150000,
+      source: 'Facebook',
+    },
+    {
+      id: 'lead_live_999',
+      seqNumber: 253,
+      name: 'preet Kaur',
+      phone: '+91 98200 12345',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      bookingProjectName: 'Rajlaxmi Park',
+      bookingRevenue: 50000,
+      source: 'Facebook',
+    },
+  ];
+
+  const combined = getCombinedBookings(sampleLeads as any);
+  assert.equal(combined.length, 2);
+  assert.equal(combined[0].revenueNumber, 150000);
+  assert.equal(combined[1].revenueNumber, 50000);
+
+  // Even when a booking row has #-prefixed leadId and BK-<id> without rawLead, totalRevenue must resolve from leads
+  const strippedRows: BookingItem[] = combined.map(b => ({ ...b, rawLead: undefined, bookingRevenue: undefined, revenueNumber: undefined }));
+  const totalRev = computeBookingsTotalRevenue(strippedRows, sampleLeads as any);
+  assert.equal(totalRev, 200000, 'Total revenue resolves #-prefixed leadId against leads and sums to 2,00,000');
+
+  setTimeout(() => process.exit(0), 100);
 });

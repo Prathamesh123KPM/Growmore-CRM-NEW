@@ -12,6 +12,7 @@ import { buildWhatsAppUrl, openWhatsAppSelection } from '../../utils/whatsappUti
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../../utils/phonePrivacy';
 import { getRealCrmLeads } from '../leads/LeadsPages';
 import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState } from '../../services/crmMetricsService';
+import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 
 export interface CallLogItem {
@@ -880,7 +881,7 @@ export {
 
 
 import { getStoredMasterProjects, getStoredProjectLocations, getProjectLocation, getEmployeeLocation } from '../../projectsData';
-import { INITIAL_STAFF } from '../../data';
+import { INITIAL_STAFF, useLiveStaff } from '../../data';
 
 export const ALL_CRM_EMPLOYEES_LIST = [
   'Sandeep Sharma',
@@ -1002,6 +1003,7 @@ function SearchableSelect({
 }
 
 export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUser?: Staff; leads?: any[]; onUpdateLead?: (updatedLead: any) => void }) {
+  const liveStaff = useLiveStaff();
   // Advanced Filter States
   const [searchTerm, setSearchTerm] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState(() => {
@@ -1052,6 +1054,19 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const [revisitDateInput, setRevisitDateInput] = React.useState('');
   const [revisitTimeInput, setRevisitTimeInput] = React.useState('11:00');
   const [revisitNotesInput, setRevisitNotesInput] = React.useState('');
+
+  // Booking Information Modal State (sends booking to Sandeep Sharma for approval)
+  const [bookingModalRecord, setBookingModalRecord] = React.useState<SiteVisitRecord | null>(null);
+  const [bookingProjectInput, setBookingProjectInput] = React.useState('');
+  const [bookingWingInput, setBookingWingInput] = React.useState('');
+  const [bookingFloorInput, setBookingFloorInput] = React.useState('');
+  const [bookingUnitInput, setBookingUnitInput] = React.useState('');
+  const [bookingCarpetAreaInput, setBookingCarpetAreaInput] = React.useState('');
+  const [bookingAgreementValueInput, setBookingAgreementValueInput] = React.useState('');
+  const [bookingTokenPaidInput, setBookingTokenPaidInput] = React.useState('');
+  const [bookingDateInput, setBookingDateInput] = React.useState(() => new Date().toISOString().split('T')[0]);
+  const [bookingNotesInput, setBookingNotesInput] = React.useState('');
+
   const [toastMsg, setToastMsg] = React.useState('');
 
   // Bulk Site Visit Upload Modal State (Pointer 6)
@@ -1297,19 +1312,27 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         const savedBks = localStorage.getItem('boss_crm_bookings_v2');
         const existingBks: any[] = savedBks ? JSON.parse(savedBks) : [];
         const cleanLeadId = targetLead?.id || (record as any).realLeadId || cleanId;
+        const bkProject = (extraProps as any)?.projectName || record.project || targetLead?.projectInterested || 'Project';
+        const bkUnit = (extraProps as any)?.unitNumber || targetLead?.unitNumber || '';
+        const bkVal = (extraProps as any)?.agreementValue || targetLead?.bookingAgreementValue || targetLead?.bookingValue || targetLead?.budget || '';
         const newBk = {
           id: `BK-${cleanLeadId}`,
           leadId: `#${cleanLeadId}`,
-          unitNumber: targetLead?.unitNumber || '101',
-          projectName: record.project || targetLead?.projectInterested || 'Project',
-          bookingName: `${record.project || targetLead?.projectInterested || 'Project'} Booking`,
+          unitNumber: bkUnit,
+          towerWing: (extraProps as any)?.towerWing || '',
+          floorNumber: (extraProps as any)?.floorNumber || '',
+          carpetArea: (extraProps as any)?.carpetArea || '',
+          projectName: bkProject,
+          bookingName: `${bkProject} Booking`,
           applicantName: record.leadName || targetLead?.name || 'Customer',
-          projectUnit: `${record.project || 'Project'} - Unit ${targetLead?.unitNumber || '101'}`,
-          stage: 'Confirmed',
+          projectUnit: bkUnit ? `${bkProject} - Unit ${bkUnit}` : bkProject,
+          stage: 'Pending Admin Approval',
+          approvalStatus: 'Pending Approval',
           source: targetLead?.source || record.source || 'Meta Ads',
-          bookedBySales: record.activityOwner || currentUser?.name || 'Sales Staff',
-          bookedOn: nowStr,
-          agreementValue: targetLead?.bookingValue || targetLead?.budget || '₹ 45,00,000'
+          bookedBySales: currentUser?.name || record.activityOwner || 'Sales Staff',
+          bookedOn: (extraProps as any)?.bookingDate || nowStr,
+          agreementValue: bkVal,
+          tokenPaid: (extraProps as any)?.tokenPaid || ''
         };
         const updatedBks = [newBk, ...existingBks.filter((b: any) => b.id !== newBk.id && b.leadId !== newBk.leadId)];
         localStorage.setItem('boss_crm_bookings_v2', JSON.stringify(updatedBks));
@@ -1319,6 +1342,17 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     if (targetLead && onUpdateLead) {
       const existingHistory = Array.isArray(targetLead.visitHistory) ? targetLead.visitHistory : [];
       const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
+      const isClearingVisit = newStatus === 'Conducted' || newStatus === 'Booked';
+
+      const cleanedHistory = isClearingVisit
+        ? existingHistory.map((v: any) => {
+            const vSt = String(v?.status || '').toLowerCase();
+            if (vSt === 'missed' || vSt === 'scheduled' || !v?.status) {
+              return { ...v, status: 'Conducted', resolved: true };
+            }
+            return v;
+          })
+        : existingHistory;
 
       const newVisitEntry = {
         id: `sv_${Date.now()}`,
@@ -1330,21 +1364,48 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         projectName: record.project
       };
 
-      const updatedLead = {
+      const configuredStages = getStoredPipelineStages();
+      const visitDoneStage = resolveConfiguredStageName('Visit done', configuredStages);
+      const bookedStage = resolveConfiguredStageName('Booked', configuredStages);
+      const nextStatus = isBooked ? bookedStage : (newStatus === 'Conducted' ? visitDoneStage : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : targetLead.status)))));
+
+      const baseUpdatedLead: any = {
         ...targetLead,
-        status: isBooked ? 'Booked' : (newStatus === 'Conducted' ? 'Visit done' : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : targetLead.status))))),
-        stage: isBooked ? 'Booked' : (newStatus === 'Conducted' ? 'Visit done' : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : (targetLead.stage || targetLead.status)))))),
+        status: nextStatus,
+        stage: isBooked ? bookedStage : (newStatus === 'Conducted' ? visitDoneStage : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : (targetLead.stage || targetLead.status)))))),
         siteVisitDone: isBooked ? false : (newStatus === 'Conducted' ? true : targetLead.siteVisitDone),
-        ...(isBooked ? {
-          bookedAt: targetLead.bookedAt || new Date().toISOString(),
-          bookingStatus: 'Conducted',
-          bookingApprovalStatus: 'Approved',
-          bookingConfirmationStage: 'Confirmed'
+        ...(isClearingVisit ? {
+          siteVisitScheduledAt: undefined,
+          siteVisitCompletedAt: new Date().toISOString()
         } : {}),
-        visitHistory: [newVisitEntry, ...existingHistory],
+        ...(isBooked ? {
+          bookedAt: (extraProps as any)?.bookingDate || targetLead.bookedAt || new Date().toISOString(),
+          bookingDate: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
+          bookingStatus: 'Pending Approval',
+          bookingApprovalStatus: 'Pending Approval',
+          bookingConfirmationStage: 'Pending Admin Approval',
+          bookedBy: currentUser?.name || record.activityOwner || targetLead.assignedTo || 'Sales Staff',
+          ...((extraProps as any)?.projectName ? { projectInterested: (extraProps as any).projectName } : {}),
+          ...((extraProps as any)?.towerWing ? { towerWing: (extraProps as any).towerWing } : {}),
+          ...((extraProps as any)?.floorNumber ? { floorNumber: (extraProps as any).floorNumber } : {}),
+          ...((extraProps as any)?.unitNumber ? { unitBooked: (extraProps as any).unitNumber, unitNumber: (extraProps as any).unitNumber } : {}),
+          ...((extraProps as any)?.carpetArea ? { carpetArea: (extraProps as any).carpetArea } : {}),
+          ...((extraProps as any)?.agreementValue ? { bookingAgreementValue: (extraProps as any).agreementValue, bookingValue: (extraProps as any).agreementValue } : {}),
+          ...((extraProps as any)?.tokenPaid ? {
+            bookingPayments: [{
+              id: `pay_${Date.now()}`,
+              amount: Number((extraProps as any).tokenPaid) || 0,
+              date: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
+              mode: 'Booking Token',
+              status: 'Pending Approval'
+            }]
+          } : {})
+        } : {}),
+        visitHistory: [newVisitEntry, ...cleanedHistory],
         changeLogs: [newLog, ...existingLogs]
       };
 
+      const updatedLead = isClearingVisit ? resolveMissedLeadState(baseUpdatedLead, nextStatus) : baseUpdatedLead;
       onUpdateLead(updatedLead);
     }
 
@@ -1355,6 +1416,44 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     if (selectedRecord && selectedRecord.leadId === record.leadId) {
       setSelectedRecord(prev => prev ? { ...prev, ...updatedProps } : null);
     }
+  };
+
+  const openBookingInfoModal = (record: SiteVisitRecord) => {
+    setBookingModalRecord(record);
+    setBookingProjectInput(record.project || '');
+    setBookingWingInput('');
+    setBookingFloorInput('');
+    setBookingUnitInput('');
+    setBookingCarpetAreaInput('');
+    setBookingAgreementValueInput('');
+    setBookingTokenPaidInput('');
+    setBookingDateInput(new Date().toISOString().split('T')[0]);
+    setBookingNotesInput('');
+  };
+
+  const handleSubmitBookingInfo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bookingModalRecord) return;
+    if (!bookingUnitInput.trim() || !bookingAgreementValueInput.trim()) return;
+
+    handleUpdateRecordStatus(bookingModalRecord, 'Booked', {
+      projectName: bookingProjectInput.trim() || bookingModalRecord.project,
+      towerWing: bookingWingInput.trim(),
+      floorNumber: bookingFloorInput.trim(),
+      unitNumber: bookingUnitInput.trim(),
+      carpetArea: bookingCarpetAreaInput.trim(),
+      agreementValue: bookingAgreementValueInput.trim(),
+      tokenPaid: bookingTokenPaidInput.trim(),
+      bookingDate: bookingDateInput,
+      notes: bookingNotesInput.trim()
+        ? `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · ₹${bookingAgreementValueInput.trim()} — ${bookingNotesInput.trim()}`
+        : `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · ₹${bookingAgreementValueInput.trim()}`
+    } as any);
+
+    const leadName = bookingModalRecord.leadName;
+    setBookingModalRecord(null);
+    setToastMsg(`Booking info for ${leadName} sent to Sandeep Sharma for approval! It will reflect once accepted.`);
+    setTimeout(() => setToastMsg(''), 4500);
   };
 
   const openRevisitModal = (record: SiteVisitRecord) => {
@@ -1405,11 +1504,11 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
 
   // Branch team staff members (Branch Head sees all their branch team members)
   const branchTeamStaff = React.useMemo(() => {
-    if (isUserOwner) return INITIAL_STAFF;
+    if (isUserOwner) return liveStaff;
     const bTag = empLocation.toLowerCase();
-    const team = INITIAL_STAFF.filter(s => {
+    const team = liveStaff.filter(s => {
       const sName = (s.name || '').toLowerCase();
-      const sLoc = (s.location || '').toLowerCase();
+      const sLoc = (s.branch || s.location || '').toLowerCase();
       const sDesig = (s.designation || '').toLowerCase();
       const sRole = (s.role || '').toLowerCase();
 
@@ -1420,13 +1519,15 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       return sLoc === bTag || sLoc.includes(bTag) || sDesig.includes(bTag) || s.id === currentUser?.id;
     });
     return team.length > 0 ? team : [currentUser].filter(Boolean) as Staff[];
-  }, [currentUser, isUserOwner, empLocation]);
+  }, [liveStaff, currentUser, isUserOwner, empLocation]);
 
   // All Employees list (Full list for Admin, all branch members for Branch Head)
   const allEmployees = React.useMemo(() => {
-    if (isUserOwner) return ALL_CRM_EMPLOYEES_LIST;
+    if (isUserOwner) {
+      return Array.from(new Set(liveStaff.map(s => s.name)));
+    }
     return Array.from(new Set(branchTeamStaff.map(s => s.name)));
-  }, [isUserOwner, branchTeamStaff]);
+  }, [isUserOwner, liveStaff, branchTeamStaff]);
 
   // All Master Projects list (All 164 for Admin, strictly branch region projects for Branch Head/Manager)
   const allProjects = React.useMemo(() => {
@@ -1653,64 +1754,21 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         </div>
       )}
 
-      {/* Header */}
-      <PageHeader
-        title="Site Visits Management"
-        subtitle="Manage client property walkthroughs, completed site visits, upcoming follow-ups, and executive tracking"
-        breadcrumbs={[{ label: 'Site Visits', href: '?view=conversations/site-visits' }, { label: 'Management' }]}
-        icon={<Compass className="w-5 h-5" />}
-      />
-
-      {/* Top Metric Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Total Site Visits</p>
-            <h4 className="text-xl font-black text-slate-900 mt-0.5">{allVisitsList.length}</h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 font-bold">
-            <Compass className="w-5 h-5" />
-          </div>
+      {/* Minimal Page Title */}
+      <div className="flex items-center justify-between gap-3 px-1">
+        <div className="flex items-center gap-2">
+          <Compass className="w-4 h-4 text-[#00AFD1]" />
+          <h2 className="text-sm font-black text-slate-900">Site Visits Management</h2>
         </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Conducted</p>
-            <h4 className="text-xl font-black text-emerald-600 mt-0.5">
-              {allVisitsList.filter(v => (v.status || '').toLowerCase() === 'conducted').length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 font-bold">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Scheduled / Upcoming</p>
-            <h4 className="text-xl font-black text-blue-600 mt-0.5">
-              {allVisitsList.filter(v => (v.status || '').toLowerCase() === 'scheduled').length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold">
-            <Clock className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Pending / Missed / Lost</p>
-            <h4 className="text-xl font-black text-purple-600 mt-0.5">
-              {allVisitsList.filter(v => {
-                const st = (v.status || '').toLowerCase();
-                return st === 'pending' || st === 'missed' || st === 'lost' || st === 'unqualified' || st === 'did not visit';
-              }).length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center text-purple-600 font-bold">
-            <AlertCircle className="w-5 h-5" />
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setIsBulkUploadModalOpen(true)}
+          className="px-3 py-1.5 bg-[#00AFD1] hover:bg-[#009bb8] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+          title="Bulk upload site visits from CSV and transfer by location"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+          <span>Bulk Upload Site Visits</span>
+        </button>
       </div>
 
       {/* Top Status Tabs Bar */}
@@ -1759,27 +1817,9 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         )}
       </div>
 
-      {/* Advanced Filter Toolbar Card */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3 font-sans">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <Filter className="w-4 h-4 text-[#00AFD1]" /> Filter Toolbar
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsBulkUploadModalOpen(true)}
-              className="px-3 py-1.5 bg-[#00AFD1] hover:bg-[#009bb8] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
-              title="Bulk upload site visits from CSV and transfer by location"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Bulk Upload Site Visits</span>
-            </button>
-            <span className="text-xs text-slate-500 font-medium">
-              Matching <strong>{filteredVisits.length}</strong> records
-            </span>
-          </div>
-        </div>        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+      {/* Filter Toolbar Card */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs space-y-2.5 font-sans">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
           {/* Keyword Search */}
           <div className="relative col-span-1 sm:col-span-2">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2004,8 +2044,8 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
                     >
                       <p className="font-bold text-slate-900 group-hover:text-indigo-600 hover:underline transition-colors">{row.leadName}</p>
                       {row.phone && (
-                        <div className="flex items-center gap-1 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                          <span className="text-[10px] text-slate-400 font-mono">
+                        <div className="flex items-center gap-1.5 mt-0.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">
                             {formatPhoneDisplay(row.phone, row.project, undefined, currentUser)}
                           </span>
                         </div>
@@ -2031,10 +2071,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
                             } else if (selectedVal === 'Did Not Visit') {
                               openDidNotVisitModal(row);
                             } else if (selectedVal === 'Booked') {
-                              handleUpdateRecordStatus(row, 'Booked');
-                              const cleanId = row.leadId.replace('#', '');
-                              window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(cleanId)}`);
-                              window.dispatchEvent(new Event('popstate'));
+                              openBookingInfoModal(row);
                             } else {
                               handleUpdateRecordStatus(row, selectedVal);
                             }
@@ -2133,6 +2170,160 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           )}
         </div>
       </div>
+
+      {/* ── BOOKING INFORMATION POPUP MODAL (SENT TO SANDEEP SHARMA FOR APPROVAL) ── */}
+      {bookingModalRecord && (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in duration-200 font-sans">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">Booking Information</h3>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    {bookingModalRecord.leadName} ({bookingModalRecord.leadId}) · Requires Sandeep Sharma Approval
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingModalRecord(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200/80 rounded-2xl px-3.5 py-2.5 text-[11px] text-amber-900 font-semibold">
+              This booking will be sent to <strong>Sandeep Sharma</strong> under <strong>Booking Approvals</strong>. It will reflect in Closed Bookings &amp; Targets only after he accepts it.
+            </div>
+
+            <form onSubmit={handleSubmitBookingInfo} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Project Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={bookingProjectInput}
+                  onChange={e => setBookingProjectInput(e.target.value)}
+                  placeholder="e.g. Rajlaxmi Park"
+                  className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-bold rounded-xl px-3 py-2.5 focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Wing / Tower</label>
+                  <input
+                    type="text"
+                    value={bookingWingInput}
+                    onChange={e => setBookingWingInput(e.target.value)}
+                    placeholder="e.g. Wing A"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Floor</label>
+                  <input
+                    type="text"
+                    value={bookingFloorInput}
+                    onChange={e => setBookingFloorInput(e.target.value)}
+                    placeholder="e.g. 4th"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Unit / Flat No. *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bookingUnitInput}
+                    onChange={e => setBookingUnitInput(e.target.value)}
+                    placeholder="e.g. 402"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-bold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Area (sq.ft.)</label>
+                  <input
+                    type="text"
+                    value={bookingCarpetAreaInput}
+                    onChange={e => setBookingCarpetAreaInput(e.target.value)}
+                    placeholder="e.g. 640"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Agreement Value (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={bookingAgreementValueInput}
+                    onChange={e => setBookingAgreementValueInput(e.target.value)}
+                    placeholder="e.g. 4500000"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-bold font-mono rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Token Paid (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bookingTokenPaidInput}
+                    onChange={e => setBookingTokenPaidInput(e.target.value)}
+                    placeholder="e.g. 100000"
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold font-mono rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Booking Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={bookingDateInput}
+                    onChange={e => setBookingDateInput(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-bold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Remarks / Notes</label>
+                <textarea
+                  rows={2}
+                  value={bookingNotesInput}
+                  onChange={e => setBookingNotesInput(e.target.value)}
+                  placeholder="Optional payment or unit notes for Sandeep Sharma..."
+                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setBookingModalRecord(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow-sm cursor-pointer flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Submit for Sandeep Sharma Approval</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ── REVISIT CALENDAR DATE PICKER MODAL ── */}
       {revisitModalRecord && (
@@ -2857,6 +3048,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
 }
 
 export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void }) {
+  const liveStaff = useLiveStaff();
   const [searchTerm, setSearchTerm] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState(() => {
     try {
@@ -3017,6 +3209,16 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         status: resolvedLeadStatus,
         ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : {}),
         ...(rawDateVal ? { rawDate: rawDateVal } : {}),
+        ...(newStatus === 'Conducted' || newStatus === 'Completed' ? {
+          lastFollowUp: {
+            ...(targetLead.lastFollowUp || {}),
+            status: 'Conducted',
+            resolved: true,
+            isMissed: false,
+            completedAt: nowStr,
+            ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : { nextFollowUpDate: undefined })
+          } as any
+        } : {}),
         followUpHistory: [newFupEntry, ...existingHistory],
         changeLogs: [newLog, ...existingLogs]
       };
@@ -3115,11 +3317,11 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
 
   // Branch team staff members (Branch Head sees all their branch team members)
   const branchTeamStaff = React.useMemo(() => {
-    if (isUserOwner) return INITIAL_STAFF;
+    if (isUserOwner) return liveStaff;
     const bTag = empLocation.toLowerCase();
-    const team = INITIAL_STAFF.filter(s => {
+    const team = liveStaff.filter(s => {
       const sName = (s.name || '').toLowerCase();
-      const sLoc = (s.location || '').toLowerCase();
+      const sLoc = (s.branch || s.location || '').toLowerCase();
       const sDesig = (s.designation || '').toLowerCase();
       const sRole = (s.role || '').toLowerCase();
 
@@ -3130,13 +3332,15 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       return sLoc === bTag || sLoc.includes(bTag) || sDesig.includes(bTag) || s.id === currentUser?.id;
     });
     return team.length > 0 ? team : [currentUser].filter(Boolean) as Staff[];
-  }, [currentUser, isUserOwner, empLocation]);
+  }, [liveStaff, currentUser, isUserOwner, empLocation]);
 
   // All Employees list (Full list for Admin, all branch members for Branch Head)
   const allEmployees = React.useMemo(() => {
-    if (isUserOwner) return ALL_CRM_EMPLOYEES_LIST;
+    if (isUserOwner) {
+      return Array.from(new Set(liveStaff.map(s => s.name)));
+    }
     return Array.from(new Set(branchTeamStaff.map(s => s.name)));
-  }, [isUserOwner, branchTeamStaff]);
+  }, [isUserOwner, liveStaff, branchTeamStaff]);
 
   // All Master Projects list (All 164 for Admin, strictly branch region projects for Branch Head/Manager)
   const allProjects = React.useMemo(() => {
@@ -3372,61 +3576,10 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         </div>
       )}
 
-      {/* Page Header */}
-      <PageHeader
-        title="Follow-ups & Task Reminders"
-        subtitle="Track client follow-up calls, pending reminders, scheduled meetings, and executive task logs"
-        breadcrumbs={[{ label: 'Follow-ups', href: '?view=conversations/followups' }, { label: 'Reminders' }]}
-        icon={<Bell className="w-5 h-5 text-indigo-600" />}
-      />
-
-      {/* Metric Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Total Follow-ups</p>
-            <h4 className="text-xl font-black text-slate-900 mt-0.5">{filteredFollowups.length}</h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 font-bold">
-            <Bell className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Conducted</p>
-            <h4 className="text-xl font-black text-emerald-600 mt-0.5">
-              {allFollowupsList.filter(f => f.status === 'Conducted').length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 font-bold">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Pending / Upcoming</p>
-            <h4 className="text-xl font-black text-blue-600 mt-0.5">
-              {allFollowupsList.filter(f => f.status === 'Pending').length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold">
-            <Clock className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Overdue / Missed</p>
-            <h4 className="text-xl font-black text-rose-600 mt-0.5">
-              {allFollowupsList.filter(isOverdueFollowup).length}
-            </h4>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600 font-bold">
-            <AlertCircle className="w-5 h-5" />
-          </div>
-        </div>
+      {/* Minimal Page Title */}
+      <div className="flex items-center gap-2 px-1">
+        <Bell className="w-4 h-4 text-indigo-600" />
+        <h2 className="text-sm font-black text-slate-900">Follow-ups &amp; Task Reminders</h2>
       </div>
 
       {/* Status Filter Tabs Bar */}
@@ -3474,17 +3627,8 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         )}
       </div>
 
-      {/* Advanced Filter Toolbar Card */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3 font-sans">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <Filter className="w-4 h-4 text-indigo-600" /> Filter Toolbar
-          </span>
-          <span className="text-xs text-slate-500 font-medium">
-            Matching <strong>{filteredFollowups.length}</strong> records
-          </span>
-        </div>
-
+      {/* Filter Toolbar Card */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs space-y-2.5 font-sans">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           {/* Keyword Search */}
           <div className="relative col-span-1 sm:col-span-2">
@@ -3690,7 +3834,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                         {row.leadId}
                       </td>
                       <td
-                        className="p-3.5 cursor-pointer"
+                        className="p-3.5 cursor-pointer min-w-[190px] whitespace-nowrap"
                         onClick={() => {
                           const cleanId = row.leadId.replace('#', '');
                           window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(cleanId)}`);
@@ -3700,8 +3844,8 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                       >
                         <p className="font-bold text-slate-900 group-hover:text-indigo-600 hover:underline transition-colors">{row.leadName}</p>
                         {row.phone && (
-                          <div className="flex items-center gap-1 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                            <span className="text-[10px] text-slate-400 font-mono">
+                          <div className="flex items-center gap-1.5 mt-0.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">
                               {formatPhoneDisplay(row.phone, row.project, undefined, currentUser)}
                             </span>
                             {(() => {

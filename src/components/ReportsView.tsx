@@ -444,20 +444,28 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {leadsBySales.slice(0, 5).map((row, idx) => {
-                          const percentage = totalLeadsCount > 0 ? (row.count / totalLeadsCount) * 100 : 0;
-                          return (
-                            <tr key={idx} className="text-slate-700">
-                              <td className="py-3 font-semibold text-slate-900">{row.name}</td>
-                              <td className="py-3 text-right space-y-1">
-                                <div className="font-bold font-mono">{row.count}</div>
-                                <div className="w-24 bg-slate-100 h-1.5 rounded-full overflow-hidden ml-auto">
-                                  <div className="bg-[#6366f1] h-full rounded-full" style={{ width: `${percentage}%` }} />
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        {leadsBySales.length === 0 ? (
+                          <tr>
+                            <td colSpan={2} className="py-6 text-center text-slate-400 font-semibold">
+                              No leads recorded for this period.
+                            </td>
+                          </tr>
+                        ) : (
+                          leadsBySales.slice(0, 5).map((row, idx) => {
+                            const percentage = totalLeadsCount > 0 ? (row.count / totalLeadsCount) * 100 : 0;
+                            return (
+                              <tr key={idx} className="text-slate-700">
+                                <td className="py-3 font-semibold text-slate-900">{row.name}</td>
+                                <td className="py-3 text-right space-y-1">
+                                  <div className="font-bold font-mono">{row.count}</div>
+                                  <div className="w-24 bg-slate-100 h-1.5 rounded-full overflow-hidden ml-auto">
+                                    <div className="bg-[#6366f1] h-full rounded-full" style={{ width: `${percentage}%` }} />
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -483,27 +491,35 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {leadsByStage.map((row, idx) => {
-                          const percentage = totalLeadsCount > 0 ? (row.count / totalLeadsCount) * 100 : 0;
-                          const barColor = row.color || '#6366f1';
+                        {leadsByStage.filter(row => row.count > 0).length === 0 ? (
+                          <tr>
+                            <td colSpan={2} className="py-6 text-center text-slate-400 font-semibold">
+                              No stage activity recorded for this period.
+                            </td>
+                          </tr>
+                        ) : (
+                          leadsByStage.filter(row => row.count > 0).map((row, idx) => {
+                            const percentage = totalLeadsCount > 0 ? (row.count / totalLeadsCount) * 100 : 0;
+                            const barColor = row.color || '#6366f1';
 
-                          return (
-                            <tr key={idx} className="text-slate-700">
-                              <td className="py-3 font-semibold text-slate-900">
-                                <div className="flex items-center gap-2">
-                                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: barColor }} />
-                                  <span>{row.stage}</span>
-                                </div>
-                              </td>
-                              <td className="py-3 text-right space-y-1">
-                                <div className="font-bold font-mono">{row.count}</div>
-                                <div className="w-24 bg-slate-100 h-1.5 rounded-full overflow-hidden ml-auto">
-                                  <div className="h-full rounded-full" style={{ width: `${percentage}%`, backgroundColor: barColor }} />
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
+                            return (
+                              <tr key={idx} className="text-slate-700">
+                                <td className="py-3 font-semibold text-slate-900">
+                                  <div className="flex items-center gap-2">
+                                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: barColor }} />
+                                    <span>{row.stage}</span>
+                                  </div>
+                                </td>
+                                <td className="py-3 text-right space-y-1">
+                                  <div className="font-bold font-mono">{row.count}</div>
+                                  <div className="w-24 bg-slate-100 h-1.5 rounded-full overflow-hidden ml-auto">
+                                    <div className="h-full rounded-full" style={{ width: `${percentage}%`, backgroundColor: barColor }} />
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>

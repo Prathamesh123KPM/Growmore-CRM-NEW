@@ -340,8 +340,20 @@ export function BulkUploadLeadsModal({
         const todayDate = now.toISOString().split('T')[0];
         const formattedFetchedAt = formatDate(now);
 
+        const baseSeq = (existingLeads || []).reduce((max: number, l: any) => {
+          const s = (l.seqNumber && l.seqNumber > 0 && l.seqNumber < 100000) ? l.seqNumber : 0;
+          const d = (l.displayId && /^\d{1,5}$/.test(String(l.displayId).trim())) ? parseInt(String(l.displayId).trim(), 10) : 0;
+          return Math.max(max, s, d);
+        }, 0);
+        const seqNum = Math.max(baseSeq, (existingLeads || []).length) + idx + 1;
+        const seqStr = String(seqNum);
+
         const newLeadObj: Partial<Lead> = sanitizeLeadInsertTimestamps({
-          id: `bulk_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+          id: seqStr,
+          displayId: seqStr,
+          displayIdCompact: seqStr,
+          seqNumber: seqNum,
+          seqStr: seqStr,
           name: row.name || 'Bulk Upload Lead',
           phone: row.phone || `+91 98000 ${Math.floor(10000 + Math.random() * 90000)}`,
           email: row.email || (row.name ? `${row.name.toLowerCase().replace(/[^a-z0-9]/g, '.')}@lead.crm` : ''),

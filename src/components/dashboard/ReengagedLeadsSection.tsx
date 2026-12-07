@@ -6,7 +6,7 @@ import {
   Copy, MoreHorizontal
 } from 'lucide-react';
 import { Lead, Staff } from '../../types';
-import { RAW_STAFF_LIST } from '../../data';
+import { useLiveStaff } from '../../data';
 import { isAdminStaff } from '../../leadRouting';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { openWhatsAppSelection } from '../../utils/whatsappUtils';
@@ -23,11 +23,12 @@ interface ReengagedLeadsSectionProps {
 
 export function ReengagedLeadsSection({
   leads,
-  allStaff = RAW_STAFF_LIST,
+  allStaff,
   currentUser,
   onViewChange,
   onUpdateLead
 }: ReengagedLeadsSectionProps) {
+  const liveStaff = useLiveStaff(allStaff);
   const [selectedAssignedOwnerFilter, setSelectedAssignedOwnerFilter] = useState('All');
   const [resolvedIds, setResolvedIds] = useState<string[]>([]);
   const [selectedLeadForHistory, setSelectedLeadForHistory] = useState<{ record: ReengagedRecordItem; lead: Lead; isPrimary: boolean } | null>(null);
@@ -56,13 +57,13 @@ export function ReengagedLeadsSection({
     const list: { id: string; label: string; sub?: string }[] = [];
     const seen = new Set<string>();
 
-    RAW_STAFF_LIST.filter(s => !isAdminStaff(s)).forEach(s => {
+    liveStaff.filter(s => !isAdminStaff(s)).forEach(s => {
       if (!seen.has(s.name.toLowerCase())) {
         seen.add(s.name.toLowerCase());
         list.push({
           id: s.name,
           label: s.name,
-          sub: `${s.designation || s.role} · ${s.location || 'Branch'}`
+          sub: `${s.designation || s.role} · ${s.branch || s.location || 'Branch'}`
         });
       }
     });

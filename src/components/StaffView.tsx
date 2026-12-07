@@ -1,7 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { Staff, UserRole, Lead } from '../types';
+import { isBookingConfirmed } from '../leadRouting';
+import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getStoredRoles } from './SettingsView';
 import { createInitialsAvatar, updateStoredStaff } from '../data';
+import { getStoredEmployeeTargets, saveStoredEmployeeTargets, EmployeeTargetConfig } from '../services/targetService';
 import { 
   Users, 
   Plus, 
@@ -44,7 +47,7 @@ import {
 
 interface StaffViewProps {
   allStaff: Staff[];
-  onAddStaff: (staff: Omit<Staff, 'id'>) => void;
+  onAddStaff: (staff: Staff) => void;
   onUpdateStaff: (staff: Staff) => void;
   onDeleteStaff: (staffId: string) => void;
   currentUser: Staff;
@@ -171,14 +174,14 @@ export default function StaffView({
     name: '',
     email: '',
     phone: '',
-    department: 'Sales',
     designation: 'Sales Executive',
     role: 'Sales Executive' as UserRole,
     status: 'Active' as const,
     joiningDate: new Date().toISOString().split('T')[0],
     idNo: '',
     location: 'Palghar',
-    targetLeads: 40,
+    targetLeads: 4,
+    siteVisitsCount: 15,
     completedLeads: 0,
     salesTarget: 20000000,
     salesAchieved: 0,
@@ -252,6 +255,32 @@ export default function StaffView({
     return matchesSearch && matchesLocation && matchesDept;
   });
 
+  const isTelecallerRole = (role?: string) => String(role || '').toLowerCase().includes('telecaller');
+
+  const syncEmployeeTargetRecord = (member: Staff, salesTargetNum: number, bookingsTargetNum: number, siteVisitTargetNum: number) => {
+    const now = new Date();
+    const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const existingMap = getStoredEmployeeTargets();
+    const targetCfg: EmployeeTargetConfig = {
+      staffId: member.id,
+      staffName: member.name,
+      targetMonth: curMonthKey,
+      salesTarget: salesTargetNum,
+      revenueTarget: salesTargetNum,
+      bookingUnitsTarget: bookingsTargetNum,
+      siteVisitsTarget: siteVisitTargetNum,
+      callsTargetPerDay: 40,
+      cashCollectionsTarget: Math.round(salesTargetNum * 0.3)
+    };
+    const nextMap = {
+      ...existingMap,
+      [`${curMonthKey}_${member.id}`]: targetCfg,
+      [member.id]: targetCfg,
+      [(member.name || '').toLowerCase()]: targetCfg
+    };
+    saveStoredEmployeeTargets(nextMap);
+  };
+
   // Submission handles
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -262,16 +291,30 @@ export default function StaffView({
 
     const tempPassword = addForm.password?.trim() || generateTemporaryPassword();
     const passwordHash = hashPassword(tempPassword);
+    const assignedBranch = (addForm.location || 'Palghar').trim();
+    const salesTargetNum = Number(addForm.salesTarget) || 0;
+    const isTelecaller = isTelecallerRole(addForm.role);
+    const bookingsTargetNum = isTelecaller ? 0 : (Number(addForm.targetLeads) || 0);
+    const siteVisitTargetNum = isTelecaller ? (Number(addForm.siteVisitsCount) || 0) : 15;
+    const newStaffId = `emp_${Date.now()}`;
 
-    const newMember: any = {
+    const newMember: Staff = {
       ...addForm,
+      id: newStaffId,
+      location: assignedBranch,
+      branch: assignedBranch,
+      salesTarget: salesTargetNum,
+      targetLeads: bookingsTargetNum,
+      siteVisitsCount: siteVisitTargetNum,
       passwordHash,
       mustChangePassword: true,
       temporaryPasswordIssuedAt: new Date().toISOString(),
       avatar: addForm.avatar.trim() || createInitialsAvatar(addForm.name || 'New Staff', '00AFD1'),
     };
-    delete newMember.password;
+    delete (newMember as any).password;
 
+    syncEmployeeTargetRecord(newMember, salesTargetNum, bookingsTargetNum, siteVisitTargetNum);
+    updateStoredStaff(newMember);
     onAddStaff(newMember);
 
     setIsAddModalOpen(false);
@@ -280,21 +323,21 @@ export default function StaffView({
       name: '',
       email: '',
       phone: '',
-      department: 'Sales',
       designation: 'Sales Executive',
       role: 'Sales Executive',
       status: 'Active',
       joiningDate: new Date().toISOString().split('T')[0],
       idNo: '',
       location: 'Palghar',
-      targetLeads: 40,
+      targetLeads: 4,
+      siteVisitsCount: 15,
       completedLeads: 0,
       salesTarget: 20000000,
       salesAchieved: 0,
       password: '',
       avatar: '',
     });
-    alert(`New staff employee registered.\n\nTemporary Password: ${tempPassword}\n\nPassword stored securely as a bcrypt hash. User will be forced to change password on next login.`);
+    alert(`New staff employee registered in ${assignedBranch} Branch with target synced.\n\nTemporary Password: ${tempPassword}\n\nPassword stored securely as a bcrypt hash. User will be forced to change password on next login.`);
   };
 
   const handleExecuteLeadTransfer = (e: React.FormEvent) => {
@@ -364,16 +407,25 @@ export default function StaffView({
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (editForm) {
+      const assignedBranch = (editForm.location || editForm.branch || 'Palghar').trim();
+      const salesTargetNum = Number(editForm.salesTarget) || 0;
+      const isTelecaller = isTelecallerRole(editForm.role);
+      const bookingsTargetNum = isTelecaller ? 0 : (Number(editForm.targetLeads) || 0);
+      const siteVisitTargetNum = isTelecaller ? (Number(editForm.siteVisitsCount) || 0) : (Number(editForm.siteVisitsCount) || 15);
       const sanitized: Staff = {
         ...editForm,
         avatar: editForm.avatar?.trim() || createInitialsAvatar(editForm.name || 'Staff', '00AFD1'),
-        location: editForm.location || 'Palghar',
-        branch: editForm.location || editForm.branch || 'Palghar'
+        location: assignedBranch,
+        branch: assignedBranch,
+        salesTarget: salesTargetNum,
+        targetLeads: bookingsTargetNum,
+        siteVisitsCount: siteVisitTargetNum
       };
+      syncEmployeeTargetRecord(sanitized, salesTargetNum, bookingsTargetNum, siteVisitTargetNum);
       updateStoredStaff(sanitized);
       onUpdateStaff(sanitized);
       setIsEditModalOpen(false);
-      alert(`Updated personnel settings for ${sanitized.name}. Branch: ${sanitized.location || 'Palghar'}`);
+      alert(`Updated personnel settings & targets for ${sanitized.name}. Branch: ${assignedBranch}`);
     }
   };
 
@@ -491,20 +543,6 @@ export default function StaffView({
             >
               {locationsList.map(loc => (
                 <option key={loc} value={loc}>{loc}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1 text-xs text-slate-500 font-medium ml-2">
-            <Building className="w-3.5 h-3.5 text-slate-400" />
-            <span>Dept:</span>
-            <select
-              value={selectedDepartment}
-              onChange={(e) => setSelectedDepartment(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 font-semibold focus:outline-none focus:border-emerald-500"
-            >
-              {departmentsList.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
               ))}
             </select>
           </div>
@@ -810,7 +848,11 @@ export default function StaffView({
                   </div>
                   <p className="flex justify-between items-center text-[10px] text-slate-500 pt-1.5 border-t border-slate-50">
                     <span>Joined: {staff.joiningDate}</span>
-                    <span>Dept: {staff.department}</span>
+                    {isTelecallerRole(staff.role) ? (
+                      <span>Site Visit Target: {staff.siteVisitsCount || 0}</span>
+                    ) : (
+                      <span>Bookings Target: {staff.targetLeads || 0}</span>
+                    )}
                   </p>
                 </div>
 
@@ -992,25 +1034,14 @@ export default function StaffView({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-500 font-medium mb-1.5">Department</label>
-                  <input
-                    type="text"
-                    value={addForm.department}
-                    onChange={(e) => setAddForm({...addForm, department: e.target.value})}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-500 font-medium mb-1.5">Designation</label>
-                  <input
-                    type="text"
-                    value={addForm.designation}
-                    onChange={(e) => setAddForm({...addForm, designation: e.target.value})}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
+              <div>
+                <label className="block text-slate-500 font-medium mb-1.5">Designation</label>
+                <input
+                  type="text"
+                  value={addForm.designation}
+                  onChange={(e) => setAddForm({...addForm, designation: e.target.value})}
+                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1063,15 +1094,29 @@ export default function StaffView({
                     className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="block text-slate-500 font-medium mb-1.5">Leads Capacity Target</label>
-                  <input
-                    type="number"
-                    value={addForm.targetLeads}
-                    onChange={(e) => setAddForm({...addForm, targetLeads: Number(e.target.value)})}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
+                {isTelecallerRole(addForm.role) ? (
+                  <div>
+                    <label className="block text-slate-500 font-medium mb-1.5">Site Visit Target</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={addForm.siteVisitsCount}
+                      onChange={(e) => setAddForm({...addForm, siteVisitsCount: Number(e.target.value)})}
+                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-slate-500 font-medium mb-1.5">Bookings Target</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={addForm.targetLeads}
+                      onChange={(e) => setAddForm({...addForm, targetLeads: Number(e.target.value)})}
+                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1252,15 +1297,29 @@ export default function StaffView({
                     className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 focus:border-emerald-500 focus:outline-none font-mono"
                   />
                 </div>
-                <div>
-                  <label className="block text-slate-500 font-medium mb-1.5 truncate" title="Leads Target">Leads Target</label>
-                  <input
-                    type="number"
-                    value={editForm.targetLeads || 0}
-                    onChange={(e) => setEditForm({...editForm, targetLeads: Number(e.target.value)})}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 focus:border-emerald-500 focus:outline-none font-mono"
-                  />
-                </div>
+                {isTelecallerRole(editForm.role) ? (
+                  <div>
+                    <label className="block text-slate-500 font-medium mb-1.5 truncate" title="Site Visit Target">Site Visit Target</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editForm.siteVisitsCount ?? 15}
+                      onChange={(e) => setEditForm({...editForm, siteVisitsCount: Number(e.target.value)})}
+                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 focus:border-emerald-500 focus:outline-none font-mono"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-slate-500 font-medium mb-1.5 truncate" title="Bookings Target">Bookings Target</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editForm.targetLeads || 0}
+                      onChange={(e) => setEditForm({...editForm, targetLeads: Number(e.target.value)})}
+                      className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 focus:border-emerald-500 focus:outline-none font-mono"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2 justify-end pt-3 border-t border-slate-200">
@@ -1489,7 +1548,7 @@ export default function StaffView({
                       <div className="bg-indigo-50/70 p-3.5 rounded-2xl border border-indigo-200/60">
                         <span className="text-[10px] font-extrabold text-indigo-700 uppercase tracking-wider block">Deals Closed</span>
                         <h4 className="text-xl font-black text-indigo-800 mt-0.5">
-                          {staffLeadsList.filter(l => l.status === 'Booked').length} Bookings
+                          {staffLeadsList.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length} Bookings
                         </h4>
                       </div>
                     </div>

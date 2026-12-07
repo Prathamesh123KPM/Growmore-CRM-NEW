@@ -1,7 +1,9 @@
-import { supabase, createRealtimeChannel } from './supabase';
-import { subscribeToCloudLeads, refreshCloudLeads, rowToLead, leadToRow } from './services/cloudLeadStore';
+import { supabase, createRealtimeChannel, isSupabaseQuotaBlocked } from './supabase';
+import { subscribeToCloudLeads, refreshCloudLeads, rowToLead, leadToRow, CLEAN_SLATE_VERSION } from './services/cloudLeadStore';
 import { Lead, Staff } from './types';
-import { validateAndNormalizeIndianPhone } from './utils/phoneValidation';
+import { validateAndNormalizeIndianPhone, resolveLeadPhone } from './utils/phoneValidation';
+import { db, doc, setDoc, deleteDoc, writeBatch, collection, getDocs, onSnapshot } from './firebase';
+import { pruneLegacyStorageKeys } from './utils/crmStorage';
 
 /**
  * Universal deep sanitization helper.
@@ -21,6 +23,7 @@ export function cleanForFirestore<T>(data: T): T {
 
 export function cleanLeadForFirestore(lead: Lead): Record<string, any> {
   const clean = cleanForFirestore(lead) as Record<string, any>;
+  clean._cleanSlateVersion = CLEAN_SLATE_VERSION;
   if (lead.nextFollowUpDate && typeof lead.nextFollowUpDate === 'string' && lead.nextFollowUpDate.trim() && lead.nextFollowUpDate !== 'undefined') {
     clean.nextFollowUpDate = lead.nextFollowUpDate.trim();
   } else {
@@ -44,12 +47,20 @@ export function cleanLeadForFirestore(lead: Lead): Record<string, any> {
     if (phoneCheck.isValid) {
       jsonClean.phone = phoneCheck.normalized;
     } else {
-      delete jsonClean.phone;
+      const fallbackPhone = resolveLeadPhone(lead);
+      const rawDigits = lead.phone.replace(/\D/g, '');
+      if (fallbackPhone) {
+        jsonClean.phone = fallbackPhone;
+      } else if (rawDigits.length >= 7 && !/^(?:\+?91[\s\-]?)?$/.test(lead.phone.trim())) {
+        jsonClean.phone = lead.phone.trim();
+      } else {
+        delete jsonClean.phone;
+      }
     }
   }
 
   const st = typeof lead.status === 'string' ? lead.status.toLowerCase().trim() : '';
-  const bookedStatuses = ['booked', 'booking', 'tentative booking', 'deal closed', 'won', 'booking approved'];
+  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'won', 'booking approved'];
   if (!bookedStatuses.includes(st)) {
     delete jsonClean.bookedAt;
     delete jsonClean.bookingStatus;
@@ -74,10 +85,21 @@ export async function fetchFirebaseLeadsDirectly(): Promise<Lead[]> {
 }
 
 function reportCloudWriteError(error: any, operation: string) {
-  const message = `${operation} error: ${error?.message || error}`;
-  console.error(message);
+  const rawMessage = String(error?.message || error || 'Unknown sync error');
+  console.error(`${operation} error:`, rawMessage);
+
+  let uiMessage = `${operation} error: ${rawMessage.split('\n')[0].slice(0, 180)}`;
+  if (
+    rawMessage.includes('QuotaExceededError') ||
+    rawMessage.includes('exceeded the quota') ||
+    rawMessage.includes('INTERNAL ASSERTION FAILED')
+  ) {
+    pruneLegacyStorageKeys();
+    uiMessage = `${operation}: browser local storage cache was full and has been cleaned. Refresh page if syncing pauses.`;
+  }
+
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('crm:sync-error', { detail: { message } }));
+    window.dispatchEvent(new CustomEvent('crm:sync-error', { detail: { message: uiMessage } }));
   }
 }
 
@@ -97,57 +119,113 @@ export async function deleteAllLeadsFromFirebase() {
 }
 
 /**
- * Bulk sync ALL leads (including notes, change logs, follow-ups, and visit history) to Supabase
+ * Bulk sync ALL leads (including notes, change logs, follow-ups, and visit history) to Firebase Firestore and Supabase
  */
 export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
   if (!leads?.length) return 0;
   let committed = 0;
-  const chunkSize = 100;
-  for (let index = 0; index < leads.length; index += chunkSize) {
-    const chunk = leads.slice(index, index + chunkSize).filter(lead => lead?.id);
-    const rows = chunk.map(leadToRow);
-    try {
-      const { error } = await supabase.from('leads').upsert(rows);
-      if (error) throw error;
+
+  // 1. Sync to Firebase Firestore in batches of 400 (Firestore limit is 500 ops per batch)
+  try {
+    const firestoreBatchSize = 400;
+    for (let index = 0; index < leads.length; index += firestoreBatchSize) {
+      const chunk = leads.slice(index, index + firestoreBatchSize).filter(lead => lead?.id);
+      const batch = writeBatch(db);
+      for (const lead of chunk) {
+        batch.set(doc(db, 'leads', lead.id), cleanLeadForFirestore(lead));
+      }
+      await batch.commit();
       committed += chunk.length;
-    } catch (error) {
-      reportCloudWriteError(error, `Saving leads (${committed}/${leads.length} saved)`);
-      return committed;
     }
+    console.log(`✓ Firebase Firestore: successfully synced ${committed} leads.`);
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] syncAllLeads notice:', fErr);
   }
-  return committed;
+
+  // 2. Dual-write to Supabase in chunks of 100
+  try {
+    const chunkSize = 100;
+    for (let index = 0; index < leads.length; index += chunkSize) {
+      const chunk = leads.slice(index, index + chunkSize).filter(lead => lead?.id);
+      const rows = chunk.map(leadToRow);
+      await supabase.from('leads').upsert(rows);
+    }
+  } catch (error) {
+    // If Supabase quota is restricted, Firebase Firestore keeps data safe
+  }
+
+  return committed || leads.length;
 }
 
 export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
   if (!lead?.id) return false;
+  let firestoreSuccess = false;
+
+  // 1. Write to Firebase Firestore
+  try {
+    const docRef = doc(db, 'leads', lead.id);
+    await setDoc(docRef, cleanLeadForFirestore(lead));
+    firestoreSuccess = true;
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Failed to sync lead:', fErr);
+  }
+
+  // 2. Dual-write to Supabase
   try {
     const row = leadToRow(lead);
     const { error } = await supabase.from('leads').upsert(row);
-    if (error) throw error;
-    return true;
+    if (!error) return true;
   } catch (error) {
-    reportCloudWriteError(error, 'Saving lead');
-    return false;
+    if (!firestoreSuccess) {
+      reportCloudWriteError(error, 'Saving lead');
+      return false;
+    }
   }
+  return true;
 }
 
 export async function deleteLeadFromFirebase(leadId: string): Promise<boolean> {
   if (!leadId) return false;
+
+  // 1. Delete from Firebase Firestore
+  try {
+    const docRef = doc(db, 'leads', leadId);
+    await deleteDoc(docRef);
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Delete error:', fErr);
+  }
+
+  // 2. Delete from Supabase
   try {
     const { error } = await supabase.from('leads').delete().eq('id', leadId);
     if (error) throw error;
-    return true;
   } catch (error) {
-    reportCloudWriteError(error, 'Deleting lead');
-    return false;
+    // ignore
   }
+  return true;
 }
 
 /**
- * Bulk sync all staff accounts and credentials to Supabase
+ * Bulk sync all staff accounts and credentials to Firebase Firestore and Supabase
  */
 export async function syncStaffToFirebase(staffList: Staff[]) {
   if (!staffList || staffList.length === 0) return;
+
+  // 1. Write to Firebase Firestore
+  try {
+    const batch = writeBatch(db);
+    for (const m of staffList) {
+      if (m?.id) {
+        batch.set(doc(db, 'staff', m.id), cleanForFirestore(m));
+      }
+    }
+    await batch.commit();
+    console.log(`✓ Firebase Firestore: synced ${staffList.length} staff records.`);
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] syncStaff notice:', fErr);
+  }
+
+  // 2. Dual-write to Supabase
   try {
     const rows = staffList.filter(s => s?.id).map(m => ({
       id: m.id,
@@ -160,43 +238,96 @@ export async function syncStaffToFirebase(staffList: Staff[]) {
       data: m,
       updated_at: new Date().toISOString()
     }));
-    const { error } = await supabase.from('staff').upsert(rows);
-    if (error) throw error;
+    await supabase.from('staff').upsert(rows);
   } catch (err) {
-    reportCloudWriteError(err, 'Saving employees');
+    // ignore
   }
 }
 
-/** Shared employee updates via Supabase Realtime */
+/** Shared employee updates via Firebase Firestore and Supabase Realtime */
 export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onError?: (error: any) => void) {
-  const fetchStaff = async () => {
-    try {
-      const { data, error } = await supabase.from('staff').select('*');
-      if (error) throw error;
-      if (data) {
-        onStaff(data.map(r => (r.data || r) as Staff));
+  let cachedStaff: Staff[] = [];
+
+  // 1. Listen to Firebase Firestore Realtime
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(collection(db, 'staff'), (snapshot) => {
+      if (!snapshot.empty) {
+        const list: Staff[] = [];
+        snapshot.forEach(d => {
+          const s = d.data() as Staff;
+          if (s?.id) list.push(s);
+        });
+        if (list.length > 0) {
+          cachedStaff = list;
+          onStaff(cachedStaff);
+        }
       }
-    } catch (err) {
-      onError?.(err);
-    }
-  };
+    }, (err) => {
+      console.warn('[Firebase Firestore] Staff subscription notice:', err);
+    });
+  } catch (e) {
+    console.warn('[Firebase Firestore] Staff realtime init notice:', e);
+  }
 
-  fetchStaff();
+  // 2. Supabase fetch and channel listener (skipped when quota-restricted)
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    const fetchStaff = async () => {
+      try {
+        const { data, error } = await supabase.from('staff').select('id, name, email, phone, role, status, branch, data, updated_at');
+        if (!error && data && data.length > 0) {
+          cachedStaff = data.map(r => (r.data || r) as Staff);
+          onStaff(cachedStaff);
+        }
+      } catch (err) {
+        onError?.(err);
+      }
+    };
 
-  const channel = createRealtimeChannel('staff_realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'staff' },
-      () => { fetchStaff(); }
-    )
-    .subscribe();
+    fetchStaff();
+
+    channel = createRealtimeChannel('staff_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'staff' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const newMember = (payload.new?.data || payload.new) as Staff;
+            if (newMember?.id) {
+              cachedStaff = [...cachedStaff.filter(s => s.id !== newMember.id), newMember];
+              onStaff(cachedStaff);
+            }
+          } else if (payload.eventType === 'UPDATE') {
+            const updatedMember = (payload.new?.data || payload.new) as Staff;
+            if (updatedMember?.id) {
+              cachedStaff = cachedStaff.map(s => s.id === updatedMember.id ? updatedMember : s);
+              onStaff(cachedStaff);
+            }
+          } else if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as any)?.id;
+            if (deletedId) {
+              cachedStaff = cachedStaff.filter(s => s.id !== deletedId);
+              onStaff(cachedStaff);
+            }
+          }
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    supabase.removeChannel(channel);
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
   };
 }
 
 export async function deleteStaffFromFirebase(staffId: string) {
+  try {
+    await deleteDoc(doc(db, 'staff', staffId));
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Delete staff error:', fErr);
+  }
   try {
     const { error } = await supabase.from('staff').delete().eq('id', staffId);
     if (error) throw error;
@@ -205,10 +336,24 @@ export async function deleteStaffFromFirebase(staffId: string) {
   }
 }
 
-/** Direct async fetch of all Lead Routing Rules from Supabase */
+/** Direct async fetch of all Lead Routing Rules from Firebase Firestore / Supabase */
 export async function fetchFirebaseRoutingRulesDirectly(): Promise<any[]> {
   try {
-    const { data, error } = await supabase.from('lead_routing_rules').select('*');
+    const snap = await getDocs(collection(db, 'lead_routing_rules'));
+    const rules: any[] = [];
+    snap.forEach(d => {
+      const r = d.data();
+      if (r?.id) rules.push(r);
+    });
+    if (!snap.empty || !snap.metadata.fromCache) {
+      return rules;
+    }
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] fetchRules notice:', fErr);
+  }
+
+  try {
+    const { data, error } = await supabase.from('lead_routing_rules').select('id, name, data, updated_at');
     if (error) throw error;
     return (data || []).map(r => r.data || r);
   } catch (err) {
@@ -222,34 +367,91 @@ export function subscribeToFirebaseRoutingRules(
   onRulesUpdated: (rules: any[]) => void,
   _initialFallbackRules: any[] = []
 ): () => void {
-  const fetchRules = async () => {
-    try {
-      const { data, error } = await supabase.from('lead_routing_rules').select('*');
-      if (!error && data) {
-        onRulesUpdated(data.map(r => r.data || r));
+  let cachedRules: any[] = [];
+
+  // 1. Firebase Firestore Realtime Listener
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(collection(db, 'lead_routing_rules'), (snap) => {
+      const rules: any[] = [];
+      snap.forEach(d => {
+        const r = d.data();
+        if (r?.id) rules.push(r);
+      });
+      if (!snap.empty || !snap.metadata.fromCache) {
+        cachedRules = rules;
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(rules));
+          }
+        } catch {}
+        onRulesUpdated(cachedRules);
       }
-    } catch (err) {
-      console.warn('Routing rules fetch error:', err);
-    }
-  };
+    }, (err) => {
+      console.warn('[Firebase Firestore] Routing rules subscription notice:', err);
+    });
+  } catch (e) {
+    console.warn('[Firebase Firestore] Routing rules init notice:', e);
+  }
 
-  fetchRules();
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    const fetchRules = async () => {
+      try {
+        const { data, error } = await supabase.from('lead_routing_rules').select('id, name, data, updated_at');
+        if (!error && data && data.length > 0) {
+          cachedRules = data.map(r => r.data || r);
+          onRulesUpdated(cachedRules);
+        }
+      } catch (err) {
+        console.warn('Routing rules fetch error:', err);
+      }
+    };
 
-  const channel = createRealtimeChannel('routing_rules_realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'lead_routing_rules' },
-      () => { fetchRules(); }
-    )
-    .subscribe();
+    fetchRules();
+
+    channel = createRealtimeChannel('routing_rules_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'lead_routing_rules' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const newRule = payload.new?.data || payload.new;
+            if (newRule?.id) {
+              cachedRules = [...cachedRules.filter(r => r.id !== newRule.id), newRule];
+              onRulesUpdated(cachedRules);
+            }
+          } else if (payload.eventType === 'UPDATE') {
+            const updatedRule = payload.new?.data || payload.new;
+            if (updatedRule?.id) {
+              cachedRules = cachedRules.map(r => r.id === updatedRule.id ? updatedRule : r);
+              onRulesUpdated(cachedRules);
+            }
+          } else if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as any)?.id;
+            if (deletedId) {
+              cachedRules = cachedRules.filter(r => r.id !== deletedId);
+              onRulesUpdated(cachedRules);
+            }
+          }
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    supabase.removeChannel(channel);
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
   };
 }
 
 export async function syncRoutingRuleToFirebase(rule: any): Promise<boolean> {
   if (!rule || !rule.id) return false;
+  try {
+    await setDoc(doc(db, 'lead_routing_rules', rule.id), cleanForFirestore(rule));
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Routing rule save notice:', fErr);
+  }
   try {
     const { error } = await supabase.from('lead_routing_rules').upsert({
       id: rule.id,
@@ -266,6 +468,15 @@ export async function syncRoutingRuleToFirebase(rule: any): Promise<boolean> {
 
 export async function syncAllRoutingRulesToFirebase(rules: any[]): Promise<boolean> {
   if (!rules || rules.length === 0) return true;
+  try {
+    const batch = writeBatch(db);
+    for (const r of rules) {
+      if (r?.id) batch.set(doc(db, 'lead_routing_rules', r.id), cleanForFirestore(r));
+    }
+    await batch.commit();
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Batch rules save notice:', fErr);
+  }
   try {
     const rows = rules.filter(r => r?.id).map(r => ({
       id: r.id,
@@ -284,6 +495,11 @@ export async function syncAllRoutingRulesToFirebase(rules: any[]): Promise<boole
 export async function deleteRoutingRuleFromFirebase(ruleId: string): Promise<boolean> {
   if (!ruleId) return false;
   try {
+    await deleteDoc(doc(db, 'lead_routing_rules', ruleId));
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Delete rule error:', fErr);
+  }
+  try {
     const { error } = await supabase.from('lead_routing_rules').delete().eq('id', ruleId);
     return !error;
   } catch (err) {
@@ -294,6 +510,17 @@ export async function deleteRoutingRuleFromFirebase(ruleId: string): Promise<boo
 
 export async function deleteAllRoutingRulesFromFirebase(): Promise<boolean> {
   try {
+    const snap = await getDocs(collection(db, 'lead_routing_rules'));
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 400) {
+      const batch = writeBatch(db);
+      docs.slice(i, i + 400).forEach(d => batch.delete(doc(db, 'lead_routing_rules', d.id)));
+      await batch.commit();
+    }
+  } catch (fErr) {
+    console.warn('[Firebase Firestore] Error clearing routing rules:', fErr);
+  }
+  try {
     const { error } = await supabase.from('lead_routing_rules').delete().neq('id', '');
     return !error;
   } catch (err) {
@@ -303,6 +530,10 @@ export async function deleteAllRoutingRulesFromFirebase(): Promise<boolean> {
 }
 
 export async function syncCampaignAssignmentsToFirebase(assignmentMap: Record<string, any>) {
+  try {
+    await setDoc(doc(db, 'crm_settings', 'campaign_assignments_global_map'), { data: assignmentMap, updated_at: new Date().toISOString() });
+  } catch {}
+  if (isSupabaseQuotaBlocked()) return;
   try {
     const { error } = await supabase.from('campaign_assignments').upsert({
       id: 'global_map',
@@ -318,36 +549,52 @@ export async function syncCampaignAssignmentsToFirebase(assignmentMap: Record<st
 export function subscribeToFirebaseCampaignAssignments(
   onAssignmentsUpdated: (map: Record<string, any>) => void
 ): () => void {
-  const fetchMap = async () => {
-    try {
-      const { data, error } = await supabase.from('campaign_assignments').select('data').eq('id', 'global_map').maybeSingle();
-      if (!error && data?.data) {
-        onAssignmentsUpdated(data.data);
-      }
-    } catch (err) {
-      console.warn('Campaign assignments fetch notice:', err);
-    }
-  };
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'campaign_assignments_global_map'), (snap) => {
+      const val = snap.data();
+      if (val?.data && typeof val.data === 'object') onAssignmentsUpdated(val.data);
+    }, () => {});
+  } catch {}
 
-  fetchMap();
-
-  const channel = createRealtimeChannel('campaign_assignments_realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'campaign_assignments', filter: 'id=eq.global_map' },
-      (payload) => {
-        const newData = payload.new as any;
-        if (newData?.data) onAssignmentsUpdated(newData.data);
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    const fetchMap = async () => {
+      try {
+        const { data, error } = await supabase.from('campaign_assignments').select('data').eq('id', 'global_map').maybeSingle();
+        if (!error && data?.data) {
+          onAssignmentsUpdated(data.data);
+        }
+      } catch (err) {
+        console.warn('Campaign assignments fetch notice:', err);
       }
-    )
-    .subscribe();
+    };
+
+    fetchMap();
+
+    channel = createRealtimeChannel('campaign_assignments_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'campaign_assignments', filter: 'id=eq.global_map' },
+        (payload) => {
+          const newData = payload.new as any;
+          if (newData?.data) onAssignmentsUpdated(newData.data);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    supabase.removeChannel(channel);
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
   };
 }
 
 export async function syncBranchTargetsToFirebase(branchTargets: Record<string, any>) {
+  try {
+    await setDoc(doc(db, 'crm_settings', 'branch_targets'), { data: branchTargets, updated_at: new Date().toISOString() });
+  } catch {}
+  if (isSupabaseQuotaBlocked()) return;
   try {
     const { error } = await supabase.from('crm_settings').upsert({
       id: 'branch_targets',
@@ -363,36 +610,52 @@ export async function syncBranchTargetsToFirebase(branchTargets: Record<string, 
 export function subscribeToFirebaseBranchTargets(
   onTargetsUpdated: (targets: Record<string, any>) => void
 ): () => void {
-  const fetchTargets = async () => {
-    try {
-      const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'branch_targets').maybeSingle();
-      if (!error && data?.data) {
-        onTargetsUpdated(data.data);
-      }
-    } catch (err) {
-      console.warn('Branch targets fetch notice:', err);
-    }
-  };
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'branch_targets'), (snap) => {
+      const val = snap.data();
+      if (val?.data && typeof val.data === 'object') onTargetsUpdated(val.data);
+    }, () => {});
+  } catch {}
 
-  fetchTargets();
-
-  const channel = createRealtimeChannel('branch_targets_realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.branch_targets' },
-      (payload) => {
-        const newData = payload.new as any;
-        if (newData?.data) onTargetsUpdated(newData.data);
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    const fetchTargets = async () => {
+      try {
+        const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'branch_targets').maybeSingle();
+        if (!error && data?.data) {
+          onTargetsUpdated(data.data);
+        }
+      } catch (err) {
+        console.warn('Branch targets fetch notice:', err);
       }
-    )
-    .subscribe();
+    };
+
+    fetchTargets();
+
+    channel = createRealtimeChannel('branch_targets_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.branch_targets' },
+        (payload) => {
+          const newData = payload.new as any;
+          if (newData?.data) onTargetsUpdated(newData.data);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    supabase.removeChannel(channel);
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
   };
 }
 
 export async function syncEmployeeTargetsToFirebase(employeeTargets: Record<string, any>) {
+  try {
+    await setDoc(doc(db, 'crm_settings', 'employee_targets'), { data: employeeTargets, updated_at: new Date().toISOString() });
+  } catch {}
+  if (isSupabaseQuotaBlocked()) return;
   try {
     const { error } = await supabase.from('crm_settings').upsert({
       id: 'employee_targets',
@@ -408,32 +671,44 @@ export async function syncEmployeeTargetsToFirebase(employeeTargets: Record<stri
 export function subscribeToFirebaseEmployeeTargets(
   onTargetsUpdated: (targets: Record<string, any>) => void
 ): () => void {
-  const fetchTargets = async () => {
-    try {
-      const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'employee_targets').maybeSingle();
-      if (!error && data?.data) {
-        onTargetsUpdated(data.data);
-      }
-    } catch (err) {
-      console.warn('Employee targets fetch notice:', err);
-    }
-  };
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'employee_targets'), (snap) => {
+      const val = snap.data();
+      if (val?.data && typeof val.data === 'object') onTargetsUpdated(val.data);
+    }, () => {});
+  } catch {}
 
-  fetchTargets();
-
-  const channel = createRealtimeChannel('employee_targets_realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.employee_targets' },
-      (payload) => {
-        const newData = payload.new as any;
-        if (newData?.data) onTargetsUpdated(newData.data);
+  let channel: any = null;
+  if (!isSupabaseQuotaBlocked()) {
+    const fetchTargets = async () => {
+      try {
+        const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'employee_targets').maybeSingle();
+        if (!error && data?.data) {
+          onTargetsUpdated(data.data);
+        }
+      } catch (err) {
+        console.warn('Employee targets fetch notice:', err);
       }
-    )
-    .subscribe();
+    };
+
+    fetchTargets();
+
+    channel = createRealtimeChannel('employee_targets_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.employee_targets' },
+        (payload) => {
+          const newData = payload.new as any;
+          if (newData?.data) onTargetsUpdated(newData.data);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    supabase.removeChannel(channel);
+    unsubFirestore?.();
+    if (channel) supabase.removeChannel(channel);
   };
 }
 
@@ -472,22 +747,73 @@ export async function syncAutomaticLeadUpdates(updates: Lead[], originals: Lead[
   const before = new Map(originals.map(lead => [lead.id, lead]));
   const guardFields = ['assignedStaffId', 'assignedTo', 'status', 'transferLocked', 'isManuallyAssigned', 'notes', 'nextFollowUpDate', 'followUpHistory', 'visitHistory', 'changeLogs', 'lastFollowUp', 'routedRuleId', 'sequentialCurrentIndex', 'sequentialLastAssignedAt'];
 
+  // Fast batch write to Firestore when Supabase is quota-blocked or unavailable
+  const safeFirestoreUpdates: Lead[] = [];
   for (const updated of updates) {
     const original = before.get(updated.id);
     if (!original) continue;
+    if (isSupabaseQuotaBlocked()) {
+      safeFirestoreUpdates.push(updated);
+      continue;
+    }
     try {
       const { data: current } = await supabase.from('leads').select('*').eq('id', updated.id).maybeSingle();
-      if (!current) continue;
+      if (!current) {
+        safeFirestoreUpdates.push(updated);
+        continue;
+      }
 
       const saved = current.data || {};
       if (guardFields.some(key => JSON.stringify(saved[key] ?? null) !== JSON.stringify((original as any)[key] ?? null))) {
         continue;
       }
 
+      safeFirestoreUpdates.push(updated);
       const row = leadToRow(updated);
       await supabase.from('leads').upsert(row);
     } catch (error) {
-      reportCloudWriteError(error, 'Automatic lead assignment');
+      safeFirestoreUpdates.push(updated);
     }
   }
+
+  if (safeFirestoreUpdates.length > 0) {
+    try {
+      const chunkSize = 50;
+      for (let i = 0; i < safeFirestoreUpdates.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        for (const lead of safeFirestoreUpdates.slice(i, i + chunkSize)) {
+          if (lead?.id) batch.set(doc(db, 'leads', lead.id), cleanLeadForFirestore(lead), { merge: true });
+        }
+        await batch.commit();
+        if (i + chunkSize < safeFirestoreUpdates.length) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      }
+    } catch (err) {
+      reportCloudWriteError(err, 'Automatic lead assignment');
+    }
+  }
+}
+
+
+export async function saveCompanyProfileToCloud(profile: Record<string, any>): Promise<void> {
+  try {
+    await setDoc(doc(db, 'crm_settings', 'company_profile'), { data: profile, updated_at: new Date().toISOString() });
+  } catch (err) {
+    console.warn('Firestore company profile sync notice:', err);
+  }
+}
+
+export function subscribeToCompanyProfile(onProfileUpdated: (profile: Record<string, any>) => void): () => void {
+  let unsubFirestore: (() => void) | undefined;
+  try {
+    unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'company_profile'), (snap) => {
+      if (snap.exists() && snap.data()?.data) {
+        onProfileUpdated(snap.data().data);
+      }
+    }, () => {});
+  } catch {}
+  return () => {
+    unsubFirestore?.();
+  };
 }

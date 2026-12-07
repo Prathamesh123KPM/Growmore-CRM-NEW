@@ -20,9 +20,11 @@ export const STORAGE_KEY = 'boss_crm_phone_masking_config';
 
 export function getStoredPhoneMaskingConfig(): PhoneMaskingConfig {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+      }
     }
   } catch (err) {
     console.error('Error loading phone masking config:', err);
@@ -32,7 +34,9 @@ export function getStoredPhoneMaskingConfig(): PhoneMaskingConfig {
 
 export function savePhoneMaskingConfig(config: PhoneMaskingConfig): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    }
   } catch (err) {
     console.error('Error saving phone masking config:', err);
   }
@@ -105,6 +109,11 @@ export function formatPhoneDisplay(
   configOverride?: PhoneMaskingConfig
 ): string {
   if (!phone || phone === 'N/A') return 'N/A';
+  const trimmed = phone.trim();
+  if (trimmed === '+91' || trimmed === '+91-' || trimmed === '91' || trimmed === '+91 ') return 'N/A';
+
+  const cleanDigits = phone.replace(/[^0-9]/g, '');
+  if (cleanDigits.length < 7) return 'N/A';
 
   const isMasked = isPhoneMaskedForLead(campaign, leadId, currentUser, configOverride);
 
@@ -113,7 +122,6 @@ export function formatPhoneDisplay(
   }
 
   // Clean raw digits
-  const cleanDigits = phone.replace(/[^0-9]/g, '');
   if (cleanDigits.length >= 10) {
     const last3 = cleanDigits.slice(-3);
     const first2 = cleanDigits.slice(0, 2);

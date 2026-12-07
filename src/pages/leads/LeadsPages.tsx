@@ -4,7 +4,7 @@ import { getCloudLeads } from '../../services/cloudLeadState';
 import React, { useState, useMemo } from 'react';
 import PageHeader from '../../components/pages/PageHeader';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
-import { RAW_STAFF_LIST } from '../../data';
+import { RAW_STAFF_LIST, useLiveStaff } from '../../data';
 import { Staff, Lead } from '../../types';
 import RouteTransferMatchingPriority from '../../components/routing/RouteTransferMatchingPriority';
 import {
@@ -13,14 +13,14 @@ import {
   Flame, Zap, CheckCircle2, CircleDot, DollarSign, Award, Search, Plus, TrendingUp,
   Crown, Building2, ArrowLeft, SearchX, X, Sparkles, RefreshCw, ChevronRight, ChevronLeft, ChevronDown, Phone, Check,
   GitBranch, ToggleLeft, ToggleRight, Edit3, Trash2, Play, Sliders, AlertCircle, Megaphone,
-  ExternalLink, MessageSquare, History, MapPin, Mail, FileText, CheckCircle, Upload
+  ExternalLink, MessageSquare, History, MapPin, Mail, FileText, CheckCircle, Upload, Globe
 } from 'lucide-react';
 import { Badge } from '../../components/shared/Badge';
 import { exportDataToCSV, canExportLeads } from '../../utils/exportUtils';
 import { getStoredMasterProjects, getProjectLocation, getUserScopedProjects } from '../../projectsData';
 import { buildWhatsAppUrl, openWhatsAppSelection, isLeadWhatsAppContacted } from '../../utils/whatsappUtils';
 import { getStoredRoutingRules, saveStoredRoutingRules, applyAutomaticLeadRouting, applyRuleToLead, isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, isLeadNewEnquiry, isRuleMatchingLead, getUserScopedLeads, isBookedLead, LeadRoutingRule, isAdminStaff, isLeadAssignedToAdmin, isActualBranchHead, isLeadAssignedToUser, getRoutingRuleSortTime, isNeetuOrNitu, syncRuleWithLiveCampaignStatus, syncAllRulesWithLiveCampaigns, isCampaignActiveOnMeta } from '../../leadRouting';
-import { subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncRoutingRuleToFirebase, syncAllRoutingRulesToFirebase, deleteRoutingRuleFromFirebase, syncCampaignAssignmentsToFirebase, subscribeToFirebaseCampaignAssignments, syncAllLeadsToFirebase } from '../../firebaseSync';
+import { subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncRoutingRuleToFirebase, syncAllRoutingRulesToFirebase, deleteRoutingRuleFromFirebase, deleteAllRoutingRulesFromFirebase, syncCampaignAssignmentsToFirebase, subscribeToFirebaseCampaignAssignments, syncAllLeadsToFirebase } from '../../firebaseSync';
 import { getLeadProgressScore, LeadProgressCircle } from '../../utils/progressUtils';
 import { META_CAMPAIGNS_METRICS } from '../../metaAnalytics';
 import { getMetaAccessToken, fetchLiveCampaignsFromMeta, getStoredActiveCampaigns } from '../../services/metaApiService';
@@ -614,12 +614,13 @@ export function AllLeadsPage() {
 export function NewLeadPage({
   onAddLead,
   currentUser,
-  allStaff = RAW_STAFF_LIST
+  allStaff
 }: {
   onAddLead?: (lead: Lead) => void;
   currentUser?: Staff;
   allStaff?: Staff[];
 }) {
+  const liveStaff = useLiveStaff(allStaff);
   const masterProjects = React.useMemo(() => getUserScopedProjects(currentUser), [currentUser]);
   const masterSources = [
     'Walk-in',
@@ -702,8 +703,21 @@ export function NewLeadPage({
       (finalStaffId && finalStaffId !== 'unassigned' && finalStaffId !== '')
     );
 
+    const currentLeads = getRealCrmLeads();
+    const maxSeq = (currentLeads || []).reduce((max, l) => {
+      const s = (l.seqNumber && l.seqNumber > 0 && l.seqNumber < 100000) ? l.seqNumber : 0;
+      const d = (l.displayId && /^\d{1,5}$/.test(String(l.displayId).trim())) ? parseInt(String(l.displayId).trim(), 10) : 0;
+      return Math.max(max, s, d);
+    }, 0);
+    const nextSeq = Math.max(maxSeq, (currentLeads || []).length) + 1;
+    const seqStr = String(nextSeq);
+
     const newLead: Lead = sanitizeLeadInsertTimestamps({
-      id: `L-${Math.floor(25900 + Math.random() * 9000)}`,
+      id: seqStr,
+      displayId: seqStr,
+      displayIdCompact: seqStr,
+      seqNumber: nextSeq,
+      seqStr: seqStr,
       name: fullName.trim(),
       phone: normalizedPhone,
       email: email.trim() || '',
@@ -1334,7 +1348,7 @@ export function ImportLeadsPage({ leads = [], allStaff = [], currentUser, onAddL
 // 4. DuplicateLeadsPage (Duplicate Leads & Conflict Resolver)
 export function DuplicateLeadsPage({
   currentUser,
-  allStaff = RAW_STAFF_LIST,
+  allStaff,
   leads: propLeads,
   onUpdateLeads
 }: {
@@ -1343,6 +1357,7 @@ export function DuplicateLeadsPage({
   leads?: Lead[];
   onUpdateLeads?: (updatedLeads: Lead[]) => void;
 } = {}) {
+  const liveStaff = useLiveStaff(allStaff);
   const [selectedAssignedOwnerFilter, setSelectedAssignedOwnerFilter] = React.useState('All');
   const [resolvedIds, setResolvedIds] = React.useState<string[]>([]);
   const [selectedLeadForHistory, setSelectedLeadForHistory] = React.useState<{ record: any; lead: Lead; isPrimary: boolean } | null>(null);
@@ -1455,14 +1470,14 @@ export function DuplicateLeadsPage({
     const list: { id: string; label: string; sub?: string }[] = [];
     const seen = new Set<string>();
 
-    // 1. Add all operational staff members from RAW_STAFF_LIST (excluding admins)
-    RAW_STAFF_LIST.filter(s => !isAdminStaff(s)).forEach(s => {
+    // 1. Add all operational staff members from live staff directory (excluding admins)
+    liveStaff.filter(s => !isAdminStaff(s)).forEach(s => {
       if (!seen.has(s.name.toLowerCase())) {
         seen.add(s.name.toLowerCase());
         list.push({
           id: s.name,
           label: s.name,
-          sub: `${s.designation || s.role} · ${s.location || 'Branch'}`
+          sub: `${s.designation || s.role} · ${s.branch || s.location || 'Branch'}`
         });
       }
     });
@@ -1484,7 +1499,7 @@ export function DuplicateLeadsPage({
     });
 
     return list;
-  }, [fullConflictsData]);
+  }, [fullConflictsData, liveStaff]);
 
   const handleResolve = (id: string) => {
     setResolvedIds(prev => [...prev, id]);
@@ -1892,39 +1907,11 @@ export function DuplicateLeadsPage({
   }, [selectedLeadForHistory, allStaff]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200 font-sans">
-      {/* Page Header */}
-      <PageHeader
-        title="Re-engaged Leads & Conflict Resolver"
-        subtitle="AI-detected duplicate client records and returning customer re-engagements by matching phone numbers across all CRM lead sources and campaigns. Click any record to inspect intake history."
-        breadcrumbs={[{ label: 'Leads' }, { label: 'Re-engaged Leads' }]}
-        badge={{ text: 'Phone Dedupe Engine', variant: 'rose' }}
-        icon={<UserX className="w-5 h-5" />}
-      />
-
-      {/* Summary KPI Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-[11px] font-extrabold uppercase text-slate-400">Total Conflicts Detected</p>
-          <p className="text-2xl font-black text-slate-900">{conflictsData.length} Cases</p>
-          <p className="text-xs text-rose-600 font-semibold">Requires Executive Review</p>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-[11px] font-extrabold uppercase text-slate-400">Phone Number Matches</p>
-          <p className="text-2xl font-black text-rose-600">
-            {conflictsData.length} Conflicts
-          </p>
-          <p className="text-xs text-slate-500 font-medium">100% Exact Phone Number Duplicates</p>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-[11px] font-extrabold uppercase text-slate-400">Affected Duplicate Leads</p>
-          <p className="text-2xl font-black text-indigo-600">
-            {conflictsData.reduce((acc, c) => acc + (c.records?.length || 2), 0)} Leads
-          </p>
-          <p className="text-xs text-slate-500 font-medium">Cross-Campaign Duplicate Submissions</p>
-        </div>
+    <div className="space-y-4 animate-in fade-in duration-200 font-sans">
+      {/* Minimal page title */}
+      <div className="flex items-center gap-2 pt-1">
+        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Re-engaged Leads</span>
+        <span className="text-[10px] font-black text-rose-600 dark:text-rose-400">{conflictsData.length} Conflicts</span>
       </div>
 
       {/* Targeted / Filtered Duplicate Banner */}
@@ -2851,7 +2838,7 @@ export function LeadAssignmentPage({
   onUpdateLead,
   onBatchUpdateLeads
 }: LeadAssignmentPageProps) {
-  const staffList = allStaff.length > 0 ? allStaff : RAW_STAFF_LIST;
+  const staffList = useLiveStaff(allStaff);
   const loggedInUser = currentUser || staffList.find(s => s.id === 'emp_1') || staffList[0];
 
   // Hierarchy Levels:
@@ -2905,31 +2892,21 @@ export function LeadAssignmentPage({
   const [selectedLeads, setSelectedLeads] = useState<string[]>([]);
   const [targetStaffId, setTargetStaffId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'campaigns' | 'audit' | 'auto-routing' | 'route-transfer'>(() => {
-    if (currentView === 'leads/transfer') {
-      return 'route-transfer';
-    }
-    if (typeof window !== 'undefined' && window.location.search.includes('view=leads/transfer')) {
-      return 'route-transfer';
-    }
-    return 'auto-routing';
+    return 'route-transfer';
   });
   const [toastMsg, setToastMsg] = useState<string>('');
 
   React.useEffect(() => {
-    if (currentView === 'leads/transfer') {
+    if (currentView === 'leads/transfer' || currentView === 'leads/assignment' || currentView === 'settings/auto-assignment') {
       setActiveTab('route-transfer');
-    } else if (currentView === 'leads/assignment') {
-      setActiveTab('auto-routing');
     }
   }, [currentView]);
 
   React.useEffect(() => {
     const handlePopState = () => {
       if (typeof window !== 'undefined') {
-        if (window.location.search.includes('view=leads/transfer')) {
+        if (window.location.search.includes('view=leads/transfer') || window.location.search.includes('view=leads/assignment') || window.location.search.includes('view=settings/auto-assignment')) {
           setActiveTab('route-transfer');
-        } else if (window.location.search.includes('view=leads/assignment')) {
-          setActiveTab('auto-routing');
         }
       }
     };
@@ -2961,6 +2938,7 @@ export function LeadAssignmentPage({
   });
 
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [selectedRouteRuleIds, setSelectedRouteRuleIds] = useState<string[]>([]);
 
   const handleRefreshCloudRoutes = async () => {
     setIsCloudSyncing(true);
@@ -3021,37 +2999,27 @@ export function LeadAssignmentPage({
   React.useEffect(() => {
     // 1. Direct immediate fetch on mount
     fetchFirebaseRoutingRulesDirectly().then(cloudRules => {
-      if (cloudRules && Array.isArray(cloudRules) && cloudRules.length > 0) {
+      if (cloudRules && Array.isArray(cloudRules)) {
         const cleaned = cloudRules.filter(r => r && r.id && typeof r.id === 'string');
         const synced = syncAllRulesWithLiveCampaigns(cleaned);
         synced.sort((a, b) => getRoutingRuleSortTime(b) - getRoutingRuleSortTime(a));
-        if (synced.length > 0) {
-          setRoutingRules(synced);
-          try {
-            localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(synced));
-          } catch (e) {}
-        }
+        setRoutingRules(synced);
+        try {
+          localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(synced));
+        } catch (e) {}
       }
     }).catch(() => {});
 
     // 2. Real-time Firestore snapshot listener
     const unsub = subscribeToFirebaseRoutingRules((cloudRules) => {
-      if (cloudRules && Array.isArray(cloudRules) && cloudRules.length > 0) {
+      if (cloudRules && Array.isArray(cloudRules)) {
         const cleaned = cloudRules.filter(r => r && r.id && typeof r.id === 'string');
         const synced = syncAllRulesWithLiveCampaigns(cleaned);
         synced.sort((a, b) => getRoutingRuleSortTime(b) - getRoutingRuleSortTime(a));
-        if (synced.length > 0) {
-          setRoutingRules(synced);
-          try {
-            localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(synced));
-          } catch (e) {}
-        }
-      } else if (cloudRules && Array.isArray(cloudRules) && cloudRules.length === 0) {
-        const localRules = getStoredRoutingRules();
-        if (localRules && localRules.length > 0) {
-          localRules.sort((a, b) => getRoutingRuleSortTime(b) - getRoutingRuleSortTime(a));
-          syncAllRoutingRulesToFirebase(localRules);
-        }
+        setRoutingRules(synced);
+        try {
+          localStorage.setItem('boss_crm_lead_routing_rules_v1', JSON.stringify(synced));
+        } catch (e) {}
       }
     });
 
@@ -3717,9 +3685,23 @@ export function LeadAssignmentPage({
       deleteRoutingRuleFromFirebase(ruleId);
       const updated = routingRules.filter(r => r.id !== ruleId);
       saveRoutingRulesState(updated);
+      setSelectedRouteRuleIds(prev => prev.filter(id => id !== ruleId));
       logAudit('Route Rule Deleted', target.routeName, `Permanently deleted routing rule '${target.routeName}'`);
       showToast(`Deleted routing rule "${target.routeName}" successfully.`);
     }
+  };
+
+  const handleDeleteSelectedRouteRules = () => {
+    if (selectedRouteRuleIds.length === 0) return;
+    const count = selectedRouteRuleIds.length;
+    if (!window.confirm(`Are you sure you want to permanently delete ${count} selected routing rule(s)?`)) return;
+    const idSet = new Set(selectedRouteRuleIds);
+    selectedRouteRuleIds.forEach(id => deleteRoutingRuleFromFirebase(id));
+    const updated = routingRules.filter(r => !idSet.has(r.id));
+    saveRoutingRulesState(updated);
+    setSelectedRouteRuleIds([]);
+    logAudit('Bulk Route Rules Deleted', `${count} Rules`, `Permanently deleted ${count} selected routing rule(s)`);
+    showToast(`Deleted ${count} selected routing rule(s) successfully.`);
   };
 
   const handleApplyRoutesToExistingLeads = () => {
@@ -4010,58 +3992,21 @@ export function LeadAssignmentPage({
 
           {/* Sub Tabs Bar */}
           <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto w-full scrollbar-none">
+            <div className="flex items-center gap-2 overflow-x-auto w-full scrollbar-none">
               <button
-                onClick={() => {
-                  setActiveTab('auto-routing');
-                  if (typeof window !== 'undefined' && window.location.search.includes('view=leads/transfer')) {
-                    window.history.pushState({}, '', '?view=leads/assignment');
-                  }
-                }}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                  activeTab === 'auto-routing' ? 'bg-[#00AFD1] text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Zap className="w-3.5 h-3.5 text-amber-400" />
-                Automatic Lead Routing ({routingRules.filter(r => r.status === 'Active').length} Active)
-              </button>
-
-              <button
+                type="button"
                 onClick={() => {
                   setActiveTab('route-transfer');
                   if (typeof window !== 'undefined' && !window.location.search.includes('view=leads/transfer')) {
                     window.history.pushState({}, '', '?view=leads/transfer');
                   }
                 }}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                  (activeTab as string) === 'route-transfer' ? 'bg-indigo-900 text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
+                  (activeTab as string) === 'route-transfer' ? 'bg-indigo-900 text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
                 }`}
               >
                 <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Route Transfer · Matching Priority</span>
-                <span className="text-[9.5px] uppercase font-black px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
-                  Sell.Do System
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('campaigns')}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                  activeTab === 'campaigns' ? 'bg-[#00AFD1] text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                Campaign → Branch Delegation ({Object.keys(campaignAssignments).length})
-              </button>
-
-              <button
-                onClick={() => setActiveTab('audit')}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                  activeTab === 'audit' ? 'bg-[#00AFD1] text-white shadow-xs' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Zap className="w-3.5 h-3.5" />
-                Audit Trail Ledger ({auditLogs.length})
+                <span>Routing Priority</span>
               </button>
             </div>
           </div>
@@ -4229,125 +4174,54 @@ export function LeadAssignmentPage({
       {/* TAB 5: AUTOMATIC LEAD ROUTING RULES */}
       {activeTab === 'auto-routing' && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden p-5 sm:p-6 space-y-5 font-sans">
-          {/* Header & Primary Actions */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
-                  <Zap className="w-4 h-4 fill-amber-500/20" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                    Automatic Lead Routing Matrix & Rules
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                      {routingRules.filter(r => r.status === 'Active').length} Active Rules
-                    </span>
-                  </h3>
-                </div>
+          {/* Header & Primary Action */}
+          <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
+                <Zap className="w-4 h-4 fill-amber-500/20" />
               </div>
-              <p className="text-xs text-slate-500 max-w-2xl leading-relaxed pl-10">
-                Automatically assign incoming leads to designated staff members whenever both <strong className="text-slate-700">Campaign/Project</strong> and <strong className="text-slate-700">Lead Source</strong> match an active routing rule.
-              </p>
+              <h3 className="text-sm font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+                Automatic Lead Routing Matrix &amp; Rules
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                  {routingRules.filter(r => r.status === 'Active').length} Active
+                </span>
+              </h3>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {/* Secondary Actions Toolbar */}
-              <div className="flex items-center bg-slate-50 p-1 rounded-xl border border-slate-200/80 shadow-2xs">
+            <div className="flex items-center gap-2 shrink-0">
+              {selectedRouteRuleIds.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleFetchRealMetaCampaigns}
-                  disabled={isFetchingMetaCampaigns}
-                  className="px-3 py-1.5 rounded-lg text-slate-700 hover:text-purple-700 hover:bg-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="Fetch all live active campaigns directly from Meta Graph Marketing API (v26.0)"
+                  onClick={handleDeleteSelectedRouteRules}
+                  className="px-3 py-2 rounded-xl border border-rose-300 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
-                  <Zap className={`w-3.5 h-3.5 text-purple-600 ${isFetchingMetaCampaigns ? 'animate-spin' : ''}`} />
-                  <span>{isFetchingMetaCampaigns ? 'Fetching...' : 'Fetch Live Meta'}</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Selected ({selectedRouteRuleIds.length})</span>
                 </button>
-
-                <div className="w-px h-4 bg-slate-200 mx-0.5" />
-
+              )}
+              {routingRules.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleRefreshCloudRoutes}
-                  disabled={isCloudSyncing}
-                  className="px-3 py-1.5 rounded-lg text-slate-700 hover:text-emerald-700 hover:bg-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="Force sync all routing rules from Cloud Database"
+                  onClick={() => {
+                    saveStoredRoutingRules([]);
+                    deleteAllRoutingRulesFromFirebase();
+                    setRoutingRules([]);
+                    setSelectedRouteRuleIds([]);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-                  <span>{isCloudSyncing ? 'Syncing...' : 'Sync Cloud'}</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete All ({routingRules.length})</span>
                 </button>
-
-                <div className="w-px h-4 bg-slate-200 mx-0.5" />
-
-                <button
-                  type="button"
-                  onClick={handleApplyRoutesToExistingLeads}
-                  className="px-3 py-1.5 rounded-lg text-slate-700 hover:text-indigo-700 hover:bg-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Apply routing rules to existing unprocessed leads"
-                >
-                  <Play className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Apply to Leads</span>
-                </button>
-              </div>
-
-              {/* Primary Action Button */}
+              )}
               <button
                 type="button"
                 onClick={handleOpenCreateRoute}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#00AFD1] to-cyan-600 hover:from-[#0098b8] hover:to-cyan-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-sm hover:shadow-md"
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#00AFD1] to-cyan-600 hover:from-[#0098b8] hover:to-cyan-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-sm hover:shadow-md shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>Create Route</span>
               </button>
-            </div>
-          </div>
-
-          {/* Quick KPI Overview Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
-                <Sliders className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Total Rules</p>
-                <p className="text-sm font-extrabold text-slate-900 truncate">{routingRules.length} Configured</p>
-              </div>
-            </div>
-
-            <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Active Rules</p>
-                <p className="text-sm font-extrabold text-emerald-700 flex items-center gap-1.5 truncate">
-                  <span>{routingRules.filter(r => r.status === 'Active').length} Live</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600 shrink-0">
-                <Clock className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Round-Robin SLA</p>
-                <p className="text-sm font-extrabold text-slate-900 truncate">1 hr Interval</p>
-              </div>
-            </div>
-
-            <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-cyan-50 border border-cyan-100 flex items-center justify-center text-[#00AFD1] shrink-0">
-                <Megaphone className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Live Meta Campaigns</p>
-                <p className="text-sm font-extrabold text-[#008ba6] flex items-center gap-1.5 truncate">
-                  <span>6 Active</span>
-                  <span className="text-[10px] font-bold text-slate-400">(v26.0)</span>
-                </p>
-              </div>
             </div>
           </div>
 
@@ -4475,19 +4349,50 @@ export function LeadAssignmentPage({
 
             {/* Dropdown Filters Row */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 text-xs">
-              {/* Real Estate Project Filter */}
-              <div>
+              {/* Real Estate Project Direct Search (no upfront list; shows matching results as you type) */}
+              <div className="relative">
                 <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 tracking-wider">Project</label>
-                <select
-                  value={routeProjectFilter}
-                  onChange={e => setRouteProjectFilter(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold text-slate-800 text-[11px] focus:outline-none focus:border-[#00AFD1]"
-                >
-                  <option value="All">All Real Estate Projects</option>
-                  {uniqueFilterProjects.map(p => (
-                    <option key={p} value={p}>🏢 {p}</option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={routeProjectFilter === 'All' ? '' : routeProjectFilter}
+                    onChange={e => setRouteProjectFilter(e.target.value ? e.target.value : 'All')}
+                    placeholder="Search project..."
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 pr-7 py-1.5 font-bold text-slate-800 placeholder:text-slate-400 text-[11px] focus:outline-none focus:border-[#00AFD1]"
+                  />
+                  {routeProjectFilter !== 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => setRouteProjectFilter('All')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      title="Clear project search"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                {routeProjectFilter !== 'All' &&
+                  routeProjectFilter.trim() !== '' &&
+                  !uniqueFilterProjects.some(p => p.toLowerCase() === routeProjectFilter.trim().toLowerCase()) && (() => {
+                    const matchedProjects = uniqueFilterProjects.filter(p =>
+                      p.toLowerCase().includes(routeProjectFilter.trim().toLowerCase())
+                    );
+                    if (matchedProjects.length === 0) return null;
+                    return (
+                      <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-30 max-h-44 overflow-y-auto py-1">
+                        {matchedProjects.slice(0, 12).map(p => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setRouteProjectFilter(p)}
+                            className="w-full text-left px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-cyan-50 hover:text-[#00AFD1] truncate cursor-pointer"
+                          >
+                            🏢 {p}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
               </div>
 
               {/* Active Campaign Filter */}
@@ -4556,6 +4461,22 @@ export function LeadAssignmentPage({
             <table className="w-full text-xs text-left border-collapse font-sans">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[10.5px] uppercase font-bold text-slate-500 tracking-wider">
+                  <th className="p-3.5 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all routing rules"
+                      checked={filteredRoutingRules.length > 0 && filteredRoutingRules.every(r => selectedRouteRuleIds.includes(r.id))}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedRouteRuleIds(Array.from(new Set([...selectedRouteRuleIds, ...filteredRoutingRules.map(r => r.id)])));
+                        } else {
+                          const visibleIds = new Set(filteredRoutingRules.map(r => r.id));
+                          setSelectedRouteRuleIds(selectedRouteRuleIds.filter(id => !visibleIds.has(id)));
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600"
+                    />
+                  </th>
                   <th className="p-3.5">ROUTE NAME & SLA</th>
                   <th className="p-3.5">REAL ESTATE PROJECT</th>
                   <th className="p-3.5">ACTIVE CAMPAIGN</th>
@@ -4569,7 +4490,7 @@ export function LeadAssignmentPage({
               <tbody className="divide-y divide-slate-100">
                 {filteredRoutingRules.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center p-12 text-slate-400 font-medium">
+                    <td colSpan={9} className="text-center p-12 text-slate-400 font-medium">
                       <div className="max-w-xs mx-auto space-y-2">
                         <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mx-auto">
                           <Filter className="w-5 h-5" />
@@ -4585,8 +4506,27 @@ export function LeadAssignmentPage({
                     const isCampActive = isPortal ? true : isCampaignLiveActive(rule.campaignOrProject);
                     const isWildcard = !isPortal && (!rule.campaignOrProject || rule.campaignOrProject.includes('Wildcard') || rule.campaignOrProject === 'All Campaigns' || rule.campaignOrProject.includes('all active'));
 
+                    const isSelectedRule = selectedRouteRuleIds.includes(rule.id);
+
                     return (
-                      <tr key={rule.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={rule.id} className={`transition-colors ${isSelectedRule ? 'bg-indigo-50/60' : 'hover:bg-slate-50/80'}`}>
+                        {/* 0. CHECKBOX */}
+                        <td className="p-3.5 align-middle text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${rule.routeName}`}
+                            checked={isSelectedRule}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedRouteRuleIds(prev => prev.includes(rule.id) ? prev : [...prev, rule.id]);
+                              } else {
+                                setSelectedRouteRuleIds(prev => prev.filter(id => id !== rule.id));
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600"
+                          />
+                        </td>
+
                         {/* 1. ROUTE NAME & SLA */}
                         <td className="p-3.5 align-middle">
                           <div className="space-y-1">
@@ -5010,7 +4950,7 @@ export function LeadAssignmentPage({
 // 5.5 LeadMergePage (Lead Consolidation & Field Fusion Studio)
 export function LeadMergePage({
   currentUser,
-  allStaff = RAW_STAFF_LIST,
+  allStaff,
   leads: propLeads,
   onUpdateLeads
 }: {
@@ -5019,6 +4959,7 @@ export function LeadMergePage({
   leads?: Lead[];
   onUpdateLeads?: (updatedLeads: Lead[]) => void;
 } = {}) {
+  const liveStaff = useLiveStaff(allStaff);
   const realLeads = React.useMemo(() => {
     if (propLeads !== undefined) return propLeads;
     const fromStorage = getRealCrmLeads();
@@ -5550,6 +5491,7 @@ export function SmartListLeadsPage({
     return <OpenTasksPage />;
   }
 
+  const liveStaff = useLiveStaff();
   const [searchTerm, setSearchTerm] = React.useState('');
   const [selectedProject, setSelectedProject] = React.useState('All Projects');
   const [selectedCampaignFilter, setSelectedCampaignFilter] = React.useState<string>(() => {
@@ -5596,6 +5538,7 @@ export function SmartListLeadsPage({
   }, []);
   const [selectedEmployeeFilter, setSelectedEmployeeFilter] = React.useState('All');
   const [selectedEmployeeIds, setSelectedEmployeeIds] = React.useState<string[]>([]);
+  const [selectedSourceFilter, setSelectedSourceFilter] = React.useState('All Sources');
   const [selectedDateFilter, setSelectedDateFilter] = React.useState('All Time');
   const [selectedLeads, setSelectedLeads] = React.useState<string[]>([]);
   const [currentPage, setCurrentPage] = React.useState(1);
@@ -5606,6 +5549,7 @@ export function SmartListLeadsPage({
     (selectedDateFilter !== 'All Time' ? 1 : 0) +
     (selectedProject !== 'All Projects' ? 1 : 0) +
     (selectedCampaignFilter !== 'All Campaigns' ? 1 : 0) +
+    (selectedSourceFilter !== 'All Sources' ? 1 : 0) +
     (selectedEmployeeIds.length > 0 ? 1 : 0)
   );
 
@@ -5879,16 +5823,25 @@ export function SmartListLeadsPage({
     const qDigits = q.replace(/\D/g, '');
     const leadIdClean = lead.id.toLowerCase().replace(/\s+/g, '');
 
-    const matchesSearch = !q ||
-      lead.name.toLowerCase().includes(q) ||
-      lead.id.toLowerCase().includes(q) ||
-      leadIdClean.includes(qClean) ||
-      (lead.rawId && lead.rawId.toLowerCase().includes(q)) ||
-      (qDigits.length > 0 && (
-        lead.id.includes(qDigits) ||
-        lead.id.endsWith(qDigits)
-      )) ||
-      lead.phone.includes(q);
+    const matchesSearch = !q || (
+      (q === qDigits && qDigits.length > 0 && qDigits.length <= 3)
+        ? (
+          leadIdClean === qDigits ||
+          String((lead.rawLead as any)?.seqNumber || '') === qDigits ||
+          String((lead.rawLead as any)?.displayId || '').toLowerCase() === qDigits
+        )
+        : (
+          lead.name.toLowerCase().includes(q) ||
+          lead.id.toLowerCase().includes(q) ||
+          leadIdClean.includes(qClean) ||
+          (lead.rawId && lead.rawId.toLowerCase().includes(q)) ||
+          (qDigits.length > 0 && (
+            lead.id.includes(qDigits) ||
+            lead.id.endsWith(qDigits)
+          )) ||
+          lead.phone.includes(q)
+        )
+    );
 
     const matchesProject =
       !selectedProject ||
@@ -5909,19 +5862,25 @@ export function SmartListLeadsPage({
       selectedEmployeeIds.length === 0 ||
       selectedEmployeeIds.includes('All') ||
       selectedEmployeeIds.some(stId => {
-        const staffObj = RAW_STAFF_LIST.find(s => s.id === stId || s.name === stId);
+        const staffObj = liveStaff.find(s => s.id === stId || s.name === stId);
         const staffName = staffObj ? staffObj.name.toLowerCase() : stId.toLowerCase();
         const ownerName = (lead.owner || '').toLowerCase();
         return ownerName.includes(staffName) || staffName.includes(ownerName);
       });
 
-    return matchesSearch && matchesProject && matchesCampaign && matchesEmployee;
+    const matchesSource =
+      !selectedSourceFilter ||
+      selectedSourceFilter === 'All Sources' ||
+      selectedSourceFilter.startsWith('All Sources') ||
+      (lead.source && lead.source.toLowerCase().includes(selectedSourceFilter.toLowerCase()));
+
+    return matchesSearch && matchesProject && matchesCampaign && matchesSource && matchesEmployee;
   });
 
   // Reset pagination on filter change
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedProject, selectedCampaignFilter, selectedEmployeeFilter, selectedEmployeeIds, selectedDateFilter, type]);
+  }, [searchTerm, selectedProject, selectedCampaignFilter, selectedSourceFilter, selectedEmployeeFilter, selectedEmployeeIds, selectedDateFilter, type]);
 
   const totalPages = Math.ceil(filteredLeads.length / pageSize) || 1;
   const paginatedLeads = React.useMemo(() => {
@@ -5939,7 +5898,7 @@ export function SmartListLeadsPage({
       ];
     }
     if (type === 'untouched') {
-      const staffObj = RAW_STAFF_LIST.find(s => s.id === selectedEmployeeFilter);
+      const staffObj = liveStaff.find(s => s.id === selectedEmployeeFilter);
       return [
         { label: 'NO FEATURE ACTIVITY', val: `${filteredLeads.length} Leads`, color: 'text-amber-600', sub: staffObj ? `Filtered for ${staffObj.name}` : 'No state change > 24 hours' },
         { label: 'AVG INACTIVITY AGE', val: '> 24 hours', color: 'text-slate-900', sub: 'Time without state update' },
@@ -5967,6 +5926,8 @@ export function SmartListLeadsPage({
   const handleOpenLeadDetails = (leadId: string) => {
     window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(leadId)}`);
     window.dispatchEvent(new Event('popstate'));
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
   };
 
   const getKpiIcon = (index: number) => {
@@ -5992,43 +5953,22 @@ export function SmartListLeadsPage({
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200 font-sans pb-8">
-      {/* Page Header (Hidden on mobile screen) */}
-      <PageHeader
-        title={title}
-        subtitle={description}
-        breadcrumbs={[{ label: 'Leads' }, { label: 'Smart Lists' }, { label: title }]}
-        badge={badgeText || type === 'untouched' ? { text: type === 'untouched' ? `${filteredLeads.length} Untouched` : badgeText!, variant: badgeVariant } : undefined}
-        icon={<Filter className="w-5 h-5" />}
-        className="hidden sm:block"
-      />
+    <div className="space-y-4 animate-in fade-in duration-200 font-sans pb-8">
+      {/* Page title – small, no subtitle */}
+      <div className="hidden sm:flex items-center gap-2 pt-1">
+        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">{title}</span>
+        {(badgeText || type === 'untouched') && (
+          <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-[10px] font-black border border-amber-200 dark:border-amber-800">
+            {type === 'untouched' ? `${filteredLeads.length} Untouched` : badgeText}
+          </span>
+        )}
+      </div>
 
-      {/* KPI Metrics Summary Row (Hidden on mobile, visible on sm and larger) */}
-      <div className="hidden sm:grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-        {dynamicKpis.map((kpi, idx) => (
-          <div
-            key={idx}
-            className={`p-4 rounded-2xl border shadow-xs transition-all duration-200 hover:shadow-md flex flex-col justify-between space-y-2 ${getKpiBg(idx)}`}
-          >
-            <div className="flex items-center justify-between">
-              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">{kpi.label}</p>
-              <div className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 shadow-2xs">
-                {getKpiIcon(idx)}
-              </div>
-            </div>
-            <div>
-              <p className={`text-2xl font-black tracking-tight ${
-                kpi.color.includes('slate-900') ? 'text-slate-900 dark:text-white' :
-                kpi.color.includes('amber') ? 'text-amber-600 dark:text-amber-400' :
-                kpi.color.includes('rose') ? 'text-rose-600 dark:text-rose-400' :
-                kpi.color.includes('emerald') ? 'text-emerald-600 dark:text-emerald-400' :
-                kpi.color.includes('indigo') || kpi.color.includes('#6b52d1') ? 'text-[#6b52d1] dark:text-[#a594fd]' :
-                kpi.color
-              }`}>{kpi.val}</p>
-              <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">{kpi.sub}</p>
-            </div>
-          </div>
-        ))}
+      {/* Count above search bar */}
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          {filteredLeads.length} Leads
+        </span>
       </div>
 
       {/* Search & Filter Bar */}
@@ -6082,21 +6022,30 @@ export function SmartListLeadsPage({
           {/* Secondary Filters: Employee, Date, Project, Campaign (Collapsed on mobile unless toggled open) */}
           <div className={`${isMobileFiltersOpen ? 'flex' : 'hidden'} md:flex flex-col md:flex-row flex-wrap items-stretch md:items-center gap-3 w-full md:w-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-100`}>
             {/* Employee Filter - Multi-Select with SearchableSelect */}
-            {isUserOwner ? (
-              <SearchableSelect
-                label="Staff"
-                icon={Users}
-                placeholder={`All Executives (${RAW_STAFF_LIST.filter(st => !isAdminStaff(st)).length})`}
-                isMulti={true}
-                selectedValues={selectedEmployeeIds}
-                onMultiChange={setSelectedEmployeeIds}
-                options={RAW_STAFF_LIST.filter(st => !isAdminStaff(st)).map(st => ({
-                  id: st.id,
-                  label: st.name,
-                  sub: `${st.role} (${st.location || 'HQ'})`
-                }))}
-              />
-            ) : (
+            {(isUserOwner || isActualBranchHead(currentUser)) ? (() => {
+              const userBranch = (currentUser?.branch || currentUser?.location || '').toLowerCase();
+              const executiveOptions = liveStaff.filter(st => {
+                if (isAdminStaff(st)) return false;
+                if (isUserOwner) return true;
+                const stBranch = (st.branch || st.location || '').toLowerCase();
+                return st.id === currentUser?.id || (Boolean(userBranch) && (stBranch === userBranch || stBranch.includes(userBranch)));
+              });
+              return (
+                <SearchableSelect
+                  label="Staff"
+                  icon={Users}
+                  placeholder={`All Executives (${executiveOptions.length})`}
+                  isMulti={true}
+                  selectedValues={selectedEmployeeIds}
+                  onMultiChange={setSelectedEmployeeIds}
+                  options={executiveOptions.map(st => ({
+                    id: st.id,
+                    label: st.name,
+                    sub: `${st.role} (${st.branch || st.location || 'HQ'})`
+                  }))}
+                />
+              );
+            })() : (
               <div className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 font-bold text-xs flex items-center gap-1.5 shrink-0">
                 <User className="w-3.5 h-3.5 text-indigo-600" />
                 <span>Assigned To: <strong>{currentUser?.name || 'Me'}</strong></span>
@@ -6158,6 +6107,39 @@ export function SmartListLeadsPage({
                 { id: 'WhatsApp Direct', label: '💬 WhatsApp Direct' }
               ]}
             />
+
+            {/* Source Filter with Live Search */}
+            <SearchableSelect
+              label="Source"
+              icon={Globe}
+              placeholder="All Sources"
+              value={selectedSourceFilter}
+              onChange={(val) => setSelectedSourceFilter(val || 'All Sources')}
+              options={[
+                { id: 'All Sources', label: '🌐 All Sources' },
+                ...Array.from(
+                  new Set([
+                    '99acres',
+                    'Facebook',
+                    'Meta Ads',
+                    'Instagram',
+                    'Google Ads',
+                    'Housing.com',
+                    'MagicBricks',
+                    'Walk-in',
+                    'Referral',
+                    'Website',
+                    'Telecalling',
+                    'Channel Partner',
+                    'WhatsApp Direct',
+                    'Bulk Upload',
+                    ...allLeads.map(l => (l.source || '').trim()).filter(Boolean)
+                  ])
+                )
+                  .sort((a, b) => a.localeCompare(b))
+                  .map(src => ({ id: src, label: src }))
+              ]}
+            />
           </div>
         </div>
 
@@ -6199,7 +6181,92 @@ export function SmartListLeadsPage({
 
       {/* Main Leads Table Card */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View (< 768px) */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filteredLeads.length > 0 ? (
+            paginatedLeads.map((row, rowIdx) => (
+              <div
+                key={`mob_${row.rawId ? `${row.rawId}_${rowIdx}` : `${row.id}_${rowIdx}`}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleOpenLeadDetails(row.rawId || row.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenLeadDetails(row.rawId || row.id);
+                  }
+                }}
+                className="p-4 space-y-2.5 active:bg-indigo-50/40 transition-colors cursor-pointer touch-manipulation"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-[#00AFD1] font-bold text-[11px]">{row.id}</span>
+                      <span className="font-bold text-slate-900 text-sm truncate">{row.name}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                      {row.project} • {row.source} • {row.arrivedDate}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                    row.stage === 'Opportunity' ? 'bg-amber-50 text-amber-800 border-amber-200' :
+                    row.stage === 'Visit done' || row.stage === 'Booked' ? 'bg-teal-50 text-teal-800 border-teal-200' :
+                    row.stage === 'Contacted' || row.stage === 'Prospect' ? 'bg-blue-50 text-blue-800 border-blue-200' :
+                    'bg-slate-100 text-slate-700 border-slate-200'
+                  }`}>
+                    {row.stage || 'New'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span className="font-mono font-bold text-slate-800">{row.phone || '—'}</span>
+                  <span className="truncate max-w-[140px]">Owner: <strong>{row.owner || 'Unassigned'}</strong></span>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                  {row.phone && (
+                    <>
+                      <a
+                        href={`tel:${row.phone}`}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1"
+                      >
+                        <Phone className="w-3.5 h-3.5" /> Call
+                      </a>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openWhatsAppSelection({
+                            phone: row.phone,
+                            leadName: row.name,
+                            leadProject: row.project,
+                            leadId: row.rawId || row.id
+                          });
+                        }}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        WhatsApp
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenLeadDetails(row.rawId || row.id)}
+                    className="py-1.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    Open →
+                  </button>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="p-8 text-center text-xs text-slate-500">
+              No leads found in this list.
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse font-sans">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[10.5px] uppercase font-extrabold text-slate-400 tracking-wider">
@@ -6249,7 +6316,6 @@ export function SmartListLeadsPage({
                     </td>
                     <td className="p-3.5">
                       <p className="font-bold text-slate-800 font-mono text-[12px] whitespace-nowrap tabular-nums">{row.phone}</p>
-                      <p className="text-[11px] text-slate-400 font-medium">{row.email}</p>
                     </td>
                     <td className="p-3.5 font-bold text-slate-800">
                       <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold border border-slate-200/80 inline-block">

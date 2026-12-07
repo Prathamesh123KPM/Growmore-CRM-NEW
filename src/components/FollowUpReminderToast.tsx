@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Clock, Phone, MessageSquare, X, Bell } from 'lucide-react';
 import { Lead } from '../types';
 import { openWhatsAppSelection } from '../utils/whatsappUtils';
@@ -74,6 +74,11 @@ function parseDateStringToTs(dateStr: string): number | null {
 export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderToastProps) {
   const [activeReminder, setActiveReminder] = useState<FollowUpReminderData | null>(null);
 
+  const leadsWithFollowUps = useMemo(
+    () => (leads || []).filter(l => Boolean(l.nextFollowUpDate) || (Array.isArray(l.followUpHistory) && l.followUpHistory.length > 0)),
+    [leads]
+  );
+
   // Direct trigger listener
   useEffect(() => {
     const handleTriggerReminder = (e: CustomEvent<FollowUpReminderData>) => {
@@ -88,7 +93,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     };
   }, []);
 
-  // Real-time 1-second scanner against active leads state and localStorage
+  // Periodic scanner against leads with scheduled follow-ups and localStorage
   useEffect(() => {
     const checkScheduledTimings = () => {
       const now = Date.now();
@@ -101,9 +106,10 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
       }
       const notifiedIds = new Set<string>(notifiedArray);
 
-      // Source 1: Check leads passed via React props
-      if (leads && leads.length > 0) {
-        for (const lead of leads) {
+      // Source 1: Check pre-filtered leads with follow-up timestamps
+      if (leadsWithFollowUps.length > 0) {
+        for (const lead of leadsWithFollowUps) {
+
           if (lead.followUpHistory && lead.followUpHistory.length > 0) {
             for (const fup of lead.followUpHistory) {
               const fupTimeStr = fup.nextFollowUpDate || fup.date;
@@ -113,8 +119,8 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
               if (notifiedIds.has(itemKey)) continue;
 
               const targetTs = (fup as any).targetTimestamp || parseDateStringToTs(fupTimeStr);
-              // Trigger ONLY when clock reaches or passes the exact set time (within 30 seconds)
-              if (targetTs && now >= targetTs && (now - targetTs) <= 30000) {
+              // Trigger when clock reaches or passes the exact set time (within 90 seconds)
+              if (targetTs && now >= targetTs && (now - targetTs) <= 90000) {
                 setActiveReminder({
                   id: itemKey,
                   leadName: lead.name,
@@ -135,8 +141,8 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
             const itemKey = `lead_next_${lead.id}_${lead.nextFollowUpDate}`;
             if (!notifiedIds.has(itemKey)) {
               const targetTs = parseDateStringToTs(lead.nextFollowUpDate);
-              // Trigger ONLY when clock reaches or passes the exact set time
-              if (targetTs && now >= targetTs && (now - targetTs) <= 30000) {
+              // Trigger when clock reaches or passes the exact set time (within 90 seconds)
+              if (targetTs && now >= targetTs && (now - targetTs) <= 90000) {
                 setActiveReminder({
                   id: itemKey,
                   leadName: lead.name,
@@ -167,8 +173,8 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
             if (notifiedIds.has(itemKey)) continue;
 
             const targetTs = item.targetTimestamp || parseDateStringToTs(item.scheduledTime);
-            // Trigger ONLY when clock reaches or passes the exact set time
-            if (targetTs && now >= targetTs && (now - targetTs) <= 30000) {
+            // Trigger when clock reaches or passes the exact set time (within 90 seconds)
+            if (targetTs && now >= targetTs && (now - targetTs) <= 90000) {
               setActiveReminder(item);
               item.notified = true;
               notifiedIds.add(itemKey);
@@ -185,7 +191,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
       } catch (e) {}
     };
 
-    const intervalMs = isMobileClient() ? 30000 : 10000;
+    const intervalMs = isMobileClient() ? 45000 : 30000;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       checkScheduledTimings();
@@ -193,7 +199,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     checkScheduledTimings();
 
     return () => clearInterval(interval);
-  }, [leads]);
+  }, [leadsWithFollowUps]);
 
   if (!activeReminder) return null;
 

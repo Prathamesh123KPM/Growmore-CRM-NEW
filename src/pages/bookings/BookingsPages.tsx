@@ -9,9 +9,13 @@ import {
   Edit, Check, RefreshCw, Send, AlertCircle, MessageCircle, Info, Download, UserPlus
 } from 'lucide-react';
 import PageHeader from '../../components/pages/PageHeader';
+import { SearchableSelect } from '../../components/common/SearchableSelect';
+import { useLiveStaff } from '../../data';
+import { getStoredMasterProjects } from '../../projectsData';
+import { getStoredActiveCampaigns } from '../../services/metaApiService';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { Lead, Staff } from '../../types';
-import { isBookedLead, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
+import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
 import {
   isBookingUnique,
@@ -23,7 +27,7 @@ import {
   runLocalStorageBookingCleanup
 } from '../../utils/bookingCleanupUtils';
 import { isDemoModeAllowed } from '../../utils/envUtils';
-import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip } from '../../utils/formatUtils';
+import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { isQaTestLead, isQaTestBooking } from '../../utils/qaTestDataCleanup';
 
 export interface BookingItem {
@@ -42,7 +46,34 @@ export interface BookingItem {
   bookedOn: string;
   agreementValue?: string;
   amountNumber?: number;
+  bookingRevenue?: number;
+  revenueNumber?: number;
   idempotencyKey?: string;
+}
+
+export function resolveBookingLead(b: BookingItem | any, leads: Lead[]): Lead | undefined {
+  if (!b) return undefined;
+  if (b.rawLead) return b.rawLead as Lead;
+  const cleanLeadRef = String(b.leadId || '').replace(/^#/, '').trim();
+  const cleanIdRef = String(b.id || '').replace(/^BK-/, '').trim();
+  return leads.find(
+    l =>
+      l.id === b.leadId ||
+      l.id === cleanLeadRef ||
+      l.id === cleanIdRef ||
+      formatLeadId(l) === cleanLeadRef ||
+      formatLeadId(l) === b.leadId ||
+      formatBookingId(l) === b.displayId ||
+      formatBookingId(l) === b.id
+  );
+}
+
+export function computeBookingsTotalRevenue(bookingsList: BookingItem[], leads: Lead[]): number {
+  return bookingsList.reduce((acc, b) => {
+    const matchedLead = resolveBookingLead(b, leads);
+    const rev = Math.max(getBookingRevenue(matchedLead), getBookingRevenue(b), Number(b?.revenueNumber) || 0);
+    return acc + rev;
+  }, 0);
 }
 
 /**
@@ -89,12 +120,20 @@ function FullBookingModal({
   const [editCarpetArea, setEditCarpetArea] = useState(lead.carpetAreaSqft || '');
   const initialValNum = safeGetAgreementValue(lead);
   const [editAgreementValue, setEditAgreementValue] = useState(initialValNum > 0 ? String(initialValNum) : '');
+  const initialRevNum = getBookingRevenue(lead);
+  const [editRevenue, setEditRevenue] = useState(initialRevNum > 0 ? String(initialRevNum) : '');
   const [editTokenAmount, setEditTokenAmount] = useState(lead.bookingTokenAmount || '');
   const [editBasicCost, setEditBasicCost] = useState(lead.basicPropertyCost || '');
   const [editLoanStatus, setEditLoanStatus] = useState(lead.loanStatus || '');
   const [editBankName, setEditBankName] = useState(lead.bankName || '');
   const [editLoanAmount, setEditLoanAmount] = useState(lead.loanAmount || '');
   const [editNotes, setEditNotes] = useState(lead.notes || '');
+
+  React.useEffect(() => {
+    if (isEditing) return;
+    const rev = getBookingRevenue(lead);
+    setEditRevenue(rev > 0 ? String(rev) : '');
+  }, [lead, isEditing]);
 
   const isApproved = lead.bookingApprovalStatus === 'Approved';
   const isCancelled = lead.bookingApprovalStatus === 'Cancelled' || (lead.status as string) === 'Booking Cancelled';
@@ -115,6 +154,8 @@ function FullBookingModal({
 
   const handleSaveEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedRev = parseRupees(editRevenue);
+    const revValue = parsedRev > 0 ? parsedRev : undefined;
     const updated: Lead = {
       ...lead,
       name: editName.trim(),
@@ -134,6 +175,11 @@ function FullBookingModal({
       carpetAreaSqft: editCarpetArea.trim(),
       bookingAgreementValue: parseAgreementValue(editAgreementValue) || (editAgreementValue ? String(editAgreementValue).trim() : undefined),
       bookingValue: parseAgreementValue(editAgreementValue) > 0 ? formatINR(parseAgreementValue(editAgreementValue)) : (editAgreementValue ? String(editAgreementValue).trim() : undefined),
+      bookingRevenue: revValue,
+      revenue: revValue,
+      revenueAmount: revValue,
+      bookingBrokerageEarned: revValue,
+      brokerageAmount: revValue !== undefined ? String(revValue) : undefined,
       bookingTokenAmount: String(editTokenAmount).trim(),
       basicPropertyCost: editBasicCost.trim(),
       loanStatus: editLoanStatus as any,
@@ -237,13 +283,33 @@ function FullBookingModal({
         </div>
 
         {/* ── TOP KPI SUMMARY TILES ── */}
-        <div className="px-6 py-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
             <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Total Agreement Value</span>
             <p className="text-xl font-black text-emerald-700 font-mono mt-0.5">
               {(() => {
                 const num = safeGetAgreementValue(lead);
                 return num > 0 ? formatINR(num) : '—';
+              })()}
+            </p>
+          </div>
+          <div className="bg-purple-50/70 p-3.5 rounded-2xl border border-purple-200/80">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-black uppercase text-purple-600 tracking-wider block">Booking Revenue</span>
+              {!isEditing && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="text-[9.5px] font-black text-purple-700 hover:text-purple-900 underline cursor-pointer"
+                >
+                  {getBookingRevenue(lead) > 0 ? 'Edit' : '+ Add'}
+                </button>
+              )}
+            </div>
+            <p className="text-xl font-black text-purple-800 font-mono mt-0.5">
+              {(() => {
+                const rev = getBookingRevenue(lead);
+                return rev > 0 ? formatINR(rev) : '—';
               })()}
             </p>
           </div>
@@ -361,7 +427,7 @@ function FullBookingModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Agreement Value *</label>
                   <input
@@ -370,6 +436,23 @@ function FullBookingModal({
                     value={editAgreementValue}
                     onChange={(e) => setEditAgreementValue(e.target.value)}
                     className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-emerald-700 focus:outline-none focus:border-purple-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-purple-700 uppercase mb-1 flex items-center justify-between">
+                    <span>Revenue (₹)</span>
+                    {parseRupees(editRevenue) > 0 && (
+                      <span className="font-mono text-[9.5px] text-purple-600 normal-case">
+                        {formatINR(parseRupees(editRevenue))}
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 50000 or 1.5 L"
+                    value={editRevenue}
+                    onChange={(e) => setEditRevenue(e.target.value)}
+                    className="w-full p-2.5 bg-white border border-purple-200 rounded-xl font-mono font-bold text-purple-800 focus:outline-none focus:border-purple-600"
                   />
                 </div>
                 <div>
@@ -557,6 +640,25 @@ function FullBookingModal({
                           return num > 0 ? formatINR(num) : '—';
                         })()}
                       </strong>
+                    </div>
+
+                    <div className="flex justify-between items-center bg-purple-50/70 p-2.5 rounded-xl border border-purple-200">
+                      <span className="font-bold text-purple-900">Booking Revenue:</span>
+                      <div className="flex items-center gap-2">
+                        <strong className="text-base font-black text-purple-800 font-mono">
+                          {(() => {
+                            const rev = getBookingRevenue(lead);
+                            return rev > 0 ? formatINR(rev) : '—';
+                          })()}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditing(true)}
+                          className="px-2 py-0.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[10px] cursor-pointer transition-colors"
+                        >
+                          {getBookingRevenue(lead) > 0 ? 'Edit' : '+ Add Revenue'}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="flex justify-between items-center text-xs px-1">
@@ -783,21 +885,26 @@ export function AdminBookingsPage({
   };
   const isLeadPending = (l: Lead) => {
     if (!l || isLeadCancelled(l)) return false;
-    const approval = String(l.bookingApprovalStatus || '').toLowerCase();
-    const st = String(l.status || '').toLowerCase();
-    if (approval === 'pending approval' || approval === 'pending') return true;
-    if (st.includes('pending') || ((l as any).bookingConfirmationStage === 'tentative')) return true;
-    return false;
+    return isBookingPendingApproval(l);
   };
-  const isLeadConfirmed = (l: Lead) => !isLeadCancelled(l) && !isLeadPending(l);
+  const isLeadConfirmed = (l: Lead) => !isLeadCancelled(l) && isBookingConfirmed(l);
 
   // Extract all booked leads or leads with booking details
   const bookedLeads = useMemo(() => {
     return (leads || []).filter(l => {
       if (!l) return false;
+      const stLower = String(l.status || '').toLowerCase().trim();
+      const stageLower = String((l as any).stage || '').toLowerCase().trim();
       return (
         l.status === 'Booked' ||
         l.status === 'Deal Closed' ||
+        stLower === 'booking' ||
+        stLower === 'bookings' ||
+        stLower === 'confirmed' ||
+        stLower === 'tentative confirm' ||
+        stLower === 'token paid' ||
+        stageLower === 'booking' ||
+        stageLower === 'bookings' ||
         (l.status as string) === 'Won' ||
         (l.status as string) === 'Booking Cancelled' ||
         l.bookingApprovalStatus === 'Cancelled' ||
@@ -852,7 +959,10 @@ export function AdminBookingsPage({
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
+      stage: 'Booked',
       bookingApprovalStatus: 'Approved',
+      bookingConfirmationStage: 'Confirmed',
+      bookingStatus: 'Conducted',
       changeLogs: [{
         id: `log_approved_${Date.now()}`,
         timestamp: nowStr,
@@ -932,6 +1042,8 @@ export function AdminBookingsPage({
     const updatedLead: Lead = {
       ...cancellingLead,
       status: 'Booking Cancelled' as any,
+      bookingStatus: 'Booking Cancelled',
+      bookingConfirmationStage: undefined,
       bookingApprovalStatus: 'Cancelled',
       cancellationReason: finalReason,
       cancellationNotes: cancellationNotes.trim(),
@@ -974,6 +1086,17 @@ export function AdminBookingsPage({
 
     if (!targetLead) {
       alert('Notice: The booking form must link to an existing lead_id and never create a new lead. Please select an existing CRM lead.');
+      return;
+    }
+
+    if (
+      !newApplicantName.trim() ||
+      newApplicantPhone.replace(/\D/g, '').length < 7 ||
+      !newProject.trim() ||
+      !newUnitNumber.trim() ||
+      parseAgreementValue(newAgreementValue) <= 0
+    ) {
+      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, and Agreement Value) before submitting.');
       return;
     }
 
@@ -1352,6 +1475,11 @@ export function AdminBookingsPage({
                               Token: {typeof lead.bookingTokenAmount === 'number' || (typeof lead.bookingTokenAmount === 'string' && !String(lead.bookingTokenAmount).startsWith('₹')) ? formatINR(lead.bookingTokenAmount) : String(lead.bookingTokenAmount)}
                             </span>
                           )}
+                          {getBookingRevenue(lead) > 0 && (
+                            <span className="text-[10px] font-extrabold text-purple-700 block">
+                              Rev: {formatINR(getBookingRevenue(lead))}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-3">
@@ -1502,11 +1630,12 @@ export function AdminBookingsPage({
                 <label className="block text-slate-700 font-bold mb-1">
                   Link to Existing CRM Lead <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  required
+                <SearchableSelect
+                  label="Lead"
+                  showAllOption={false}
+                  placeholder="-- Search & Choose Existing Lead to Book (Required) --"
                   value={selectedLeadId}
-                  onChange={(e) => {
-                    const lid = e.target.value;
+                  onChange={(lid) => {
                     setSelectedLeadId(lid);
                     const found = leads.find(l => l.id === lid);
                     if (found) {
@@ -1517,15 +1646,14 @@ export function AdminBookingsPage({
                       if (found.propertyType) setNewConfig(found.propertyType as string);
                     }
                   }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                >
-                  <option value="">-- Choose Existing Lead to Book (Required) --</option>
-                  {leads.map(l => (
-                    <option key={l.id} value={l.id}>
-                      {formatLeadId(l)} - {l.name} ({l.phone || 'No phone'}) - {l.projectInterested || 'No project'}
-                    </option>
-                  ))}
-                </select>
+                  options={leads.map(l => ({
+                    id: l.id,
+                    label: `${formatLeadId(l)} - ${l.name} (${l.phone || 'No phone'})`,
+                    sub: l.projectInterested || 'No project'
+                  }))}
+                  className="w-full"
+                  buttonClassName="w-full justify-between bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1854,6 +1982,7 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
         const unit = rawUnitNo ? `Flat #${rawUnitNo}` : (typeof l.unitType === 'string' && l.unitType ? `${l.unitType}` : 'Unit');
         const valNum = safeGetAgreementValue(l);
         const valStr = valNum > 0 ? formatINR(valNum) : '—';
+        const revNum = getBookingRevenue(l);
         const isCancelled = appStatus === 'cancelled' || appStatus === 'rejected' || st === 'booking cancelled';
         const isPending = !isCancelled && (appStatus === 'pending approval' || appStatus === 'pending' || (l as any).bookingConfirmationStage === 'tentative');
         const stage = isCancelled ? 'Cancelled' : (isPending ? 'Pending Admin Approval' : 'Confirmed');
@@ -1877,6 +2006,8 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
           bookedOn: (typeof l.bookedAt === 'string' && l.bookedAt) ? formatDate(l.bookedAt) : ((typeof l.createdDate === 'string' && l.createdDate) ? l.createdDate : 'Recent'),
           agreementValue: valStr,
           amountNumber: valNum,
+          bookingRevenue: revNum > 0 ? revNum : undefined,
+          revenueNumber: revNum,
           idempotencyKey: typeof l.bookingIdempotencyKey === 'string' ? l.bookingIdempotencyKey : undefined
         });
       }
@@ -1889,12 +2020,22 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
   return list;
 }
 
-export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff; leads?: Lead[] }) {
+export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void }) {
+  const liveStaff = useLiveStaff();
   const [filter, setFilter] = useState('All Bookings');
   const [search, setSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState('All');
+  const [employeeFilter, setEmployeeFilter] = useState('All');
+  const [sourceFilter, setSourceFilter] = useState('All');
+  const [campaignFilter, setCampaignFilter] = useState('All');
+  const [dateFilter, setDateFilter] = useState('All');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [typeFilter, setTypeFilter] = useState('All');
   const [savedBookings, setSavedBookings] = useState<BookingItem[]>([]);
   const [isSavingAddBooking, setIsSavingAddBooking] = useState(false);
   const [cleanupToast, setCleanupToast] = useState<string | null>(null);
+  const [selectedBookingForView, setSelectedBookingForView] = useState<{ booking: BookingItem; lead?: Lead } | null>(null);
 
   // Automatically clean duplicate or orphan bookings on mount
   React.useEffect(() => {
@@ -1925,11 +2066,14 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
   const [applicantPhone, setApplicantPhone] = useState('');
   const [projectName, setProjectName] = useState('Fia Aangan');
   const [unitNumber, setUnitNumber] = useState('');
-  const [configuration, setConfiguration] = useState('2BHK');
+  const [configuration, setConfiguration] = useState('');
   const [dealValue, setDealValue] = useState('3500000');
+  const [bookingRevenueInput, setBookingRevenueInput] = useState('');
   const [tokenPaid, setTokenPaid] = useState('100000');
   const [bookedBySales, setBookedBySales] = useState(currentUser?.name || 'Sandeep Sharma');
   const [bookingStage, setBookingStage] = useState('Confirmed');
+  const [inlineRevenueEdit, setInlineRevenueEdit] = useState('');
+  const [isEditingPopupRevenue, setIsEditingPopupRevenue] = useState(false);
 
   const isSandeepSharmaAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.role === 'Super Admin' || String(currentUser.name || '').toLowerCase().includes('sandeep sharma');
 
@@ -1947,6 +2091,20 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
 
     if (!targetLead) {
       alert('Notice: The booking form must link to an existing lead_id and never create a new lead. Please select an existing CRM lead.');
+      return;
+    }
+
+    if (
+      !selectedLeadId ||
+      !applicantName.trim() ||
+      applicantPhone.replace(/\D/g, '').length < 7 ||
+      !projectName.trim() ||
+      !unitNumber.trim() ||
+      !configuration.trim() ||
+      parseAgreementValue(dealValue) <= 0 ||
+      !tokenPaid.trim()
+    ) {
+      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Config, Total Deal Value, and Token Paid) before submitting.');
       return;
     }
 
@@ -1974,6 +2132,8 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
         ? formatINR(rawDeal) 
         : (valNum > 0 ? formatINRCompact(valNum) : '—');
       const tokenStr = tokenPaid ? formatINR(tokenPaid) : '—';
+      const parsedAddRev = parseRupees(bookingRevenueInput);
+      const revValue = parsedAddRev > 0 ? parsedAddRev : undefined;
       const nowStr = formatDate(new Date());
 
       // Update existing lead with booking info and persist in-place (never creating an extra lead)
@@ -1987,18 +2147,34 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
         unitNumber: unitNumber.trim() || targetLead.unitNumber || '101',
         bookingAgreementValue: valStr,
         bookingValue: valStr,
+        bookingRevenue: revValue ?? getBookingRevenue(targetLead) ?? undefined,
+        revenue: revValue ?? (targetLead as any).revenue,
+        revenueAmount: revValue ?? (targetLead as any).revenueAmount,
+        bookingBrokerageEarned: revValue ?? (targetLead as any).bookingBrokerageEarned,
+        brokerageAmount: revValue !== undefined ? String(revValue) : targetLead.brokerageAmount,
         bookingTokenAmount: tokenStr,
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
+        bookingStatus: bookingStage,
+        bookingConfirmationStage: bookingStage === 'Tentative Confirm' ? 'Tentative' : 'Confirmed',
         bookingApprovalStatus: bookingStage === 'Tentative Confirm' ? 'Pending Approval' : 'Approved',
-        bookedAt: targetLead.bookedAt || new Date().toISOString()
-      };
+        bookedAt: targetLead.bookedAt || new Date().toISOString(),
+        cancellationReason: undefined,
+        cancelledAt: undefined,
+        cancellationNotes: undefined,
+        bookedBySales: bookedBySales || targetLead.assignedTo || currentUser?.name || 'Sandeep Sharma'
+      } as Lead;
 
       if (!await syncLeadToFirebase(updatedTargetLead)) return;
+      if (onUpdateLead) {
+        onUpdateLead(updatedTargetLead);
+      }
 
+      const finalRev = getBookingRevenue(updatedTargetLead);
       const newBk: BookingItem = {
         id: formatBookingId(targetLead),
         leadId: formatLeadId(targetLead),
+        rawLead: updatedTargetLead,
         unitNumber: unitNumber.trim() || '101',
         projectName,
         bookingName: `${projectName} Unit ${unitNumber || '101'}`.trim(),
@@ -2010,6 +2186,8 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
         bookedOn: nowStr,
         agreementValue: valStr,
         amountNumber: valNum,
+        bookingRevenue: finalRev > 0 ? finalRev : undefined,
+        revenueNumber: finalRev,
         idempotencyKey: idemKey
       };
 
@@ -2026,24 +2204,142 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
       setApplicantName('');
       setApplicantPhone('');
       setUnitNumber('');
+      setBookingRevenueInput('');
     } finally {
       setIsSavingAddBooking(false);
     }
   };
 
+  const bookingFilterOptions = useMemo(() => {
+    const projectsSet = new Set<string>(getStoredMasterProjects());
+    const employeesSet = new Set<string>(liveStaff.filter(s => s.status !== 'Inactive').map(s => s.name));
+    const sourcesSet = new Set<string>([
+      '99acres', 'Facebook', 'Meta Ads', 'Instagram', 'Google Ads', 'Housing.com', 'MagicBricks',
+      'Walk-in', 'Referral', 'Website', 'Telecalling', 'Channel Partner', 'WhatsApp Broadcast', 'Bulk Upload', 'Direct Booking'
+    ]);
+    const campaignsSet = new Set<string>(getStoredActiveCampaigns().map(c => c.name).filter(Boolean));
+    const typesSet = new Set<string>(['1 RK', '1 BHK', '2 BHK', '3 BHK', 'Bungalow', 'Row House', 'Commercial']);
+
+    bookings.forEach(b => {
+      if (!b) return;
+      const ld: any = (b as any).rawLead || leads.find(l => l.id === b.leadId || formatLeadId(l) === b.leadId || formatBookingId(l) === b.id);
+      const proj = (b.projectName || ld?.bookingProjectName || ld?.projectInterested || '').trim();
+      if (proj) projectsSet.add(proj);
+      const emp = (b.bookedBySales || ld?.bookedBySales || ld?.assignedTo || '').trim();
+      if (emp) employeesSet.add(emp);
+      const src = (b.source || ld?.source || '').trim();
+      if (src) sourcesSet.add(src);
+      const camp = (ld?.campaign || '').trim();
+      if (camp) campaignsSet.add(camp);
+      const typ = (ld?.unitType || ld?.propertyType || '').trim();
+      if (typ) typesSet.add(typ);
+    });
+
+    leads.forEach(l => {
+      if (l?.source) sourcesSet.add(l.source.trim());
+      if (l?.campaign) campaignsSet.add(l.campaign.trim());
+    });
+
+    return {
+      projects: Array.from(projectsSet).sort((a, b) => a.localeCompare(b)),
+      employees: Array.from(employeesSet).sort((a, b) => a.localeCompare(b)),
+      sources: Array.from(sourcesSet).sort((a, b) => a.localeCompare(b)),
+      campaigns: Array.from(campaignsSet).sort((a, b) => a.localeCompare(b)),
+      types: Array.from(typesSet)
+    };
+  }, [bookings, leads]);
+
+  const hasActiveExtraFilters =
+    filter !== 'All Bookings' ||
+    Boolean(search.trim()) ||
+    projectFilter !== 'All' ||
+    employeeFilter !== 'All' ||
+    sourceFilter !== 'All' ||
+    campaignFilter !== 'All' ||
+    dateFilter !== 'All' ||
+    typeFilter !== 'All';
+
+  const handleClearBookingFilters = () => {
+    setFilter('All Bookings');
+    setSearch('');
+    setProjectFilter('All');
+    setEmployeeFilter('All');
+    setSourceFilter('All');
+    setCampaignFilter('All');
+    setDateFilter('All');
+    setCustomStartDate('');
+    setCustomEndDate('');
+    setTypeFilter('All');
+  };
+
   const filteredBookings = useMemo(() => {
     return bookings.filter(b => {
       if (!b) return false;
+      const ld: any = (b as any).rawLead || leads.find(l => l.id === b.leadId || formatLeadId(l) === b.leadId || formatBookingId(l) === b.id);
+
       let matchesFilter = true;
       const bStage = String(b.stage || '');
-      if (filter === 'Confirmed Bookings' || filter === 'Confirmed') matchesFilter = bStage === 'Confirmed';
-      else if (filter === 'Agreement Executed') matchesFilter = bStage === 'Agreement Executed';
-      else if (filter === 'Pending Milestone Demand' || filter === 'Pending' || filter === 'Pending Admin Approval') matchesFilter = bStage.includes('Pending');
+      const bStageLower = bStage.toLowerCase();
+      if (filter === 'Confirmed Bookings' || filter === 'Confirmed') matchesFilter = bStageLower === 'confirmed';
+      else if (filter === 'Tentative') matchesFilter = bStageLower.includes('tentative');
+      else if (filter === 'Cancel' || filter === 'Cancelled') matchesFilter = bStageLower.includes('cancel') || Boolean((b as any).isCancelled);
       else if (filter === 'All' || filter === 'All Bookings') matchesFilter = true;
 
-      if (!search.trim()) return matchesFilter;
+      if (!matchesFilter) return false;
+
+      if (projectFilter !== 'All') {
+        const bProj = String(b.projectName || ld?.bookingProjectName || ld?.projectInterested || b.projectUnit || '').toLowerCase();
+        if (!bProj.includes(projectFilter.toLowerCase())) return false;
+      }
+
+      if (employeeFilter !== 'All') {
+        const bEmp = String(b.bookedBySales || ld?.bookedBySales || ld?.assignedTo || '').toLowerCase();
+        if (bEmp !== employeeFilter.toLowerCase() && !bEmp.includes(employeeFilter.toLowerCase())) return false;
+      }
+
+      if (sourceFilter !== 'All') {
+        const bSrc = String(b.source || ld?.source || '').toLowerCase();
+        if (bSrc !== sourceFilter.toLowerCase() && !bSrc.includes(sourceFilter.toLowerCase())) return false;
+      }
+
+      if (campaignFilter !== 'All') {
+        const bCamp = String(ld?.campaign || '').toLowerCase();
+        if (bCamp !== campaignFilter.toLowerCase() && !bCamp.includes(campaignFilter.toLowerCase())) return false;
+      }
+
+      if (typeFilter !== 'All') {
+        const bType = `${ld?.unitType || ''} ${ld?.propertyType || ''} ${b.projectUnit || ''}`.toLowerCase().replace(/\s+/g, '');
+        const normFilter = typeFilter.toLowerCase().replace(/\s+/g, '');
+        if (!bType.includes(normFilter)) return false;
+      }
+
+      if (dateFilter !== 'All') {
+        const rawDate = ld?.bookedAt || ld?.createdAt || b.bookedOn;
+        const parsedMs = rawDate ? Date.parse(String(rawDate)) : NaN;
+        if (isNaN(parsedMs)) return false;
+        const d = new Date(parsedMs);
+        const now = new Date();
+        const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const endToday = startToday + 86400000 - 1;
+        if (dateFilter === 'Today' && (parsedMs < startToday || parsedMs > endToday)) return false;
+        if (dateFilter === 'Yesterday' && (parsedMs < startToday - 86400000 || parsedMs >= startToday)) return false;
+        if (dateFilter === 'ThisWeek' && parsedMs < startToday - 6 * 86400000) return false;
+        if (dateFilter === 'ThisMonth' && (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear())) return false;
+        if (dateFilter === 'Custom') {
+          if (customStartDate) {
+            const sMs = new Date(`${customStartDate}T00:00:00`).getTime();
+            if (parsedMs < sMs) return false;
+          }
+          if (customEndDate) {
+            const eMs = new Date(`${customEndDate}T23:59:59`).getTime();
+            if (parsedMs > eMs) return false;
+          }
+        }
+      }
+
+      if (!search.trim()) return true;
       const q = search.toLowerCase();
-      return matchesFilter && (
+      return (
         String(b.id || '').toLowerCase().includes(q) ||
         String(b.leadId || '').toLowerCase().includes(q) ||
         String(b.bookingName || '').toLowerCase().includes(q) ||
@@ -2052,7 +2348,7 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
         String(b.bookedBySales || '').toLowerCase().includes(q)
       );
     });
-  }, [bookings, filter, search]);
+  }, [bookings, leads, filter, search, projectFilter, employeeFilter, sourceFilter, campaignFilter, dateFilter, customStartDate, customEndDate, typeFilter]);
 
   const totalAgreementSum = useMemo(() => {
     return filteredBookings.reduce((acc, b) => acc + (b.amountNumber || parseAgreementValue(b.agreementValue)), 0);
@@ -2062,19 +2358,27 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
     return formatINRCompact(totalAgreementSum);
   }, [totalAgreementSum]);
 
+  const totalRevenueSum = useMemo(() => {
+    return computeBookingsTotalRevenue(filteredBookings, leads);
+  }, [filteredBookings, leads]);
+
+  const totalRevenueSumStr = useMemo(() => {
+    return formatINRCompact(totalRevenueSum);
+  }, [totalRevenueSum]);
+
   return (
     <div className="space-y-4 animate-in fade-in duration-200 font-sans">
       {/* 4-Step Tracker Navigation Banner */}
-      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 text-white p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between shadow-md gap-3">
-        <div>
+      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 text-white p-4 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between shadow-md gap-3">
+        <div className="min-w-0">
           <h3 className="text-sm font-black flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-emerald-300" /> All Unit Bookings & Financial Value Tracker
+            <BookOpen className="w-4 h-4 text-emerald-300 shrink-0" /> All Unit Bookings & Financial Value Tracker
           </h3>
           <p className="text-xs text-emerald-100 mt-0.5 font-medium">
             Live overview of all property bookings with exact agreement amounts, sales representatives, and status.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
@@ -2146,8 +2450,8 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
 
         <div className="glass-card p-4 rounded-2xl border-teal-400/30 bg-teal-50/50 dark:bg-teal-950/20 flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-extrabold uppercase text-teal-800 dark:text-teal-300 tracking-wider">Confirmed Deals</span>
-            <p className="text-2xl font-black text-teal-900 dark:text-teal-200 font-mono mt-0.5">{filteredBookings.filter(b => b.stage === 'Confirmed').length}</p>
+            <span className="text-[10px] font-extrabold uppercase text-teal-800 dark:text-teal-300 tracking-wider">Total Revenue</span>
+            <p className="text-2xl font-black text-teal-900 dark:text-teal-200 font-mono mt-0.5">{totalRevenueSumStr}</p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/25 flex items-center justify-center font-bold">
             <CheckCircle2 className="w-5 h-5" />
@@ -2156,21 +2460,33 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
       </div>
 
       {/* Top Filter Bar */}
-      <div className="glass-panel p-4 rounded-2xl space-y-2">
+      <div className="glass-panel p-4 rounded-2xl space-y-3">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            className="px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer min-w-[160px]"
-          >
-            <option>All Bookings</option>
-            <option>Confirmed Bookings</option>
-            <option>Agreement Executed</option>
-            <option>Pending Milestone Demand</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              className="px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer min-w-[140px]"
+            >
+              <option value="All Bookings">All Bookings</option>
+              <option value="Confirmed">Confirmed</option>
+              <option value="Tentative">Tentative</option>
+              <option value="Cancel">Cancel</option>
+            </select>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-64">
+            {hasActiveExtraFilters && (
+              <button
+                type="button"
+                onClick={handleClearBookingFilters}
+                className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs cursor-pointer transition-colors"
+              >
+                Clear Filters
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 min-w-[200px] sm:w-64">
               <input
                 type="text"
                 placeholder="Search buyer, project, unit, sales..."
@@ -2190,6 +2506,85 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
           </div>
         </div>
 
+        {/* Multi-Faceted Filters: Project, Employee, Lead Source, Campaign, Date, Type */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/60 dark:border-white/10">
+          <SearchableSelect
+            label="Project"
+            icon={Building2}
+            value={projectFilter}
+            onChange={(v) => setProjectFilter(v || 'All')}
+            options={bookingFilterOptions.projects}
+            allOptionLabel="All Projects"
+            placeholder="All Projects"
+          />
+          <SearchableSelect
+            label="Employee"
+            icon={Users}
+            value={employeeFilter}
+            onChange={(v) => setEmployeeFilter(v || 'All')}
+            options={bookingFilterOptions.employees}
+            allOptionLabel="All Employees"
+            placeholder="All Employees"
+          />
+          <SearchableSelect
+            label="Source"
+            icon={Tag}
+            value={sourceFilter}
+            onChange={(v) => setSourceFilter(v || 'All')}
+            options={bookingFilterOptions.sources}
+            allOptionLabel="All Lead Sources"
+            placeholder="All Lead Sources"
+          />
+          <SearchableSelect
+            label="Campaign"
+            icon={Sparkles}
+            value={campaignFilter}
+            onChange={(v) => setCampaignFilter(v || 'All')}
+            options={bookingFilterOptions.campaigns}
+            allOptionLabel="All Campaigns"
+            placeholder="All Campaigns"
+          />
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+          >
+            <option value="All">All Types</option>
+            {bookingFilterOptions.types.map(t => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+          <select
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+          >
+            <option value="All">All Dates</option>
+            <option value="Today">Today</option>
+            <option value="Yesterday">Yesterday</option>
+            <option value="ThisWeek">Last 7 Days</option>
+            <option value="ThisMonth">This Month</option>
+            <option value="Custom">Custom Range</option>
+          </select>
+          {dateFilter === 'Custom' && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-800"
+              />
+              <span className="text-xs text-slate-400">to</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-800"
+              />
+            </div>
+          )}
+        </div>
+
         <p className="text-[11px] text-slate-400 font-medium">{filteredBookings.length} bookings displayed.</p>
       </div>
 
@@ -2207,6 +2602,7 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                 <th className="p-3">APPLICANT NAME</th>
                 <th className="p-3">PROJECT & UNIT</th>
                 <th className="p-3">AGREEMENT VALUE</th>
+                <th className="p-3">REVENUE</th>
                 <th className="p-3">STAGE</th>
                 <th className="p-3">SOURCE</th>
                 <th className="p-3">BOOKED BY SALES</th>
@@ -2227,10 +2623,21 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                     const sourceStr = typeof row.source === 'string' ? row.source : 'Direct Walk-in';
                     const bookedBySalesStr = typeof row.bookedBySales === 'string' ? row.bookedBySales : 'Sandeep Sharma';
                     const bookedOnStr = typeof row.bookedOn === 'string' ? row.bookedOn : 'Recent';
+                    const matchedLead = resolveBookingLead(row, leads);
+                    const rowRevenue = Math.max(getBookingRevenue(matchedLead), getBookingRevenue(row), Number(row.revenueNumber) || 0);
 
                     return (
-                      <tr key={row.id || `bk-row-${idx}`} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="p-3 text-center">
+                      <tr
+                        key={row.id || `bk-row-${idx}`}
+                        onClick={() => {
+                          setSelectedBookingForView({ booking: row, lead: matchedLead });
+                          setInlineRevenueEdit(rowRevenue > 0 ? String(rowRevenue) : '');
+                          setIsEditingPopupRevenue(false);
+                        }}
+                        className="hover:bg-indigo-50/50 transition-colors cursor-pointer"
+                        title="Click to view booking details"
+                      >
+                        <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <input type="checkbox" className="rounded border-slate-300 text-[#6b52d1] focus:ring-[#6b52d1]" />
                         </td>
                         <td className="p-3 font-semibold text-slate-600 font-mono" title={getBookingAdminTooltip(row)}>{formatBookingId(row)}</td>
@@ -2239,6 +2646,9 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                         <td className="p-3 text-slate-700 font-medium">{projectUnitStr}</td>
                         <td className="p-3 font-extrabold text-emerald-700 font-mono">
                           {agreementValueStr}
+                        </td>
+                        <td className="p-3 font-extrabold text-purple-700 font-mono">
+                          {rowRevenue > 0 ? formatINR(rowRevenue) : '—'}
                         </td>
                         <td className="p-3">
                           <span className={`inline-block px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider ${
@@ -2254,7 +2664,17 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                         <td className="p-3 font-medium text-slate-700">{bookedBySalesStr}</td>
                         <td className="p-3 text-slate-500 font-mono text-[11px]">{bookedOnStr}</td>
                         <td className="p-3 text-right">
-                          <button className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedBookingForView({ booking: row, lead: matchedLead });
+                              setInlineRevenueEdit(rowRevenue > 0 ? String(rowRevenue) : '');
+                              setIsEditingPopupRevenue(false);
+                            }}
+                            title="View Booking Details"
+                            className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
                             <span className="text-base font-bold leading-none">⋮</span>
                           </button>
                         </td>
@@ -2267,7 +2687,7 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                 })
               ) : (
                 <tr>
-                  <td colSpan={11} className="p-12 text-center text-slate-400 text-xs font-semibold">
+                  <td colSpan={12} className="p-12 text-center text-slate-400 text-xs font-semibold">
                     No property bookings found matching current filter.
                   </td>
                 </tr>
@@ -2302,11 +2722,12 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                 <label className="block text-slate-700 font-bold mb-1">
                   Link to Existing CRM Lead <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  required
+                <SearchableSelect
+                  label="Lead"
+                  showAllOption={false}
+                  placeholder="-- Search & Choose Existing Lead to Link Booking (Required) --"
                   value={selectedLeadId}
-                  onChange={(e) => {
-                    const lid = e.target.value;
+                  onChange={(lid) => {
                     setSelectedLeadId(lid);
                     const found = leads.find(l => l.id === lid);
                     if (found) {
@@ -2317,15 +2738,14 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                       if (found.propertyType) setConfiguration(found.propertyType as string);
                     }
                   }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                >
-                  <option value="">-- Choose Existing Lead to Link Booking (Required) --</option>
-                  {leads.map(l => (
-                    <option key={l.id} value={l.id}>
-                      {formatLeadId(l)} - {l.name} ({l.phone || 'No phone'}) - {l.projectInterested || 'No project'}
-                    </option>
-                  ))}
-                </select>
+                  options={leads.map(l => ({
+                    id: l.id,
+                    label: `${formatLeadId(l)} - ${l.name} (${l.phone || 'No phone'})`,
+                    sub: l.projectInterested || 'No project'
+                  }))}
+                  className="w-full"
+                  buttonClassName="w-full justify-between bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -2401,18 +2821,14 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                   <label className="block text-slate-700 font-bold mb-1">
                     Config <span className="text-rose-500">*</span>
                   </label>
-                  <select
+                  <input
+                    type="text"
                     required
+                    placeholder="e.g. 1 BHK, 2 BHK, Bungalow..."
                     value={configuration}
                     onChange={(e) => setConfiguration(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                  >
-                    <option value="1RK">1RK</option>
-                    <option value="1BHK">1BHK</option>
-                    <option value="2BHK">2BHK</option>
-                    <option value="3BHK">3BHK</option>
-                    <option value="Commercial Shop">Commercial Shop</option>
-                  </select>
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
                 </div>
 
                 <div>
@@ -2444,6 +2860,22 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                 </div>
               </div>
 
+              <div>
+                <label className="block text-purple-800 font-bold mb-1 flex items-center justify-between">
+                  <span>Booking Revenue (₹) <span className="text-slate-400 text-[10px] font-normal lowercase">(optional)</span></span>
+                  {parseRupees(bookingRevenueInput) > 0 && (
+                    <span className="font-mono text-[10px] text-purple-600">{formatINR(parseRupees(bookingRevenueInput))}</span>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 50000 or 1.5 L"
+                  value={bookingRevenueInput}
+                  onChange={(e) => setBookingRevenueInput(e.target.value)}
+                  className="w-full bg-purple-50/50 border border-purple-200 rounded-xl p-2.5 font-mono font-bold text-purple-900 focus:outline-none focus:border-purple-600"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
@@ -2455,15 +2887,9 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     <option value="">Select Sales Executive (Optional)...</option>
-                    <option value="Nilesh Bhagat">Nilesh Bhagat</option>
-                    <option value="Shubham Pandey">Shubham Pandey</option>
-                    <option value="Pooja Pandey">Pooja Pandey</option>
-                    <option value="Arvind Sharma">Arvind Sharma</option>
-                    <option value="Nandani Yadav">Nandani Yadav</option>
-                    <option value="Shashank Tiwari">Shashank Tiwari</option>
-                    <option value="Nitu Rajbhar">Nitu Rajbhar</option>
-                    <option value="Tanvi Jadhav">Tanvi Jadhav</option>
-                    <option value="Sandeep Sharma">Sandeep Sharma</option>
+                    {liveStaff.filter(s => s.status !== 'Inactive').map(s => (
+                      <option key={s.id} value={s.name}>{s.name}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -2477,11 +2903,9 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
                     onChange={(e) => setBookingStage(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
-                    <option value="Tentative Confirm">🟡 Tentative Confirm</option>
                     <option value="Confirmed">🟢 Confirmed</option>
-                    <option value="Agreement Executed">🟣 Agreement Executed</option>
+                    <option value="Tentative Confirm">🟡 Tentative Confirm</option>
                     <option value="Token Paid">🔵 Token Paid</option>
-                    <option value="Loan Sanctioned">🔷 Loan Sanctioned</option>
                   </select>
                 </div>
               </div>
@@ -2513,6 +2937,200 @@ export function BookingsPage({ currentUser, leads = [] }: { currentUser?: Staff;
           </div>
         </div>
       )}
+      {/* Booking Details Popup Modal */}
+      {selectedBookingForView && (() => {
+        const bk = selectedBookingForView.booking;
+        const ld = resolveBookingLead(bk, leads) || selectedBookingForView.lead;
+        const phoneStr = ld?.bookingCustomerPhone || ld?.phone || 'N/A';
+        const emailStr = ld?.bookingCustomerEmail || ld?.email || 'N/A';
+        const tokenStr = ld?.bookingTokenAmount || '—';
+        const revNum = Math.max(getBookingRevenue(ld), getBookingRevenue(bk), Number(bk.revenueNumber) || 0);
+        const revStr = revNum > 0 ? formatINR(revNum) : '—';
+        const brokerageStr = ld?.brokerageAmount || ld?.brokerageReceivedAmount || revStr;
+        const unitDetails = [
+          bk.projectName || ld?.bookingProjectName || ld?.projectInterested,
+          bk.unitNumber || ld?.bookingUnitNo || ld?.unitNumber ? `Unit ${bk.unitNumber || ld?.bookingUnitNo || ld?.unitNumber}` : null,
+          ld?.buildingName ? `Tower ${ld.buildingName}` : null,
+          ld?.floorNumber ? `Floor ${ld.floorNumber}` : null
+        ].filter(Boolean).join(' • ');
+
+        const handleSaveInlinePopupRevenue = async () => {
+          const parsed = parseRupees(inlineRevenueEdit);
+          const nextRev = parsed > 0 ? parsed : undefined;
+          if (ld) {
+            const updatedLead: Lead = {
+              ...ld,
+              bookingRevenue: nextRev,
+              revenue: nextRev,
+              revenueAmount: nextRev,
+              bookingBrokerageEarned: nextRev,
+              brokerageAmount: nextRev !== undefined ? String(nextRev) : undefined
+            } as Lead;
+            await syncLeadToFirebase(updatedLead);
+            if (onUpdateLead) {
+              onUpdateLead(updatedLead);
+            }
+            setSelectedBookingForView({
+              booking: { ...bk, rawLead: updatedLead, bookingRevenue: nextRev, revenueNumber: nextRev || 0 },
+              lead: updatedLead
+            });
+          } else {
+            const nextBk: BookingItem = { ...bk, bookingRevenue: nextRev, revenueNumber: nextRev || 0 };
+            setSavedBookings(prev => prev.map(item => (item.id === bk.id ? nextBk : item)));
+            setSelectedBookingForView({ booking: nextBk, lead: undefined });
+          }
+          setIsEditingPopupRevenue(false);
+          setCleanupToast(nextRev ? `Booking revenue updated to ${formatINR(nextRev)}.` : 'Booking revenue cleared.');
+          setTimeout(() => setCleanupToast(null), 4000);
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in"
+            onClick={() => setSelectedBookingForView(null)}
+          >
+            <div
+              className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden font-sans"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-indigo-800 p-5 text-white flex justify-between items-center">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full inline-block mb-1">
+                    {formatBookingId(bk)} · Lead #{formatLeadId(bk.leadId || ld || bk)}
+                  </span>
+                  <h3 className="text-base font-black text-white flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-emerald-300" />
+                    {bk.applicantName || ld?.bookingCustomerName || ld?.name || 'Booking Details'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBookingForView(null)}
+                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Applicant & Contact</span>
+                    <p className="font-extrabold text-slate-900 mt-1">{bk.applicantName || ld?.bookingCustomerName || ld?.name}</p>
+                    <p className="text-slate-600 font-mono mt-0.5">{phoneStr}</p>
+                    <p className="text-slate-500 text-[11px] truncate">{emailStr}</p>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Project & Unit</span>
+                    <p className="font-extrabold text-slate-900 mt-1">{unitDetails || bk.projectUnit || '—'}</p>
+                    <p className="text-slate-500 text-[11px] mt-0.5">Config: {ld?.unitType || ld?.propertyType || '—'}</p>
+                    <p className="text-slate-500 text-[11px]">Stage: <strong className="text-emerald-700">{bk.stage || 'Confirmed'}</strong></p>
+                  </div>
+
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-1.5">
+                    <span className="block text-[10px] font-black text-emerald-800 uppercase tracking-wider">Financials</span>
+                    <p className="font-black text-emerald-900 text-sm font-mono mt-1">Agreement: {bk.agreementValue || '—'}</p>
+                    <p className="text-emerald-800 font-semibold">Token Paid: {tokenStr}</p>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-emerald-200/70">
+                      <p className="text-purple-800 font-extrabold font-mono">Revenue: {revStr}</p>
+                      {!isEditingPopupRevenue && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInlineRevenueEdit(revNum > 0 ? String(revNum) : '');
+                            setIsEditingPopupRevenue(true);
+                          }}
+                          className="px-2 py-0.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[10px] cursor-pointer transition-colors"
+                        >
+                          {revNum > 0 ? 'Edit Revenue' : '+ Add Revenue'}
+                        </button>
+                      )}
+                    </div>
+                    {isEditingPopupRevenue && (
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <input
+                          type="text"
+                          placeholder="e.g. 50000 or 1.5 L"
+                          value={inlineRevenueEdit}
+                          onChange={(e) => setInlineRevenueEdit(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-lg font-mono text-xs font-bold text-purple-900 focus:outline-none focus:border-purple-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveInlinePopupRevenue}
+                          className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingPopupRevenue(false)}
+                          className="px-2 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-[10px] cursor-pointer shrink-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                    {brokerageStr !== revStr && (
+                      <p className="text-emerald-800 font-semibold">Brokerage: {brokerageStr}</p>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Attribution & Timeline</span>
+                    <p className="font-bold text-slate-800 mt-1">Sales Exec: {bk.bookedBySales || ld?.assignedTo || '—'}</p>
+                    <p className="text-slate-600 mt-0.5">Source: {bk.source || ld?.source || 'Direct'}</p>
+                    <p className="text-slate-500 font-mono text-[11px] mt-0.5">Booked On: {bk.bookedOn || '—'}</p>
+                  </div>
+                </div>
+
+                {(ld as any)?.bookingNotes && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider mb-1">Booking Notes</span>
+                    <p className="text-slate-700 font-medium">{(ld as any).bookingNotes}</p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  {ld?.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBookingForView(null);
+                        window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(ld.id)}`);
+                        window.dispatchEvent(new Event('popstate'));
+                      }}
+                      className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-extrabold border border-indigo-200 cursor-pointer transition-colors"
+                    >
+                      Open Lead Profile
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBookingForView(null);
+                      window.history.pushState({}, '', '?view=bookings/details');
+                      window.dispatchEvent(new Event('popstate'));
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition-colors"
+                  >
+                    Open 4-Step Tracker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBookingForView(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer transition-colors"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Cleanup Toast */}
       {cleanupToast && (
         <div className="fixed bottom-6 right-6 z-[10000] p-4 bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-bottom-5 duration-300">

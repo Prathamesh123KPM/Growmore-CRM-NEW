@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported } from 'firebase/analytics';
 import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
+  persistentSingleTabManager,
+  memoryLocalCache,
   collection,
   doc,
   setDoc as rawSetDoc,
@@ -19,9 +21,11 @@ import {
   limit,
   orderBy
 } from 'firebase/firestore';
+import { pruneLegacyStorageKeys } from './utils/crmStorage';
 
 // Your web app's Firebase configuration
-const firebaseConfig = {
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+export const firebaseConfig = {
   apiKey: "AIzaSyBJ26Zk964inVi1AZObd4IQhphX7UAcwvE",
   authDomain: "growmore-6e6b7.firebaseapp.com",
   projectId: "growmore-6e6b7",
@@ -31,28 +35,37 @@ const firebaseConfig = {
   measurementId: "G-3S4LFCFHJE"
 };
 
-// Initialize Firebase App
+// Initialize Firebase
 export const app = initializeApp(firebaseConfig);
 
+// Initialize Firebase Analytics safely
+export const analytics = typeof window !== 'undefined'
+  ? isSupported().then(supported => supported ? getAnalytics(app) : null).catch(() => null)
+  : null;
+
 // Initialize Cloud Firestore Database with Browser IndexedDB Persistence
-// Prevents re-downloading unchanged documents, saves 99% bandwidth & quota
+// Single-tab IndexedDB cache prevents Firestore from dumping pending mutations into localStorage (QuotaExceededError / b815 crash)
 export const db = (() => {
   if (typeof window !== 'undefined') {
+    pruneLegacyStorageKeys();
     try {
       return initializeFirestore(app, {
         localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
+          tabManager: persistentSingleTabManager({ forceOwnership: true })
         })
       });
     } catch (_) {
-      return getFirestore(app);
+      try {
+        return initializeFirestore(app, {
+          localCache: memoryLocalCache()
+        });
+      } catch (__) {
+        return getFirestore(app);
+      }
     }
   }
   return getFirestore(app);
 })();
-
-// Export dummy analytics object for backward compatibility (zero network/CORS overhead)
-export const analytics = null;
 
 /**
  * Universal deep sanitization helper.

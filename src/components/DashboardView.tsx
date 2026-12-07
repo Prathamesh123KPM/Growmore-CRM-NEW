@@ -1289,10 +1289,7 @@ export default function DashboardView({
 
   return (
     <div className="space-y-6">
-      {/* Unassigned Leads & 15-Minute SLA Alert Banner (Strictly shown only to Sandeep Sharma) */}
-      {(currentUser?.id === 'emp_1' || (currentUser?.name || '').toLowerCase().includes('sandeep sharma')) && (
-        <UnassignedLeadsAlertBanner currentUser={currentUser} leads={leads} allStaff={allStaff} onViewChange={onViewChange} onRunSlaAssignment={onRunSlaAssignment} />
-      )}
+      {/* SLA alert banner removed */}
 
       {/* Branch Head & HQ Dashboard Selector Bar (Branch Heads & Admin only) */}
       {isAuthorizedForBranchDashboard ? (

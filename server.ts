@@ -63,9 +63,10 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-// Body parser middleware with generous limit for visual telemetry snapshots
+// Body parser middleware with generous limit for visual telemetry snapshots & 99acres XML/text payloads
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+app.use(express.text({ type: ['text/xml', 'application/xml', 'text/plain'], limit: '15mb' }));
 
 // Global Security Middleware: Strip any plain-text passwords or credentials from every API response
 function stripSensitiveFields(obj: any): any {
@@ -513,8 +514,85 @@ app.get('/api/campaigns/pending-webhooks', (req, res) => {
 // ── PERSISTENT LEADS STORAGE & REST ENDPOINTS (with server-side sorting & pagination) ──
 const LEADS_DATA_DIR = path.join(process.cwd(), 'data');
 const LEADS_DATA_FILE = path.join(LEADS_DATA_DIR, 'leads.json');
+const LEAD_COUNTER_FILE = path.join(LEADS_DATA_DIR, 'lead_sequence_counter.txt');
 const leadCacheEpoch = Date.now().toString(36);
 let leadDataRevision = 0;
+
+function normalizePhone10Digits(phone: any): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function attachDuplicateEnquiryToExisting(
+  existing: any,
+  incoming: { projectInterested?: string; source?: string; campaign?: string; stage?: string; status?: string; notes?: string }
+) {
+  const nowIso = new Date().toISOString();
+  const projectName = incoming.projectInterested || existing.projectInterested || 'Growmore Property';
+  const sourceName = incoming.source || existing.source || 'Direct';
+  const stageName = incoming.stage || incoming.status || existing.stage || existing.status || 'New Lead';
+  const prevLogs = Array.isArray(existing.changeLogs) ? existing.changeLogs : [];
+  const prevSecondaries = Array.isArray(existing.secondaryEnquiries) ? existing.secondaryEnquiries : [];
+
+  return {
+    ...existing,
+    isReEnquired: true,
+    reEnquiryCount: (existing.reEnquiryCount || 0) + 1,
+    lastReEnquiredAt: nowIso,
+    lastReEnquiredProject: projectName,
+    lastReEnquiredCampaign: incoming.campaign || sourceName,
+    lastReEnquiredStage: stageName,
+    secondaryEnquiries: [
+      ...prevSecondaries,
+      {
+        projectInterested: projectName,
+        source: sourceName,
+        campaign: incoming.campaign || sourceName,
+        stage: stageName,
+        receivedTime: nowIso
+      }
+    ],
+    changeLogs: [
+      {
+        id: `log_reenq_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        timestamp: nowIso,
+        user: 'CRM Dedupe Engine',
+        role: 'System',
+        action: 'Duplicate Phone — Re-Enquiry Attached',
+        details: `Same phone matched Lead #${existing.displayId || existing.id}. Kept same Lead ID; new enquiry from ${sourceName} for "${projectName}" (Stage: ${stageName}).`
+      },
+      ...prevLogs
+    ].slice(0, 50)
+  };
+}
+
+function getNextLeadSequenceNumber(): number {
+  let maxSeq = 0;
+  if (Array.isArray(cachedServerLeads)) {
+    for (const l of cachedServerLeads) {
+      if (typeof l.seqNumber === 'number' && l.seqNumber > 0 && l.seqNumber < 1000000) {
+        if (l.seqNumber > maxSeq) maxSeq = l.seqNumber;
+      }
+      const rawNum = parseInt(String(l.displayId || l.id || '').replace(/\D/g, ''), 10);
+      if (!isNaN(rawNum) && rawNum > 0 && rawNum < 1000000 && rawNum > maxSeq) {
+        maxSeq = rawNum;
+      }
+    }
+  }
+  if (fs.existsSync(LEAD_COUNTER_FILE)) {
+    try {
+      const saved = parseInt(fs.readFileSync(LEAD_COUNTER_FILE, 'utf8').trim(), 10);
+      if (!isNaN(saved) && saved > maxSeq && saved < 1000000) {
+        maxSeq = saved;
+      }
+    } catch {}
+  }
+  const nextSeq = Math.max(maxSeq, (cachedServerLeads || []).length) + 1;
+  try {
+    fs.writeFileSync(LEAD_COUNTER_FILE, `${nextSeq}\n`, 'utf8');
+  } catch {}
+  return nextSeq;
+}
 
 function ensureLeadStorage() {
   try {
@@ -662,7 +740,7 @@ app.get('/api/events', (req, res) => {
 
 // ── 99ACRES REAL ESTATE LEADS WEBHOOK INGESTION ──
 // Accepts GET (verification/ping) and POST (live lead delivery from 99acres)
-app.get('/api/webhooks/99acres', (req, res) => {
+app.get(['/api/webhooks/99acres', '/api/webhooks/99acres/'], (req, res) => {
   return res.status(200).json({
     status: 'active',
     portal: '99acres',
@@ -672,21 +750,222 @@ app.get('/api/webhooks/99acres', (req, res) => {
   });
 });
 
-app.post('/api/webhooks/99acres', (req, res) => {
+app.post(['/api/webhooks/99acres', '/api/webhooks/99acres/'], (req, res) => {
   try {
-    const payload = req.body || {};
+    let payload: any = req.body && typeof req.body === 'object' ? req.body : {};
     const query = req.query || {};
 
-    // 99acres can deliver fields via JSON, form-data, or urlencoded query
-    const rawName = payload.name || payload.client_name || payload.customer_name || payload.userName || payload.lead_name || query.name || '99acres Inquirer';
-    const rawPhone = payload.phone || payload.mobile || payload.contact_no || payload.contact_number || payload.user_mobile || query.phone || query.mobile || '';
-    const rawEmail = payload.email || payload.user_email || payload.email_id || query.email || '';
-    
+    // Support raw XML body or urlencoded `xml` field from 99acres My99acres / XML push
+    const rawXmlString =
+      typeof req.body === 'string' && req.body.includes('<')
+        ? req.body
+        : (typeof payload.xml === 'string' ? payload.xml : (typeof payload.XML === 'string' ? payload.XML : ''));
+
+    const extractXmlTag = (xml: string, tags: string[]): string => {
+      if (!xml) return '';
+      for (const tag of tags) {
+        const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
+        const m = xml.match(re);
+        if (m && m[1] && m[1].trim()) return m[1].trim();
+      }
+      return '';
+    };
+
+    if (rawXmlString) {
+      payload = {
+        ...payload,
+        name: payload.name || extractXmlTag(rawXmlString, ['Name', 'ClientName', 'CustomerName', 'LeadName']),
+        email: payload.email || extractXmlTag(rawXmlString, ['Email', 'EmailId', 'UserEmail']),
+        phone: payload.phone || extractXmlTag(rawXmlString, ['Phone', 'Mobile', 'ContactNo', 'ContactNumber', 'MobileNo', 'Tel']),
+        notes: payload.notes || extractXmlTag(rawXmlString, ['Comments', 'Notes', 'Remark', 'Description', 'Query']),
+        project_name: payload.project_name || extractXmlTag(rawXmlString, ['ProjectName', 'ProjName', 'PropertyName', 'Project']),
+        address: payload.address || extractXmlTag(rawXmlString, ['Address', 'City', 'Location']),
+        query_id: payload.query_id || extractXmlTag(rawXmlString, ['QueryId', 'QryId', 'LeadId', 'Id']),
+        budget: payload.budget || extractXmlTag(rawXmlString, ['Budget', 'Price']),
+        property: payload.property || extractXmlTag(rawXmlString, ['PropertyType', 'BHK', 'PropType']),
+        projectid: payload.projectid || extractXmlTag(rawXmlString, ['ProjectId', 'ProjId']),
+        propertyid: payload.propertyid || extractXmlTag(rawXmlString, ['PropertyId', 'PropId'])
+      };
+    }
+
+    // 99acres can deliver fields via JSON, XML, form-data, or urlencoded query
+    const rawName = payload.name || payload.client_name || payload.customer_name || payload.userName || payload.lead_name || payload.CntctDtl?.Name || query.name || '99acres Inquirer';
+    const rawEmail = payload.email || payload.user_email || payload.email_id || payload.CntctDtl?.Email || query.email || '';
+
     const rawNotes = payload.notes || payload.about || payload.requirement || payload.comments || payload.remark || payload.details || payload.message || payload.query || '';
-    const rawAddress = payload.address || '';
+    const rawAddress = payload.address || payload.city || payload.location || '';
     const rawPropertyType = payload.property || payload.propertyType || payload.bhk || '1 BHK';
     const rawProjectId = payload.projectid || payload.projectId || '';
     const rawPropertyId = payload.propertyid || payload.propertyId || '';
+
+    // Collect nested/array/object phone candidates safely
+    const cntctArrFirst = Array.isArray(payload.CntctDtl) ? payload.CntctDtl[0] : payload.CntctDtl;
+    const candidatePhones: any[] = [
+      payload.mobile,
+      payload.contact_no,
+      payload.contactNo,
+      payload.contact_number,
+      payload.contactNumber,
+      payload.phone_no,
+      payload.phoneNo,
+      payload.phone_number,
+      payload.phoneNumber,
+      payload.mobile_no,
+      payload.mobileNo,
+      payload.mobile_number,
+      payload.mobileNumber,
+      payload.user_mobile,
+      payload.userMobile,
+      payload.user_phone,
+      payload.userPhone,
+      payload.sender_phone,
+      payload.senderPhone,
+      payload.client_mobile,
+      payload.clientMobile,
+      payload.client_phone,
+      payload.clientPhone,
+      payload.customer_mobile,
+      payload.customerMobile,
+      payload.customer_phone,
+      payload.customerPhone,
+      payload.buyer_mobile,
+      payload.buyerMobile,
+      payload.buyer_phone,
+      payload.buyerPhone,
+      payload.enquirer_mobile,
+      payload.enquirer_phone,
+      payload.lead_mobile,
+      payload.leadMobile,
+      payload.lead_phone,
+      payload.leadPhone,
+      payload.whatsapp,
+      payload.whatsapp_no,
+      payload.whatsappNo,
+      payload.alternate_phone,
+      payload.alternatePhone,
+      payload.alt_phone,
+      payload.altPhone,
+      payload.contact,
+      payload.Contact,
+      payload.Mobile,
+      payload.Phone,
+      payload.Tel,
+      payload.tel,
+      payload.mob,
+      payload.lead_details?.mobile,
+      payload.lead_details?.phone,
+      payload.lead_details?.sender_phone,
+      payload.lead_details?.contact_no,
+      cntctArrFirst?.Phone,
+      cntctArrFirst?.Mobile,
+      cntctArrFirst?.phone,
+      cntctArrFirst?.mobile,
+      cntctArrFirst?.Mob,
+      cntctArrFirst?.Tel,
+      cntctArrFirst?.Contact,
+      payload.contact_details?.phone,
+      payload.contact_details?.mobile,
+      payload.contactDetails?.phone,
+      payload.contactDetails?.mobile,
+      payload.data?.mobile,
+      payload.data?.phone,
+      payload.data?.contact_no,
+      payload.data?.contactNo,
+      payload.lead?.mobile,
+      payload.lead?.phone,
+      payload.enquiry?.mobile,
+      payload.enquiry?.phone,
+      payload.user?.mobile,
+      payload.user?.phone,
+      payload.buyer?.mobile,
+      payload.buyer?.phone,
+      payload.response?.CntctDtl?.Phone,
+      payload.response?.CntctDtl?.Mobile,
+      query.mobile,
+      query.phone,
+      query.contact_no,
+      query.contactNo,
+      payload.phone
+    ];
+
+    // Deep recursive fallback: scan any key matching phone/mobile/contact/tel/whatsapp/mob
+    const collectPhoneCandidates = (obj: any, depth = 0) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      if (Array.isArray(obj)) {
+        for (const item of obj) collectPhoneCandidates(item, depth + 1);
+        return;
+      }
+      for (const [k, v] of Object.entries(obj)) {
+        if (!v) continue;
+        if (typeof v === 'object') {
+          collectPhoneCandidates(v, depth + 1);
+        } else if (/phone|mobile|contact|cell|tel|whatsapp|mob/i.test(k) && !/name|person|email|id|status|type|time|date|masked/i.test(k)) {
+          candidatePhones.push(v);
+        }
+      }
+    };
+    collectPhoneCandidates(payload);
+    collectPhoneCandidates(query);
+
+    const extractPhoneString = (cand: any): string => {
+      if (!cand) return '';
+      if (Array.isArray(cand)) {
+        for (const item of cand) {
+          const res = extractPhoneString(item);
+          if (res) return res;
+        }
+        return '';
+      }
+      if (typeof cand === 'object') {
+        const code = cand.code || cand.countryCode || cand.country_code || cand.isd || '';
+        const num = cand.number || cand.phone || cand.mobile || cand.value || cand.no || '';
+        return `${code}${num}`;
+      }
+      return String(cand).trim();
+    };
+
+    let normalizedPhone = '';
+    let fallbackInternationalOrLandline = '';
+    for (const cand of candidatePhones) {
+      const rawStr = extractPhoneString(cand);
+      if (!rawStr) continue;
+      const clean = rawStr.replace(/\D/g, '');
+      if (clean.length >= 10) {
+        const last10 = clean.slice(-10);
+        if (/^[6-9]\d{9}$/.test(last10)) {
+          normalizedPhone = `+91 ${last10.slice(0, 5)} ${last10.slice(5)}`;
+          break;
+        }
+      }
+      // Preserve valid international (e.g. +971..., +1..., +44...) or landline/virtual numbers (>= 7 digits)
+      if (!fallbackInternationalOrLandline && clean.length >= 7 && clean.length <= 15) {
+        fallbackInternationalOrLandline = rawStr.startsWith('+') ? `+${clean}` : (clean.length > 10 ? `+${clean}` : clean);
+      }
+    }
+
+    // Fallback 1: Extract 10-digit mobile from email (e.g. 9004360865@99acres.com)
+    if (!normalizedPhone && rawEmail) {
+      const emailMatch = String(rawEmail).match(/([6-9]\d{9})/);
+      if (emailMatch) {
+        const p10 = emailMatch[1];
+        normalizedPhone = `+91 ${p10.slice(0, 5)} ${p10.slice(5)}`;
+      }
+    }
+
+    // Fallback 2: Extract 10-digit mobile from notes (supports spaces/hyphens inside digits)
+    if (!normalizedPhone && rawNotes) {
+      const notesMatch = String(rawNotes).match(/(?:phone|mobile|contact|call|cell|tel|wa)?[:\s\-]*((?:\+?91[\s\-]?)?[6-9](?:[\s\-]?\d){9})/i);
+      if (notesMatch) {
+        const p10 = notesMatch[1].replace(/\D/g, '').slice(-10);
+        if (/^[6-9]\d{9}$/.test(p10)) {
+          normalizedPhone = `+91 ${p10.slice(0, 5)} ${p10.slice(5)}`;
+        }
+      }
+    }
+
+    if (!normalizedPhone && fallbackInternationalOrLandline) {
+      normalizedPhone = fallbackInternationalOrLandline;
+    }
 
     let rawProject = payload.project_name || payload.projectName || payload.property_name || payload.project || payload.prop_name || payload.propertyName || query.project || '';
     if (!rawProject || rawProject === 'Boisar Township') {
@@ -713,32 +992,58 @@ app.post('/api/webhooks/99acres', (req, res) => {
     console.log('[99acres Webhook] Incoming lead received:', {
       externalQueryId,
       name: rawName,
-      phone: rawPhone,
+      phone: normalizedPhone,
       email: rawEmail,
       project: rawProject,
       notes: rawNotes
     });
-
-    let normalizedPhone = String(rawPhone).trim();
-    if (normalizedPhone) {
-      const phoneCheck = validateAndNormalizeIndianPhone(normalizedPhone);
-      if (phoneCheck.isValid) {
-        normalizedPhone = phoneCheck.normalized;
-      }
-    }
 
     let currentServerLeads = [...cachedServerLeads];
     if (currentServerLeads.length === 0) {
       currentServerLeads = readLeadsFromFile();
     }
 
-    // Deduplication check: ignore if same 99acres query_id or phone received within last 5 minutes
-    const isDuplicate = currentServerLeads.some(l =>
-      (l.externalQueryId && String(l.externalQueryId) === String(externalQueryId)) ||
-      (normalizedPhone && l.phone === normalizedPhone && l.source === '99acres' && Date.now() - new Date(l.createdAt || l.createdDate || 0).getTime() < 5 * 60 * 1000)
+    // Deduplication check: if same 99acres query_id already exists without a phone, backfill phone instead of ignoring
+    const existingByQueryIdx = currentServerLeads.findIndex(
+      l =>
+        (l.externalQueryId && String(l.externalQueryId) === String(externalQueryId)) ||
+        (l.data?.externalQueryId && String(l.data.externalQueryId) === String(externalQueryId))
     );
-
-    if (isDuplicate) {
+    if (existingByQueryIdx !== -1) {
+      const existingLead = currentServerLeads[existingByQueryIdx];
+      const existingDigits = String(existingLead.phone || '').replace(/\D/g, '');
+      if (normalizedPhone && existingDigits.length < 7) {
+        const updatedLead = {
+          ...existingLead,
+          phone: normalizedPhone,
+          isInvalidPhone: false,
+          phoneValidationStatus: 'VALID',
+          data: existingLead.data
+            ? {
+                ...existingLead.data,
+                phone: normalizedPhone,
+                isInvalidPhone: false,
+                phoneValidationStatus: 'VALID'
+              }
+            : existingLead.data
+        };
+        currentServerLeads[existingByQueryIdx] = updatedLead;
+        cachedServerLeads = currentServerLeads;
+        writeLeadsToFile(currentServerLeads);
+        broadcastSSE({
+          type: 'LEAD_UPDATED',
+          lead: updatedLead,
+          timestamp: new Date().toISOString()
+        });
+        console.log(`[99acres Webhook] Backfilled missing phone ${normalizedPhone} for existing lead ${updatedLead.id} (Query ID ${externalQueryId})`);
+        return res.status(200).json({
+          success: true,
+          status: 'SUCCESS',
+          code: 200,
+          message: 'Phone number updated on existing lead',
+          leadId: updatedLead.id
+        });
+      }
       console.log(`[99acres Webhook] Duplicate lead ignored for query ID ${externalQueryId}`);
       return res.status(200).json({
         success: true,
@@ -748,14 +1053,53 @@ app.post('/api/webhooks/99acres', (req, res) => {
       });
     }
 
-    const seqNum = currentServerLeads.length + 1;
-    const seqStr = String(seqNum).padStart(4, '0');
-    const newId = `L-${Math.floor(26000 + Math.random() * 9000)}`;
+    const isRecentPhoneDup = currentServerLeads.some(l =>
+      normalizedPhone && l.phone === normalizedPhone && l.source === '99acres' && Date.now() - new Date(l.createdAt || l.createdDate || 0).getTime() < 5 * 60 * 1000
+    );
+    if (isRecentPhoneDup) {
+      console.log(`[99acres Webhook] Recent duplicate phone ignored for query ID ${externalQueryId}`);
+      return res.status(200).json({
+        success: true,
+        status: 'SUCCESS',
+        code: 200,
+        message: 'Lead already ingested'
+      });
+    }
+
+    // Same phone number: keep existing Lead ID & attach new project/stage instead of creating a new ID
+    const norm10 = normalizePhone10Digits(normalizedPhone);
+    const existingIdx = norm10.length === 10
+      ? currentServerLeads.findIndex(l => normalizePhone10Digits(l.phone || l.contactNo) === norm10)
+      : -1;
+    if (existingIdx !== -1) {
+      const resolvedProj = rawProject || '99acres Enquiry';
+      const updatedExisting = attachDuplicateEnquiryToExisting(currentServerLeads[existingIdx], {
+        projectInterested: resolvedProj,
+        source: '99acres',
+        campaign: '99acres Webhook',
+        stage: 'New Lead'
+      });
+      currentServerLeads[existingIdx] = updatedExisting;
+      cachedServerLeads = currentServerLeads;
+      writeLeadsToFile(currentServerLeads);
+      return res.status(200).json({
+        success: true,
+        status: 'SUCCESS',
+        code: 200,
+        lead: updatedExisting,
+        reEnquired: true,
+        message: `Existing phone matched Lead #${updatedExisting.displayId || updatedExisting.id}; kept same ID and recorded project ${resolvedProj}.`
+      });
+    }
+
+    const seqNum = getNextLeadSequenceNumber();
+    const seqStr = String(seqNum);
+    const newId = seqStr;
 
     const newLead = sanitizeLeadInsertTimestamps({
       id: newId,
-      displayId: `# ${seqStr}`,
-      displayIdCompact: `#${seqStr}`,
+      displayId: seqStr,
+      displayIdCompact: seqStr,
       seqNumber: seqNum,
       seqStr,
       externalQueryId: String(externalQueryId),
@@ -1039,13 +1383,36 @@ app.post('/api/leads', (req, res) => {
       currentServerLeads = readLeadsFromFile();
     }
 
-    const seqNum = currentServerLeads.length + 1;
-    const seqStr = String(seqNum).padStart(4, '0');
+    // Same phone number: keep existing Lead ID & attach new project/stage instead of creating a new ID
+    const norm10 = normalizePhone10Digits(normalizedPhone);
+    const existingIdx = norm10.length === 10
+      ? currentServerLeads.findIndex(l => normalizePhone10Digits(l.phone || l.contactNo) === norm10)
+      : -1;
+    if (existingIdx !== -1) {
+      const updatedExisting = attachDuplicateEnquiryToExisting(currentServerLeads[existingIdx], {
+        projectInterested: projectInterested || 'Boisar Township',
+        source: source || 'Walk-in',
+        stage: req.body.stage || req.body.status || 'New Lead'
+      });
+      currentServerLeads[existingIdx] = updatedExisting;
+      cachedServerLeads = currentServerLeads;
+      writeLeadsToFile(currentServerLeads);
+      return res.status(200).json({
+        success: true,
+        lead: updatedExisting,
+        reEnquired: true,
+        message: `Existing phone matched Lead #${updatedExisting.displayId || updatedExisting.id}; kept same ID.`
+      });
+    }
+
+    const seqNum = getNextLeadSequenceNumber();
+    const seqStr = String(seqNum);
+    const newId = req.body.id && !/^L-\d{6,}/.test(req.body.id) && !/^fb_\d{6,}/.test(req.body.id) ? req.body.id : seqStr;
 
     const newLead = sanitizeLeadInsertTimestamps({
-      id: req.body.id || `L-${Math.floor(25900 + Math.random() * 9000)}`,
-      displayId: `# ${seqStr}`,
-      displayIdCompact: `#${seqStr}`,
+      id: newId,
+      displayId: seqStr,
+      displayIdCompact: seqStr,
       seqNumber: seqNum,
       seqStr,
       name: name.trim(),

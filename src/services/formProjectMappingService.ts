@@ -170,6 +170,10 @@ export const LEGACY_PROJECT_CANONICAL_DICT: Record<string, string> = {
   'fia aangan': 'Fia Aangan',
   'fia aangan-copy': 'Fia Aangan',
 
+  // Fia Woods
+  'fiawoods': 'Fia Woods',
+  'fia woods': 'Fia Woods',
+
   // Navkar
   'navkar group': 'Navkar City',
   'navkar city': 'Navkar City',
@@ -443,13 +447,37 @@ export function getCanonicalProjectForForm(
     }
   }
 
-  // 5. Ultimate fallback
-  const finalProject = fallback || cleanFormName || 'Decent Skyrise';
+  // 5. Ultimate fallback: strip raw form/ad suffixes (location, budget, _Leads, etc.)
+  const finalProject = cleanRawProjectName(fallback || cleanFormName) || 'Decent Skyrise';
   return {
     project: finalProject,
     rawFormName: preservedRawName,
     isMapped: false
   };
+}
+
+/**
+ * Strips raw Meta form/campaign suffixes (e.g. _Palghar_FullyFurnished_25Bookings_Leads, _25L_Leads)
+ * so only the clean project name is stored and displayed.
+ */
+export function cleanRawProjectName(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const low = trimmed.toLowerCase();
+  if (LEGACY_PROJECT_CANONICAL_DICT[low]) return LEGACY_PROJECT_CANONICAL_DICT[low];
+  for (const [k, v] of Object.entries(LEGACY_PROJECT_CANONICAL_DICT)) {
+    if (low.includes(k)) return v;
+  }
+  if (trimmed.includes('_')) {
+    const firstPart = trimmed.split('_')[0].trim();
+    if (firstPart) {
+      const spaced = firstPart.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]{2,})([A-Z][a-z])/g, '$1 $2').trim();
+      const spacedLow = spaced.toLowerCase();
+      if (LEGACY_PROJECT_CANONICAL_DICT[spacedLow]) return LEGACY_PROJECT_CANONICAL_DICT[spacedLow];
+      return spaced;
+    }
+  }
+  return trimmed;
 }
 
 export interface LeadCleanupSummaryItem {

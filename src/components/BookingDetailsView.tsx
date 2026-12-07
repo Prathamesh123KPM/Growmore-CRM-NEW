@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Lead, Staff } from '../types';
-import { MASTER_PROJECTS_LIST } from '../projectsData';
+import { getStoredMasterProjects } from '../projectsData';
 import {
   BookOpen, Search, Filter, Calendar, Building2, User, Phone, CheckCircle2,
   Clock, DollarSign, FileCheck, Landmark, Percent, ChevronRight, ChevronDown, Edit3, X, Check,
@@ -37,9 +37,12 @@ export default function BookingDetailsView({
   const [conductedFilter, setConductedFilter] = useState<'All' | 'Conducted' | 'Pending'>('All');
   const [projectFilter, setProjectFilter] = useState('All');
   const [staffFilter, setStaffFilter] = useState('All');
+  const [sourceFilter, setSourceFilter] = useState('All');
   const [stepFilter, setStepFilter] = useState('All');
   const [dateFilter, setDateFilter] = useState('All');
   const [customYear, setCustomYear] = useState<number>(new Date().getFullYear());
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   // Searchable Dropdowns State
@@ -69,6 +72,7 @@ export default function BookingDetailsView({
     conductedFilter !== 'All' ||
     projectFilter !== 'All' ||
     staffFilter !== 'All' ||
+    sourceFilter !== 'All' ||
     stepFilter !== 'All' ||
     dateFilter !== 'All';
 
@@ -77,9 +81,12 @@ export default function BookingDetailsView({
     setConductedFilter('All');
     setProjectFilter('All');
     setStaffFilter('All');
+    setSourceFilter('All');
     setStepFilter('All');
     setDateFilter('All');
     setCustomYear(new Date().getFullYear());
+    setCustomStartDate('');
+    setCustomEndDate('');
     setProjectSearchQuery('');
     setStaffSearchQuery('');
     setIsProjectDropdownOpen(false);
@@ -231,6 +238,10 @@ export default function BookingDetailsView({
       // Project Match
       const matchesProject = projectFilter === 'All' || lead.projectInterested === projectFilter;
 
+      // Source Match
+      const leadSource = lead.source || 'Direct Booking';
+      const matchesSource = sourceFilter === 'All' || leadSource.toLowerCase() === sourceFilter.toLowerCase();
+
       // Staff Match
       const matchedStaff = allStaff.find(s =>
         (lead.assignedStaffId && s.id === lead.assignedStaffId) ||
@@ -291,13 +302,24 @@ export default function BookingDetailsView({
             matchesDate = d.getFullYear() === now.getFullYear();
           } else if (dateFilter === 'CustomYear') {
             matchesDate = d.getFullYear() === customYear;
+          } else if (dateFilter === 'CustomRange') {
+            if (customStartDate) {
+              const start = new Date(`${customStartDate}T00:00:00`);
+              if (d < start) matchesDate = false;
+            }
+            if (matchesDate && customEndDate) {
+              const end = new Date(`${customEndDate}T23:59:59.999`);
+              if (d > end) matchesDate = false;
+            }
           }
+        } else if (dateFilter === 'CustomRange' && (customStartDate || customEndDate)) {
+          matchesDate = false;
         }
       }
 
-      return matchesSearch && matchesConducted && matchesProject && matchesStaff && matchesStep && matchesDate;
+      return matchesSearch && matchesConducted && matchesProject && matchesStaff && matchesSource && matchesStep && matchesDate;
     });
-  }, [bookedLeads, searchTerm, conductedFilter, projectFilter, staffFilter, stepFilter, dateFilter, customYear, allStaff]);
+  }, [bookedLeads, searchTerm, conductedFilter, projectFilter, staffFilter, sourceFilter, stepFilter, dateFilter, customYear, customStartDate, customEndDate, allStaff]);
 
   // Overall Financial Stats Summary
   const stats = useMemo(() => {
@@ -386,130 +408,20 @@ export default function BookingDetailsView({
   return (
     <div className="space-y-6 font-sans text-slate-800 animate-in fade-in duration-200">
 
-      {/* PAGE HEADER */}
-      <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px] uppercase tracking-wider flex items-center gap-1">
-              <BookOpen className="w-3.5 h-3.5" /> 4-Step Milestone Tracker
-            </span>
-          </div>
-          <h1 className="text-xl font-black text-slate-900 mt-1.5 flex items-center gap-2">
-            Bookings Details & Lifecycle Tracker
-          </h1>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Monitor every booking across: <strong>1. Deal Closed / Booked</strong> → <strong>2. Home Loan Sanction</strong> → <strong>3. Agreement Registration</strong> → <strong>4. Brokerage Received</strong>.
-          </p>
+      {/* MINIMAL PAGE HEADER */}
+      <div className="flex items-center justify-between gap-3 px-1">
+        <div className="flex items-center gap-2">
+          <BookOpen className="w-4 h-4 text-emerald-600" />
+          <h1 className="text-sm font-black text-slate-900">Bookings Details &amp; Lifecycle Tracker</h1>
         </div>
-
-        <div className="flex items-center gap-2.5">
+        {canExportLeads(currentUser) && (
           <button
-            type="button"
-            onClick={() => goBackInCRM()}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 group"
-            title="Go back to last page"
+            onClick={handleExportCSV}
+            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4 text-white transition-transform group-hover:-translate-x-0.5" />
-            <span>Back</span>
+            <Download className="w-3.5 h-3.5" /> Export Bookings CSV
           </button>
-          {canExportLeads(currentUser) && (
-            <button
-              onClick={handleExportCSV}
-              className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-xs rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4" /> Export Bookings CSV
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 4-STEP METRIC CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-
-        {/* Step 1 Card: Deal Closed */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs relative overflow-hidden">
-          <div className="w-1.5 absolute left-0 top-0 bottom-0 bg-emerald-500" />
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-[10px] font-black uppercase text-emerald-600 tracking-wider block">
-                STEP 1 · DEAL CLOSED / BOOKED
-              </span>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {stats.totalBookings} <span className="text-xs font-bold text-slate-400">Bookings</span>
-              </h3>
-              <p className="text-xs text-emerald-700 font-extrabold mt-1">
-                Total Agreement: {formatINRCompact(stats.totalAgreementVal)}
-              </p>
-            </div>
-            <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* Step 2 Card: Home Loan Sanctioned */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs relative overflow-hidden">
-          <div className="w-1.5 absolute left-0 top-0 bottom-0 bg-blue-500" />
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-[10px] font-black uppercase text-blue-600 tracking-wider block">
-                STEP 2 · HOME LOAN SANCTIONED
-              </span>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {stats.loanSanctionedCount} <span className="text-xs font-bold text-slate-400">Loans</span>
-              </h3>
-              <p className="text-xs text-blue-700 font-extrabold mt-1">
-                Sanctioned: {formatINRCompact(stats.totalLoanSanctionedVal)}
-              </p>
-            </div>
-            <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
-              <Landmark className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* Step 3 Card: Agreement Done */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs relative overflow-hidden">
-          <div className="w-1.5 absolute left-0 top-0 bottom-0 bg-teal-500" />
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-[10px] font-black uppercase text-teal-600 tracking-wider block">
-                STEP 3 · AGREEMENT REGISTERED
-              </span>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {stats.registeredCount} <span className="text-xs font-bold text-slate-400">/ {stats.totalBookings}</span>
-              </h3>
-              <p className="text-xs text-teal-700 font-extrabold mt-1">
-                {stats.totalBookings > 0 ? `${Math.round((stats.registeredCount / stats.totalBookings) * 100)}% Registered` : '0%'}
-              </p>
-            </div>
-            <div className="p-3 bg-teal-50 text-teal-600 rounded-2xl">
-              <FileCheck className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* Step 4 Card: Brokerage Received */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs relative overflow-hidden">
-          <div className="w-1.5 absolute left-0 top-0 bottom-0 bg-purple-500" />
-          <div className="flex justify-between items-start">
-            <div>
-              <span className="text-[10px] font-black uppercase text-purple-600 tracking-wider block">
-                STEP 4 · BROKERAGE RECEIVED
-              </span>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {stats.brokerageReceivedCount} <span className="text-xs font-bold text-slate-400">CP Payouts</span>
-              </h3>
-              <p className="text-xs text-purple-700 font-extrabold mt-1">
-                Received: {formatINRCompact(stats.totalBrokerageCollectedVal)}
-              </p>
-            </div>
-            <div className="p-3 bg-purple-50 text-purple-600 rounded-2xl">
-              <DollarSign className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
+        )}
       </div>
 
       {/* FILTER & CONTROL BAR */}
@@ -549,11 +461,10 @@ export default function BookingDetailsView({
             className="w-full sm:w-auto text-xs bg-slate-50 border border-slate-200 text-slate-800 font-extrabold rounded-2xl p-2 focus:outline-none cursor-pointer"
           >
             <option value="All">All 4 Steps ({bookedLeads.length})</option>
-            <option value="step1_booked">Step 1: Deal Closed / Booked</option>
-            <option value="step2_loan_sanctioned">Step 2: Home Loan Sanctioned / Disbursed</option>
-            <option value="step3_agreement_pending">Step 3: Agreement Pending / Drafted</option>
-            <option value="step3_agreement_done">Step 3: Agreement Registered / Signed</option>
-            <option value="step4_brokerage_received">Step 4: Brokerage Received</option>
+            <option value="step1_booked">1. Bookings Done</option>
+            <option value="step2_loan_sanctioned">2. Home Loan Sanctioned</option>
+            <option value="step3_agreement_done">3. Agreement Done</option>
+            <option value="step4_brokerage_received">4. Brokerage Received</option>
             <option value="completed_all">🎉 Fully Completed (All 4 Steps Done)</option>
           </select>
 
@@ -607,7 +518,7 @@ export default function BookingDetailsView({
                   </button>
 
                   <div className="pt-1 space-y-0.5">
-                    {MASTER_PROJECTS_LIST
+                    {getStoredMasterProjects()
                       .filter(p => !projectSearchQuery || p.toLowerCase().includes(projectSearchQuery.toLowerCase()))
                       .map(p => (
                         <button
@@ -625,7 +536,7 @@ export default function BookingDetailsView({
                           {projectFilter === p && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[3]" />}
                         </button>
                       ))}
-                    {MASTER_PROJECTS_LIST.filter(p => !projectSearchQuery || p.toLowerCase().includes(projectSearchQuery.toLowerCase())).length === 0 && (
+                    {getStoredMasterProjects().filter(p => !projectSearchQuery || p.toLowerCase().includes(projectSearchQuery.toLowerCase())).length === 0 && (
                       <p className="p-3 text-[11px] text-slate-400 font-medium text-center">No projects found</p>
                     )}
                   </div>
@@ -719,8 +630,44 @@ export default function BookingDetailsView({
             )}
           </div>
 
+          {/* Source Filter */}
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className={`w-full sm:w-auto text-xs border rounded-2xl p-2 font-extrabold focus:outline-none cursor-pointer shadow-2xs transition-all ${
+              sourceFilter !== 'All'
+                ? 'bg-purple-50 border-purple-400 text-purple-950 ring-2 ring-purple-400/20'
+                : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            <option value="All">🌐 All Sources</option>
+            {Array.from(
+              new Set([
+                '99acres',
+                'Facebook',
+                'Meta Ads',
+                'Instagram',
+                'Google Ads',
+                'Housing.com',
+                'MagicBricks',
+                'Walk-in',
+                'Referral',
+                'Website',
+                'Telecalling',
+                'Channel Partner',
+                'WhatsApp Broadcast',
+                'Bulk Upload',
+                'Direct Booking',
+                ...leads.map(l => (l.source || '').trim()).filter(Boolean),
+                ...bookedLeads.map(l => (l.source || 'Direct Booking').trim()).filter(Boolean)
+              ])
+            ).sort((a, b) => a.localeCompare(b)).map(src => (
+              <option key={src} value={src}>{src}</option>
+            ))}
+          </select>
+
           {/* Booking Date Range Filter */}
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
             <select
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
@@ -734,6 +681,7 @@ export default function BookingDetailsView({
               <option value="Last6Months">⏳ 6 Months</option>
               <option value="ThisYear">📅 This Year ({new Date().getFullYear()})</option>
               <option value="CustomYear">📆 Select Custom Year...</option>
+              <option value="CustomRange">🗓️ Custom Date Range...</option>
             </select>
 
             {dateFilter === 'CustomYear' && (
@@ -746,6 +694,26 @@ export default function BookingDetailsView({
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
+            )}
+
+            {dateFilter === 'CustomRange' && (
+              <div className="flex items-center gap-1.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl px-2.5 py-1 animate-in fade-in duration-150">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  aria-label="Start booking date"
+                  className="text-xs bg-transparent text-slate-900 font-bold focus:outline-none cursor-pointer"
+                />
+                <span className="text-[11px] font-bold text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  aria-label="End booking date"
+                  className="text-xs bg-transparent text-slate-900 font-bold focus:outline-none cursor-pointer"
+                />
+              </div>
             )}
           </div>
 
@@ -943,7 +911,7 @@ export default function BookingDetailsView({
                   <div className={`p-3.5 rounded-2xl border space-y-1 ${lead.bookingApprovalStatus === 'Pending Approval' ? 'bg-amber-50/90 border-amber-300' : 'bg-emerald-50/70 border-emerald-200/90'}`}>
                     <div className="flex justify-between items-center">
                       <span className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${lead.bookingApprovalStatus === 'Pending Approval' ? 'text-amber-900' : 'text-emerald-900'}`}>
-                        <CheckCircle2 className={`w-3.5 h-3.5 ${lead.bookingApprovalStatus === 'Pending Approval' ? 'text-amber-600' : 'text-emerald-600'}`} /> STEP 1 · BOOKED
+                        <CheckCircle2 className={`w-3.5 h-3.5 ${lead.bookingApprovalStatus === 'Pending Approval' ? 'text-amber-600' : 'text-emerald-600'}`} /> 1. BOOKINGS DONE
                       </span>
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${lead.bookingApprovalStatus === 'Pending Approval' ? 'bg-amber-200 text-amber-900 animate-pulse' : 'bg-emerald-200/80 text-emerald-900'}`}>
                         {lead.bookingApprovalStatus === 'Pending Approval' ? 'PENDING ADMIN PERMISSION' : 'CONFIRMED'}
@@ -961,7 +929,7 @@ export default function BookingDetailsView({
                   <div className={`p-3.5 rounded-2xl border space-y-1 ${lead.loanStatus === 'Sanctioned' || lead.loanStatus === 'Disbursed' ? 'bg-blue-50/70 border-blue-200/90' : 'bg-slate-50 border-slate-200'}`}>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
-                        <Landmark className="w-3.5 h-3.5 text-blue-600" /> STEP 2 · HOME LOAN
+                        <Landmark className="w-3.5 h-3.5 text-blue-600" /> 2. HOME LOAN SANCTIONED
                       </span>
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${lead.loanStatus === 'Disbursed' || lead.loanStatus === 'Sanctioned' ? 'bg-blue-200 text-blue-900' : lead.loanStatus === 'Self Funded' ? 'bg-purple-100 text-purple-800' : 'bg-slate-200 text-slate-700'}`}>
                         {lead.loanStatus || 'Self Funded'}
@@ -979,7 +947,7 @@ export default function BookingDetailsView({
                   <div className={`p-3.5 rounded-2xl border space-y-1 ${lead.agreementStatus === 'Registered' || lead.agreementStatus === 'Signed' ? 'bg-teal-50/70 border-teal-200/90' : 'bg-slate-50 border-slate-200'}`}>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
-                        <FileCheck className="w-3.5 h-3.5 text-teal-600" /> STEP 3 · AGREEMENT
+                        <FileCheck className="w-3.5 h-3.5 text-teal-600" /> 3. AGREEMENT DONE
                       </span>
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${lead.agreementStatus === 'Registered' || lead.agreementStatus === 'Signed' ? 'bg-teal-200 text-teal-900' : 'bg-amber-100 text-amber-800'}`}>
                         {lead.agreementStatus || 'Pending'}
@@ -997,7 +965,7 @@ export default function BookingDetailsView({
                   <div className={`p-3.5 rounded-2xl border space-y-1 ${lead.brokerageStatus === 'Fully Received' || lead.brokerageStatus === 'Partially Received' ? 'bg-purple-50/70 border-purple-200/90' : 'bg-slate-50 border-slate-200'}`}>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
-                        <DollarSign className="w-3.5 h-3.5 text-purple-600" /> STEP 4 · BROKERAGE
+                        <DollarSign className="w-3.5 h-3.5 text-purple-600" /> 4. BROKERAGE RECEIVED
                       </span>
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${lead.brokerageStatus === 'Fully Received' ? 'bg-purple-200 text-purple-900' : lead.brokerageStatus === 'Partially Received' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}`}>
                         {lead.brokerageStatus || 'Pending'}
@@ -1030,9 +998,9 @@ export default function BookingDetailsView({
                   <th className="p-4 min-w-[140px]">PROJECT & UNIT</th>
                   <th className="p-4 min-w-[130px]">AGREEMENT VAL</th>
                   <th className="p-4 min-w-[130px]">STATUS / CONDUCTED</th>
-                  <th className="p-4 min-w-[140px]">STEP 2: LOAN SANCTION</th>
-                  <th className="p-4 min-w-[140px]">STEP 3: AGREEMENT REG</th>
-                  <th className="p-4 min-w-[160px]">STEP 4: BROKERAGE</th>
+                  <th className="p-4 min-w-[140px]">2. HOME LOAN SANCTIONED</th>
+                  <th className="p-4 min-w-[140px]">3. AGREEMENT DONE</th>
+                  <th className="p-4 min-w-[160px]">4. BROKERAGE RECEIVED</th>
                   <th className="p-4 text-right min-w-[90px]">ACTION</th>
                 </tr>
               </thead>

@@ -12,8 +12,8 @@ import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictur
 import { updateStoredStaff } from '../../data';
 import { getStoredEmployeeTargets } from '../../services/targetService';
 import { DEFAULT_EMPLOYEE_TARGETS, isAccountStaff } from '../../components/EmployeeTargetsPage';
-import { parseAgreementValue, isSiteVisitCompleted } from '../../leadRouting';
-import { isLeadSiteVisitConducted } from '../../services/crmMetricsService';
+import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../../leadRouting';
+import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
 import { formatINR, formatINRCompact, formatDateOnly } from '../../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages } from '../../services/pipelineStagesService';
 
@@ -106,7 +106,13 @@ export function EmployeeProfilePage({
   const targetCfg = empTargetsMap[keyWithMonth] || empTargetsMap[employee.id] || empTargetsMap[sNameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[employee.id];
 
   const isAccount = isAccountStaff(employee);
-  const targetSales = isAccount ? 0 : (targetCfg?.revenueTarget || targetCfg?.salesTarget || employee.salesTarget || 20000000);
+  const isMDOrManagement =
+    employee.id === 'emp_1' ||
+    sNameLower.includes('sandeep sharma') ||
+    (employee.designation || '').toLowerCase().includes('md') ||
+    employee.role === 'Super Admin';
+  const hasNoIndividualTarget = isAccount || isMDOrManagement;
+  const targetSales = hasNoIndividualTarget ? 0 : (targetCfg?.revenueTarget || targetCfg?.salesTarget || employee.salesTarget || 20000000);
   
   const bookedStaffLeads = staffLeads.filter(l => {
     const st = (l.status || '').toLowerCase();
@@ -117,24 +123,23 @@ export function EmployeeProfilePage({
     return acc + (parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget) || 4500000);
   }, 0);
 
-  const achievedSales = actualBookedTotal > 0 ? actualBookedTotal : (employee.salesAchieved || (bookedStaffLeads.length * 4500000));
+  const achievedSales = actualBookedTotal > 0 ? actualBookedTotal : (hasNoIndividualTarget ? 0 : (employee.salesAchieved || (bookedStaffLeads.length * 4500000)));
 
-  const salesPct = isAccount ? 0 : (targetSales > 0 ? Math.round((achievedSales / targetSales) * 100) : 0);
+  const salesPct = hasNoIndividualTarget ? 0 : (targetSales > 0 ? Math.round((achievedSales / targetSales) * 100) : 0);
 
-  const targetLeadsCount = isAccount ? 0 : (targetCfg?.bookingUnitsTarget || employee.targetLeads || 4);
-  const completedLeadsCount = bookedStaffLeads.length || employee.completedLeads || 0;
-  const leadPct = isAccount ? 0 : (targetLeadsCount > 0 ? Math.round((completedLeadsCount / targetLeadsCount) * 100) : 0);
+  const targetLeadsCount = hasNoIndividualTarget ? 0 : (targetCfg?.bookingUnitsTarget || employee.targetLeads || 4);
+  const completedLeadsCount = bookedStaffLeads.length || (hasNoIndividualTarget ? 0 : (employee.completedLeads || 0));
+  const leadPct = hasNoIndividualTarget ? 0 : (targetLeadsCount > 0 ? Math.round((completedLeadsCount / targetLeadsCount) * 100) : 0);
 
   const employeeTotalVisits = useMemo(() => {
     const sNameLower = (employee.name || '').toLowerCase();
-    const count = leads.filter(l => {
+    return leads.filter(l => {
       const isAssigned = (l.assignedStaffId && l.assignedStaffId === employee.id) ||
                          (l.assignedTo && l.assignedTo.toLowerCase() === sNameLower) ||
                          (l.siteVisitConductedByName && l.siteVisitConductedByName.toLowerCase() === sNameLower);
       if (!isAssigned) return false;
       return isLeadSiteVisitConducted(l) || isSiteVisitCompleted(l);
     }).length;
-    return Math.max(count, employee.siteVisitsCount || 0);
   }, [employee, leads]);
 
   const employeeLast24hFollowups = useMemo(() => {
@@ -418,7 +423,7 @@ export function EmployeeProfilePage({
           <div className="bg-emerald-50/80 p-3.5 rounded-2xl border border-emerald-200/80 space-y-1 shadow-3xs">
             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">{isAccount ? 'Department' : 'Deals Closed'}</span>
             <p className="text-xl font-black text-emerald-700 font-mono">
-              {isAccount ? 'Finance' : staffLeads.filter(l => l.status === 'Booked' || l.status === 'Deal Closed').length}
+              {isAccount ? 'Finance' : staffLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length}
             </p>
             <span className="text-[10px] text-emerald-700 font-semibold block truncate">{isAccount ? 'Accounts & Ledgers' : 'Booked units'}</span>
           </div>
@@ -473,6 +478,11 @@ export function EmployeeProfilePage({
                 <Target className="w-4 h-4 text-[#00AFD1]" /> Monthly Sales & Lead Targets
               </h3>
 
+              {isMDOrManagement ? (
+                <div className="p-4 rounded-xl bg-white border border-dashed border-slate-200 text-xs text-slate-500 font-semibold">
+                  MD &amp; CEO (Management) — No individual site visit or sales targets assigned.
+                </div>
+              ) : (
               <div className="space-y-3 text-xs">
                 <div>
                   <div className="flex justify-between font-bold text-slate-700 mb-1">
@@ -494,6 +504,7 @@ export function EmployeeProfilePage({
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Employee Details Card (5 Cols) */}

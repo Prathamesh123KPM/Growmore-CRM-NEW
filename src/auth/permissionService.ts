@@ -1,6 +1,6 @@
 import { Staff, UserRole } from '../types';
 import { getEmployeeLocation } from '../projectsData';
-import { RAW_STAFF_LIST } from '../data';
+import { RAW_STAFF_LIST, getStoredStaffList } from '../data';
 import { STAFF_BRANCH_MAP } from '../leadRouting';
 
 export const PERMISSION_MODULES = [
@@ -628,7 +628,7 @@ export function extractUserFromRequest(req: any): Staff | null {
 
   if (resolvedUserId) {
     const cleanId = String(resolvedUserId).trim();
-    const matched = (RAW_STAFF_LIST || []).find(
+    const matched = (getStoredStaffList() || RAW_STAFF_LIST || []).find(
       s => s.id === cleanId ||
            s.name.toLowerCase() === cleanId.toLowerCase() ||
            s.email.toLowerCase() === cleanId.toLowerCase()
@@ -786,15 +786,15 @@ export function renderAccessRestrictedHtml(viewName: string, reason: string): st
  * - Telecallers / Sales Executives: Can assign only to themselves (or to members of their own branch team, strictly excluding MD / Super Admin).
  *
  * @param currentUser The staff member attempting to assign or creating a lead.
- * @param allStaff Complete list of staff. Defaults to RAW_STAFF_LIST.
+ * @param allStaff Complete list of staff. Defaults to stored/runtime staff list.
  * @param allowBranchTeam Whether telecallers/sales execs are allowed to assign to branch colleagues (default: true).
  */
 export function getAllowedAssignees(
   currentUser?: Staff | any | null,
-  allStaff: Staff[] = RAW_STAFF_LIST,
+  allStaff?: Staff[],
   allowBranchTeam: boolean = true
 ): Staff[] {
-  const staffPool = (allStaff && allStaff.length > 0) ? allStaff : RAW_STAFF_LIST;
+  const staffPool = (allStaff && allStaff.length > 0) ? allStaff : (getStoredStaffList() || RAW_STAFF_LIST);
   if (!currentUser) return staffPool;
 
   // 1. Super Admin / MD / CEO / Director: Unrestricted assignment to any staff member
@@ -803,7 +803,7 @@ export function getAllowedAssignees(
   }
 
   const userRole = getNormalizedStaffRole(currentUser);
-  const userBranch = (STAFF_BRANCH_MAP[currentUser.id] || currentUser.location || '').toLowerCase();
+  const userBranch = (STAFF_BRANCH_MAP[currentUser.id] || currentUser.branch || currentUser.location || '').toLowerCase();
 
   // Helper to determine if a target staff is an Admin / MD / Director
   const isTargetAdmin = (s: Staff) => {
@@ -815,7 +815,7 @@ export function getAllowedAssignees(
     return staffPool.filter(s => {
       if (s.id === currentUser.id) return true;
       if (isTargetAdmin(s)) return false;
-      const sBranch = (STAFF_BRANCH_MAP[s.id] || s.location || '').toLowerCase();
+      const sBranch = (STAFF_BRANCH_MAP[s.id] || s.branch || s.location || '').toLowerCase();
       return Boolean(userBranch && sBranch && userBranch === sBranch);
     });
   }
@@ -833,7 +833,7 @@ export function getAllowedAssignees(
     if (isTargetAdmin(s)) return false;
 
     // Must be in the exact same branch
-    const sBranch = (STAFF_BRANCH_MAP[s.id] || s.location || '').toLowerCase();
+    const sBranch = (STAFF_BRANCH_MAP[s.id] || s.branch || s.location || '').toLowerCase();
     return Boolean(userBranch && sBranch && userBranch === sBranch);
   });
 }
@@ -845,7 +845,7 @@ export function getAllowedAssignees(
 export function isLeadAssigneeAllowed(
   currentUser?: Staff | any | null,
   targetStaffId?: string,
-  allStaff: Staff[] = RAW_STAFF_LIST
+  allStaff?: Staff[]
 ): { allowed: boolean; reason?: string } {
   if (!currentUser) return { allowed: true };
 
@@ -860,7 +860,7 @@ export function isLeadAssigneeAllowed(
     return { allowed: true };
   }
 
-  const staffPool = (allStaff && allStaff.length > 0) ? allStaff : RAW_STAFF_LIST;
+  const staffPool = (allStaff && allStaff.length > 0) ? allStaff : (getStoredStaffList() || RAW_STAFF_LIST);
   const targetStaff = staffPool.find(s => s.id === cleanTargetId);
 
   // Explicit check: Telecaller or Sales Exec assigning to MD / Super Admin
