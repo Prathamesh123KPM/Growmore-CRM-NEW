@@ -2415,21 +2415,21 @@ export function DuplicateLeadsPage({
                             </div>
                           </td>
 
-                          <td className="py-3 px-4 align-top">
+                          <td className="py-3 px-3 align-top whitespace-nowrap">
                             <div className="space-y-1">
                               <button
                                 type="button"
                                 onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
-                                className="font-black text-slate-900 dark:text-slate-100 hover:text-[#6b52d1] text-left cursor-pointer"
+                                className="font-black text-slate-900 dark:text-slate-100 hover:text-[#6b52d1] text-left cursor-pointer block truncate max-w-[200px]"
                                 title="View complete intake history & timeline"
                               >
                                 {record.name}
                               </button>
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">{record.phone}</span>
+                              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">{record.phone}</span>
                                 <a
                                   href={`tel:${record.phone}`}
-                                  className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors"
+                                  className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors shrink-0"
                                   title={`Call ${record.phone}`}
                                 >
                                   <Phone className="w-3 h-3" />
@@ -2443,32 +2443,32 @@ export function DuplicateLeadsPage({
                                     leadProject: record.project,
                                     leadId: uid,
                                   })}
-                                  className="p-1 rounded-md bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+                                  className="p-1 rounded-md bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer shrink-0"
                                   title="Send WhatsApp"
                                 >
                                   <MessageSquare className="w-3 h-3" />
                                 </button>
                               </div>
-                              <div className="text-[10.5px] text-slate-400">
+                              <div className="text-[10.5px] text-slate-400 whitespace-nowrap">
                                 Submitted: <span className="font-semibold text-slate-600 dark:text-slate-300">{record.date}</span>
                               </div>
                             </div>
                           </td>
 
-                          <td className="py-3 px-4 align-top">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold text-[11px]">
+                          <td className="py-3 px-3 align-top whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold text-[11px] whitespace-nowrap">
                               👤 {record.owner}
                             </span>
                           </td>
 
-                          <td className="py-3 px-4 align-top">
+                          <td className="py-3 px-3 align-top">
                             <div className="space-y-0.5">
-                              <div className="font-bold text-indigo-700 dark:text-indigo-300">{record.project}</div>
-                              <div className="text-[11px] text-slate-500">{record.source}</div>
+                              <div className="font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">{record.project}</div>
+                              <div className="text-[11px] text-slate-500 whitespace-nowrap">{record.source}</div>
                             </div>
                           </td>
 
-                          <td className="py-3 px-4 align-top">
+                          <td className="py-3 px-3 align-top whitespace-nowrap">
                             <select
                               value={currentStage}
                               onChange={(e) => {
@@ -2480,7 +2480,7 @@ export function DuplicateLeadsPage({
                                   handleReengagedStageChange(lead, val);
                                 }
                               }}
-                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2.5 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[165px]"
+                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2.5 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[160px]"
                               title="Update stage to move lead out of Re-engaged Leads"
                             >
                               {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
@@ -2495,8 +2495,8 @@ export function DuplicateLeadsPage({
                             </select>
                           </td>
 
-                          <td className="py-3 px-4 align-top text-right">
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <td className="py-3 px-3 align-top text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5 flex-nowrap">
                               <button
                                 type="button"
                                 onClick={() => openQuickScheduleModal(lead, 'followup')}
@@ -2588,7 +2588,7 @@ export function DuplicateLeadsPage({
                         >
                           {record.name}
                         </button>
-                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">{record.phone}</div>
+                        <div className="text-[11px] text-slate-500 font-mono mt-0.5 whitespace-nowrap">{record.phone}</div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <a href={`tel:${record.phone}`} className="p-2 rounded-lg bg-blue-50 text-blue-600"><Phone className="w-3.5 h-3.5" /></a>
