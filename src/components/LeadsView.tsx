@@ -825,8 +825,8 @@ export default function LeadsView({
     }
   });
 
-  // System Booking Date & Time Filter States (Default: Yesterday & Now Onwards / Upcoming Leads)
-  const [bookingDateFilter, setBookingDateFilter] = useState<string>('YesterdayOnwards');
+  // System Booking Date & Time Filter States (Default: Today's Leads)
+  const [bookingDateFilter, setBookingDateFilter] = useState<string>('Today');
   const [bookingCustomDate, setBookingCustomDate] = useState<string>('');
   const [bookingCustomStartDate, setBookingCustomStartDate] = useState<string>('');
   const [bookingCustomEndDate, setBookingCustomEndDate] = useState<string>('');
@@ -968,7 +968,7 @@ export default function LeadsView({
         if (onClearInitialActiveLead) onClearInitialActiveLead();
         return;
       }
-      if (!isLeadYesterdayOnwards(target)) {
+      if (!isLeadToday(target)) {
         setBookingDateFilter('All');
       }
       setActiveDetailLead(target);
@@ -1379,7 +1379,7 @@ export default function LeadsView({
     if (subStatusFilter !== 'All') count++;
     if (projectFilter !== 'All') count++;
     if (propertySearchQuery) count++;
-    if (bookingDateFilter !== 'All' && bookingDateFilter !== 'YesterdayOnwards') count++;
+    if (bookingDateFilter !== 'All' && bookingDateFilter !== 'Today') count++;
     if (branchFilter !== 'All') count++;
     if (selectedCampaignFilter !== 'All') count++;
     if (selectedSourceFilter !== 'All') count++;
@@ -1395,7 +1395,7 @@ export default function LeadsView({
       subStatusFilter !== 'All' ||
       projectFilter !== 'All' ||
       propertySearchQuery ||
-      (bookingDateFilter !== 'All' && bookingDateFilter !== 'YesterdayOnwards') ||
+      (bookingDateFilter !== 'All' && bookingDateFilter !== 'Today') ||
       bookingCustomDate ||
       bookingCustomStartDate ||
       bookingCustomEndDate ||
@@ -3487,6 +3487,7 @@ export default function LeadsView({
 
   const dateCounts = useMemo(() => {
     let today = 0;
+    let yesterday = 0;
     let previous = 0;
     let last24h = 0;
     let yesterdayOnwards = 0;
@@ -3494,12 +3495,13 @@ export default function LeadsView({
 
     for (const lead of userVisibleLeads) {
       if (isLeadToday(lead)) today++;
+      if (isLeadYesterday(lead)) yesterday++;
       if (isLeadPrevious(lead)) previous++;
       if (isLeadReceivedLast24Hours(lead)) last24h++;
       if (isLeadYesterdayOnwards(lead)) yesterdayOnwards++;
     }
 
-    return { today, previous, last24h, yesterdayOnwards, all };
+    return { today, yesterday, previous, last24h, yesterdayOnwards, all };
   }, [userVisibleLeads]);
 
   const followUpCount = useMemo(() => {
@@ -8923,9 +8925,9 @@ export default function LeadsView({
                 }}
                 className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg px-2.5 py-1 focus:outline-none shrink-0 cursor-pointer"
               >
-                <option value="All">All Dates</option>
-                <option value="YesterdayOnwards">⚡ Yesterday & Today ({dateCounts.yesterdayOnwards})</option>
+                <option value="All">All Dates ({dateCounts.all})</option>
                 <option value="Today">📅 Today ({dateCounts.today})</option>
+                <option value="Yesterday">⏮️ Yesterday ({dateCounts.yesterday})</option>
                 <option value="Previous">⏮️ Previous ({dateCounts.previous})</option>
                 <option value="Last24h">⚡ Last 24 Hours ({dateCounts.last24h})</option>
               </select>
@@ -9019,7 +9021,7 @@ export default function LeadsView({
                   setSelectedSourceFilter(prev => {
                     const is99 = prev.toLowerCase().includes('99') || prev === '99acres';
                     const next = is99 ? 'All' : '99acres';
-                    if (next === '99acres' && bookingDateFilter === 'YesterdayOnwards') {
+                    if (next === '99acres' && (bookingDateFilter === 'YesterdayOnwards' || bookingDateFilter === 'Today')) {
                       setBookingDateFilter('All');
                     }
                     try {
@@ -9379,11 +9381,10 @@ export default function LeadsView({
                     title="Filter leads by enquiry arrival date"
                   >
                     <option value="Today" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📅 Today's Leads</option>
+                    <option value="Yesterday" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⏮️ Yesterday's Leads</option>
                     <option value="Previous" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⏮️ Previous Leads (Prior to Today)</option>
                     <option value="Today24h" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⚡ Last 24 Hours Enquiries</option>
                     <option value="DateRange" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📆 Select Custom Date Range...</option>
-                    <option value="YesterdayOnwards" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⚡ Yesterday & Today (Recent)</option>
-                    <option value="Yesterday" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">⏮️ Yesterday Only</option>
                     <option value="ThisWeek" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">📆 This Week</option>
                     <option value="ThisMonth" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">🗓️ This Month</option>
                     <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">🌐 All Time Historical Leads</option>
@@ -9571,28 +9572,6 @@ export default function LeadsView({
                     Enquiry Date:
                   </span>
 
-                  {/* Yesterday & Today Pill */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBookingDateFilter('YesterdayOnwards');
-                      setIsDateRangePickerOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
-                      bookingDateFilter === 'YesterdayOnwards'
-                        ? 'bg-amber-600 text-white shadow-xs font-black ring-2 ring-amber-300 dark:ring-amber-700'
-                        : 'bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-3xs font-semibold'
-                    }`}
-                    title="Filter leads received yesterday and today (Recent)"
-                  >
-                    <span>⚡ Yesterday & Today</span>
-                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
-                      bookingDateFilter === 'YesterdayOnwards' ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                    }`}>
-                      {dateCounts.yesterdayOnwards}
-                    </span>
-                  </button>
-
                   {/* Today's Leads Pill */}
                   <button
                     type="button"
@@ -9612,6 +9591,28 @@ export default function LeadsView({
                       bookingDateFilter === 'Today' ? 'bg-white/25 text-white' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                     }`}>
                       {dateCounts.today}
+                    </span>
+                  </button>
+
+                  {/* Yesterday's Leads Pill */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookingDateFilter('Yesterday');
+                      setIsDateRangePickerOpen(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
+                      bookingDateFilter === 'Yesterday'
+                        ? 'bg-amber-600 text-white shadow-xs font-black ring-2 ring-amber-300 dark:ring-amber-700'
+                        : 'bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-3xs font-semibold'
+                    }`}
+                    title="Filter leads received yesterday"
+                  >
+                    <span>⏮️ Yesterday's Leads</span>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                      bookingDateFilter === 'Yesterday' ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                    }`}>
+                      {dateCounts.yesterday}
                     </span>
                   </button>
 
@@ -9812,7 +9813,7 @@ export default function LeadsView({
                         : bookingDateFilter === 'Last24h' || bookingDateFilter === 'Today24h'
                         ? 'Showing: Last 24 Hours'
                         : bookingDateFilter === 'Yesterday'
-                        ? 'Showing: Yesterday Only'
+                        ? "Showing: Yesterday's Leads"
                         : bookingDateFilter === 'DateRange' || bookingDateFilter === 'Custom'
                         ? `Showing: Date Range (${bookingCustomStartDate || 'Start'} to ${bookingCustomEndDate || 'End'})`
                         : bookingDateFilter === 'All'
@@ -13673,11 +13674,10 @@ export default function LeadsView({
                     className="w-full bg-white border border-emerald-300 text-emerald-950 font-bold rounded-xl p-2.5 focus:border-emerald-500 focus:outline-none cursor-pointer"
                   >
                     <option value="Today">📅 Today's Leads</option>
+                    <option value="Yesterday">⏮️ Yesterday's Leads</option>
                     <option value="Previous">⏮️ Previous Leads (Prior to Today)</option>
                     <option value="Last24h">⚡ Last 24 Hours Enquiries</option>
                     <option value="DateRange">📆 Select Custom Date Range...</option>
-                    <option value="YesterdayOnwards">⚡ Yesterday & Now Onwards (Recent)</option>
-                    <option value="Yesterday">⏮️ Yesterday Only</option>
                     <option value="ThisWeek">📅 This Week</option>
                     <option value="ThisMonth">📆 This Month</option>
                     <option value="LastMonth">🗓️ Last Month</option>
