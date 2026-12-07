@@ -200,6 +200,87 @@ export function computeReengagedConflicts(realLeads: Lead[]): ReengagedConflictI
   return list;
 }
 
+const INITIAL_UNWORKED_REENGAGED_STAGES = new Set([
+  '',
+  'new lead',
+  'new',
+  'untouched',
+  'enquiry',
+]);
+
+const SCHEDULED_FOLLOWUP_STATUSES = new Set([
+  'pending',
+  'scheduled',
+  'upcoming',
+  'rescheduled',
+  'missed',
+]);
+
+/**
+ * Returns true when a lead should be removed from the active Re-engaged Leads list:
+ * - Any stage has been added or updated beyond the initial unworked stage (`New Lead`)
+ * - Any follow-up is scheduled / active (`nextFollowUpDate`, `lastFollowUp`, or uncancelled followUpHistory entry)
+ * - Any site visit is scheduled or completed (`siteVisitScheduledAt`, `siteVisitDone`, `visitHistory`)
+ */
+export function isLeadExcludedFromReengagedQueue(lead: any): boolean {
+  if (!lead) return true;
+
+  // 1. Any scheduled or completed Site Visit
+  if (lead.siteVisitDone === true) return true;
+  if (lead.siteVisitScheduledAt && String(lead.siteVisitScheduledAt).trim() && lead.siteVisitScheduledAt !== 'undefined') {
+    return true;
+  }
+  if (Array.isArray(lead.visitHistory) && lead.visitHistory.some((v: any) => v && String(v.status || '').toLowerCase().trim() !== 'cancelled')) {
+    return true;
+  }
+
+  // 2. Any active follow-up date or record
+  if (lead.nextFollowUpDate && String(lead.nextFollowUpDate).trim() && lead.nextFollowUpDate !== 'undefined') {
+    return true;
+  }
+  if (lead.lastFollowUp && String((lead.lastFollowUp as any).status || '').toLowerCase().trim() !== 'cancelled') {
+    return true;
+  }
+  if (Array.isArray(lead.followUpHistory)) {
+    const hasFollowupOrVisitEntry = lead.followUpHistory.some((f: any) => {
+      if (!f || f.cancelled) return false;
+      const fSt = String(f.status || '').toLowerCase().trim();
+      if (fSt === 'cancelled') return false;
+      const fType = String(f.type || '').toLowerCase().trim();
+      if (fType === 'site visit') return true;
+      return Boolean(f.nextFollowUpDate || f.scheduledTime || f.targetTimestamp) || SCHEDULED_FOLLOWUP_STATUSES.has(fSt);
+    });
+    if (hasFollowupOrVisitEntry) return true;
+  }
+
+  // 3. Any stage added or updated beyond initial New Lead
+  const st = String(lead.status || lead.stage || '').trim().toLowerCase();
+  if (!INITIAL_UNWORKED_REENGAGED_STAGES.has(st)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Filters conflict groups to keep only active re-engaged leads whose stage has not
+ * been updated and which have no follow-up or site visit scheduled.
+ */
+export function filterReengagedActiveList(conflicts: ReengagedConflictItem[]): ReengagedConflictItem[] {
+  if (!Array.isArray(conflicts)) return [];
+  const active: ReengagedConflictItem[] = [];
+  for (const item of conflicts) {
+    const remainingRecords = (item.records || []).filter(rec => !isLeadExcludedFromReengagedQueue(rec.leadObj || rec));
+    if (remainingRecords.length > 0) {
+      active.push({
+        ...item,
+        records: remainingRecords,
+      });
+    }
+  }
+  return active;
+}
+
 /**
  * Updates existing CRM lead when a re-engaged duplicate arrives (Pointer 8)
  */

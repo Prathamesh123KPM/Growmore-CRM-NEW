@@ -20,16 +20,16 @@ import { exportDataToCSV, canExportLeads } from '../../utils/exportUtils';
 import { getStoredMasterProjects, getProjectLocation, getUserScopedProjects } from '../../projectsData';
 import { buildWhatsAppUrl, openWhatsAppSelection, isLeadWhatsAppContacted } from '../../utils/whatsappUtils';
 import { getStoredRoutingRules, saveStoredRoutingRules, applyAutomaticLeadRouting, applyRuleToLead, isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, isLeadNewEnquiry, isRuleMatchingLead, getUserScopedLeads, isBookedLead, LeadRoutingRule, isAdminStaff, isLeadAssignedToAdmin, isActualBranchHead, isLeadAssignedToUser, getRoutingRuleSortTime, isNeetuOrNitu, syncRuleWithLiveCampaignStatus, syncAllRulesWithLiveCampaigns, isCampaignActiveOnMeta } from '../../leadRouting';
-import { subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncRoutingRuleToFirebase, syncAllRoutingRulesToFirebase, deleteRoutingRuleFromFirebase, deleteAllRoutingRulesFromFirebase, syncCampaignAssignmentsToFirebase, subscribeToFirebaseCampaignAssignments, syncAllLeadsToFirebase } from '../../firebaseSync';
+import { subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncRoutingRuleToFirebase, syncAllRoutingRulesToFirebase, deleteRoutingRuleFromFirebase, deleteAllRoutingRulesFromFirebase, syncCampaignAssignmentsToFirebase, subscribeToFirebaseCampaignAssignments, syncAllLeadsToFirebase, syncLeadToFirebase } from '../../firebaseSync';
 import { getLeadProgressScore, LeadProgressCircle } from '../../utils/progressUtils';
 import { META_CAMPAIGNS_METRICS } from '../../metaAnalytics';
 import { getMetaAccessToken, fetchLiveCampaignsFromMeta, getStoredActiveCampaigns } from '../../services/metaApiService';
 import { OpenTasksPage } from '../tasks/TasksPages';
-import { computeReengagedConflicts } from '../../utils/reengagedUtils';
+import { computeReengagedConflicts, filterReengagedActiveList, isLeadExcludedFromReengagedQueue } from '../../utils/reengagedUtils';
 import { isDateExceeded } from '../../utils/dateUtils';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { sanitizeLeadInsertTimestamps } from '../../utils/metaTimestampUtils';
-import { getStoredPipelineStages, migrateLeadStage } from '../../services/pipelineStagesService';
+import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, PipelineStageConfig } from '../../services/pipelineStagesService';
 import {
   normalizePhone10,
   formatPhoneWithPlus91,
@@ -48,7 +48,9 @@ import {
   getMissedCalls,
   getDuplicateMetrics,
   getUntouchedLeadsMetric,
-  scopeLeadsByRoleAndBranch
+  scopeLeadsByRoleAndBranch,
+  resolveMissedLeadState,
+  completePriorPendingFollowUps
 } from '../../services/crmMetricsService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../../auth/permissionService';
 import { debounceSaveLeads } from '../../utils/crmStorage';
@@ -1373,6 +1375,20 @@ export function DuplicateLeadsPage({
     fieldWinners: Record<string, 'A' | 'B'>;
   } | null>(null);
   const [mergeSuccessToast, setMergeSuccessToast] = React.useState<string>('');
+  const [dismissedRecordIds, setDismissedRecordIds] = React.useState<string[]>([]);
+  const [pipelineStages, setPipelineStages] = React.useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
+  const [quickScheduleTarget, setQuickScheduleTarget] = React.useState<{ lead: Lead; mode: 'followup' | 'visit' } | null>(null);
+  const [quickScheduleDate, setQuickScheduleDate] = React.useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [quickScheduleTime, setQuickScheduleTime] = React.useState<string>('11:00');
+  const [quickScheduleNotes, setQuickScheduleNotes] = React.useState<string>('');
+  const [quickScheduleConfirmation, setQuickScheduleConfirmation] = React.useState<'Confirmed' | 'Tentative'>('Confirmed');
+  const [customStageTargetLead, setCustomStageTargetLead] = React.useState<Lead | null>(null);
+  const [customStageNameInput, setCustomStageNameInput] = React.useState<string>('');
+
+  React.useEffect(() => {
+    const unsub = subscribeToPipelineStages(setPipelineStages);
+    return unsub;
+  }, []);
 
   // Sync URL parameters on mount and on popstate navigation
   React.useEffect(() => {
@@ -1406,9 +1422,13 @@ export function DuplicateLeadsPage({
     return computeReengagedConflicts(realLeads);
   }, [realLeads]);
 
+  const activeConflictsData = React.useMemo(() => {
+    return filterReengagedActiveList(conflictsData);
+  }, [conflictsData]);
+
   // Ensure targeted duplicate lead clicked from table is always represented in conflicts list
   const fullConflictsData = React.useMemo(() => {
-    const list = [...conflictsData];
+    const list = [...activeConflictsData];
     if (filterPhone || filterLeadName || filterLeadId) {
       const normFilterPhone = (filterPhone || '').replace(/\D/g, '').slice(-10);
       const cleanFilterId = (filterLeadId || '').replace('#', '').trim().toLowerCase();
@@ -1463,7 +1483,7 @@ export function DuplicateLeadsPage({
       }
     }
     return list;
-  }, [conflictsData, filterPhone, filterLeadName, filterLeadId, realLeads]);
+  }, [activeConflictsData, filterPhone, filterLeadName, filterLeadId, realLeads]);
 
   // Extract all unique assigned owners and staff members
   const allStaffOptions = React.useMemo(() => {
@@ -1708,6 +1728,256 @@ export function DuplicateLeadsPage({
     });
   }, [fullConflictsData, resolvedIds, selectedAssignedOwnerFilter, filterPhone, filterLeadId, filterLeadName, searchQuery]);
 
+  // Flatten filtered active conflicts into deduplicated list rows for CRM table/list view
+  const activeListRows = React.useMemo(() => {
+    const rows: Array<{
+      conflict: any;
+      fullConflict: any;
+      record: any;
+      lead: Lead;
+      isPrimary: boolean;
+    }> = [];
+    const seenLeadIds = new Set<string>();
+
+    filteredConflicts.forEach(conflict => {
+      const fullConflict = conflictsData.find(c => c.id === conflict.id) || conflict;
+      (conflict.records || []).forEach((rec: any, idx: number) => {
+        const lead: Lead = rec.leadObj || realLeads.find(l => l.id === rec.rawId) || rec;
+        const uid = String(lead.id || rec.rawId || rec.id);
+        if (!uid || seenLeadIds.has(uid) || dismissedRecordIds.includes(uid)) return;
+        if (isLeadExcludedFromReengagedQueue(lead)) return;
+        seenLeadIds.add(uid);
+        rows.push({
+          conflict,
+          fullConflict,
+          record: rec,
+          lead,
+          isPrimary: idx === 0,
+        });
+      });
+    });
+
+    return rows;
+  }, [filteredConflicts, conflictsData, realLeads, dismissedRecordIds]);
+
+  const commitUpdatedLead = (updatedLead: Lead, toastMessage: string) => {
+    const baseLeads = rawLeads.length > 0 ? rawLeads : realLeads;
+    const nextLeads = baseLeads.map(l => (l.id === updatedLead.id ? updatedLead : l));
+    if (onUpdateLeads) {
+      onUpdateLeads(nextLeads);
+    } else {
+      debounceSaveLeads(nextLeads);
+    }
+    syncLeadToFirebase(updatedLead).catch(() => {});
+    setMergeSuccessToast(toastMessage);
+    setTimeout(() => {
+      setMergeSuccessToast(prev => (prev === toastMessage ? '' : prev));
+    }, 4500);
+  };
+
+  const handleReengagedStageChange = (lead: Lead, nextStageRaw: string) => {
+    const nextStage = resolveConfiguredStageName(nextStageRaw, pipelineStages);
+    const nowStr = formatDate(new Date());
+    const cleaned = resolveMissedLeadState(lead, nextStage);
+    const updatedLead: Lead = {
+      ...cleaned,
+      status: nextStage as any,
+      stage: nextStage,
+      changeLogs: [
+        {
+          id: `log_stg_reeng_${Date.now()}`,
+          timestamp: nowStr,
+          user: currentUser?.name || 'CRM Admin',
+          role: currentUser?.role || 'Executive',
+          action: 'Stage Updated',
+          details: `Stage updated from "${lead.status || 'New Lead'}" to "${nextStage}" on Re-engaged Leads.`
+        },
+        ...(cleaned.changeLogs || [])
+      ]
+    };
+
+    if (nextStage.toLowerCase() === 'new lead') {
+      commitUpdatedLead(updatedLead, `Updated stage for ${lead.name} to "${nextStage}".`);
+    } else {
+      commitUpdatedLead(updatedLead, `✅ Updated "${lead.name}" to "${nextStage}" — removed from Re-engaged Leads.`);
+    }
+  };
+
+  const handleCreateCustomStageAndAssign = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customStageTargetLead) return;
+    const trimmed = customStageNameInput.trim();
+    if (!trimmed) return;
+
+    const existingMatch = pipelineStages.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
+    if (!existingMatch) {
+      const nextStages: PipelineStageConfig[] = [
+        ...pipelineStages,
+        {
+          id: `stage_${Date.now()}`,
+          name: trimmed,
+          color: '#6b52d1',
+          position: pipelineStages.length + 1
+        }
+      ];
+      saveStoredPipelineStages(nextStages);
+      setPipelineStages(nextStages);
+    }
+
+    const target = customStageTargetLead;
+    setCustomStageTargetLead(null);
+    setCustomStageNameInput('');
+    handleReengagedStageChange(target, existingMatch ? existingMatch.name : trimmed);
+  };
+
+  const openQuickScheduleModal = (lead: Lead, mode: 'followup' | 'visit') => {
+    const today = new Date().toISOString().split('T')[0];
+    setQuickScheduleTarget({ lead, mode });
+    setQuickScheduleDate(today);
+    setQuickScheduleTime('11:00');
+    setQuickScheduleNotes(mode === 'visit' ? 'Scheduled Site Visit' : '');
+    setQuickScheduleConfirmation('Confirmed');
+  };
+
+  const handleSaveQuickSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickScheduleTarget) return;
+    const { lead, mode } = quickScheduleTarget;
+    if (mode === 'followup' && !quickScheduleNotes.trim()) {
+      alert('Please enter brief follow-up notes before scheduling.');
+      return;
+    }
+
+    const nowFormatted = formatDate(new Date());
+    let scheduledDateTimeStr = nowFormatted;
+    let targetTs = Date.now();
+    if (quickScheduleDate) {
+      try {
+        const d = new Date(`${quickScheduleDate}T${quickScheduleTime || '11:00'}`);
+        scheduledDateTimeStr = formatDate(d);
+        targetTs = d.getTime();
+      } catch (err) {
+        scheduledDateTimeStr = `${quickScheduleDate} ${quickScheduleTime || '11:00'}`;
+      }
+    }
+
+    const isVisit = mode === 'visit';
+    const nextStage = resolveConfiguredStageName(isVisit ? 'Visit Scheduled' : 'Follow-up', pipelineStages);
+    const execName = currentUser?.name || lead.assignedTo || 'Executive';
+
+    const newEntry: any = {
+      id: `${isVisit ? 'sv' : 'fup'}_${Date.now()}`,
+      type: isVisit ? 'Site Visit' : 'Call',
+      date: nowFormatted,
+      notes: quickScheduleNotes.trim() || (isVisit ? 'Scheduled Site Visit' : 'Scheduled Follow-up'),
+      nextFollowUpDate: scheduledDateTimeStr,
+      user: execName,
+      assignedTo: execName,
+      initiatedBy: execName,
+      activityOwner: execName,
+      conductedBy: execName,
+      ...(isVisit ? { siteVisitConfirmation: quickScheduleConfirmation } : {}),
+      status: 'Scheduled',
+      targetTimestamp: targetTs,
+    };
+
+    const cleanedHistory = completePriorPendingFollowUps(lead.followUpHistory, {
+      isSiteVisitCategory: isVisit,
+      completedAt: nowFormatted,
+    });
+
+    const updatedLead: Lead = {
+      ...lead,
+      status: nextStage as any,
+      stage: nextStage,
+      nextFollowUpDate: scheduledDateTimeStr,
+      ...(isVisit ? {
+        siteVisitScheduledAt: scheduledDateTimeStr,
+        visitHistory: [
+          {
+            date: scheduledDateTimeStr,
+            scheduledTime: quickScheduleTime || '11:00',
+            propertyName: lead.projectInterested || lead.project || 'Site Visit',
+            status: 'Scheduled',
+            feedback: newEntry.notes,
+          },
+          ...(lead.visitHistory || [])
+        ]
+      } : {
+        lastFollowUp: newEntry
+      }),
+      followUpHistory: [newEntry, ...cleanedHistory],
+      changeLogs: [
+        {
+          id: `log_sch_${Date.now()}`,
+          timestamp: nowFormatted,
+          user: execName,
+          role: currentUser?.role || 'Executive',
+          action: isVisit ? 'Site Visit Scheduled' : 'Followup Scheduled',
+          details: `${isVisit ? 'Site Visit' : 'Follow-up'} scheduled for ${scheduledDateTimeStr} by ${execName}. Notes: "${newEntry.notes}"`
+        },
+        ...(lead.changeLogs || [])
+      ]
+    };
+
+    try {
+      const cleanId = String(lead.id || '').replace('#', '').trim();
+      if (isVisit) {
+        const saved = localStorage.getItem('growmore_site_visit_records_v1');
+        const map = saved ? JSON.parse(saved) : {};
+        const rec = {
+          leadId: lead.id,
+          leadName: lead.name,
+          phone: lead.phone,
+          propertyName: lead.projectInterested || lead.project || 'General',
+          scheduledOn: scheduledDateTimeStr,
+          date: scheduledDateTimeStr,
+          status: 'Scheduled',
+          conductedBy: execName,
+          initiatedBy: execName,
+          notes: newEntry.notes,
+        };
+        if (cleanId) map[cleanId] = rec;
+        if (lead.id) map[lead.id] = rec;
+        if (lead.phone) map[lead.phone] = rec;
+        localStorage.setItem('growmore_site_visit_records_v1', JSON.stringify(map));
+      } else {
+        const saved = localStorage.getItem('growmore_followup_records_v1');
+        const map = saved ? JSON.parse(saved) : {};
+        const rec = {
+          leadId: lead.id,
+          leadName: lead.name,
+          name: lead.name,
+          phone: lead.phone,
+          employee: execName,
+          initiatedBy: execName,
+          activityOwner: execName,
+          conductedBy: execName,
+          status: 'Pending',
+          date: scheduledDateTimeStr,
+          scheduledOn: nowFormatted,
+          dueOn: scheduledDateTimeStr,
+          time: quickScheduleTime || '11:00',
+          type: 'Call',
+          project: lead.projectInterested || lead.project || 'General Inquiry',
+          notes: newEntry.notes,
+        };
+        if (cleanId) map[cleanId] = rec;
+        if (lead.id) map[lead.id] = rec;
+        if (lead.phone) map[lead.phone] = rec;
+        localStorage.setItem('growmore_followup_records_v1', JSON.stringify(map));
+      }
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('leads_updated'));
+    } catch (err) {}
+
+    setQuickScheduleTarget(null);
+    commitUpdatedLead(
+      updatedLead,
+      `✅ ${isVisit ? 'Site Visit' : 'Follow-up'} scheduled for "${lead.name}" (${scheduledDateTimeStr}) — removed from Re-engaged Leads.`
+    );
+  };
+
   // Build complete chronological intake and activity history timeline
   const activeTimeline = React.useMemo(() => {
     if (!selectedLeadForHistory) return [];
@@ -1909,9 +2179,16 @@ export function DuplicateLeadsPage({
   return (
     <div className="space-y-4 animate-in fade-in duration-200 font-sans">
       {/* Minimal page title */}
-      <div className="flex items-center gap-2 pt-1">
-        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Re-engaged Leads</span>
-        <span className="text-[10px] font-black text-rose-600 dark:text-rose-400">{conflictsData.length} Conflicts</span>
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Re-engaged Leads</span>
+          <span className="text-[10px] font-black text-rose-600 dark:text-rose-400">
+            {activeListRows.length} Active Leads ({activeConflictsData.length} Groups)
+          </span>
+        </div>
+        <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+          Updating stage or setting a Site Visit / Follow-up removes the lead from this queue
+        </span>
       </div>
 
       {/* Targeted / Filtered Duplicate Banner */}
@@ -1960,7 +2237,7 @@ export function DuplicateLeadsPage({
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           {/* Active Conflicts Badge */}
           <span className="px-3.5 py-1.5 rounded-xl font-extrabold bg-[#6b52d1] text-white shadow-2xs">
-            Conflicts ({filteredConflicts.length})
+            Re-engaged ({activeListRows.length})
           </span>
 
           {/* Search Box */}
@@ -2045,201 +2322,345 @@ export function DuplicateLeadsPage({
         </div>
       )}
 
-      {/* Duplicate Conflict Cases List displaying ALL assigned lead records */}
+      {/* Re-engaged Leads Clean List View */}
       <div className="space-y-4">
-        {filteredConflicts.length === 0 ? (
-          <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
-            <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center mx-auto text-xl">
-              🔍
+        {activeListRows.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 p-12 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-3">
+            <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto text-xl">
+              ✅
             </div>
-            <h4 className="text-base font-black text-slate-900">No Matching Duplicate Records Found</h4>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              No duplicate lead cases match your active filters. Try searching with a different phone number, customer name, or clear filters.
+            <h4 className="text-base font-black text-slate-900 dark:text-slate-100">No Active Re-engaged Leads</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              {(filterPhone || filterLeadName || filterLeadId || searchQuery || selectedAssignedOwnerFilter !== 'All')
+                ? 'No unworked re-engaged leads match your active filters.'
+                : 'All duplicate or re-engaged leads have had a stage updated, follow-up/site visit scheduled, or been merged.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setFilterPhone('');
-                setFilterLeadName('');
-                setFilterLeadId('');
-                setSearchQuery('');
-                setSelectedAssignedOwnerFilter('All');
-                window.history.pushState({}, '', '?view=leads/duplicate');
-              }}
-              className="px-4 py-2 bg-slate-900 text-white font-bold text-xs rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              Reset Filters & Show All
-            </button>
+            {(filterPhone || filterLeadName || filterLeadId || searchQuery || selectedAssignedOwnerFilter !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterPhone('');
+                  setFilterLeadName('');
+                  setFilterLeadId('');
+                  setSearchQuery('');
+                  setSelectedAssignedOwnerFilter('All');
+                  window.history.pushState({}, '', '?view=leads/duplicate');
+                }}
+                className="px-4 py-2 bg-slate-900 text-white font-bold text-xs rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Reset Filters & Show All
+              </button>
+            )}
           </div>
         ) : (
-          filteredConflicts.map((item) => {
-            const isTargetMatch = Boolean(
-              (filterPhone && (item.phoneKey.includes(filterPhone.replace(/\D/g, '').slice(-10)) || item.records.some(r => (r.phone || '').includes(filterPhone)))) ||
-              (filterLeadId && item.records.some(r => r.id.toLowerCase().includes(filterLeadId.toLowerCase()) || r.rawId.toLowerCase().includes(filterLeadId.toLowerCase()))) ||
-              (filterLeadName && item.records.some(r => r.name.toLowerCase().includes(filterLeadName.toLowerCase())))
-            );
-
-            return (
-              <div
-                key={item.id}
-                className={`bg-white p-5 rounded-2xl border shadow-xs space-y-4 font-sans transition-all ${
-                  isTargetMatch ? 'border-amber-400 ring-2 ring-amber-400/60 shadow-lg bg-amber-50/10' : 'border-slate-200'
-                }`}
-              >
-                {/* Case Header with Assigned Executives Badge */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider ${item.matchVariant === 'rose' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                        item.matchVariant === 'amber' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                          'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                      }`}>
-                      {item.matchType}
-                    </span>
-                    <span className="text-xs font-extrabold text-slate-900">{item.id}</span>
-                    <span className="text-slate-300">|</span>
-                    <span className="text-xs text-slate-500 font-medium">{item.reason}</span>
-                    {isTargetMatch && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white flex items-center gap-1 shadow-2xs animate-pulse">
-                        <Sparkles className="w-3 h-3" /> Selected Customer Match
-                      </span>
-                    )}
-                  </div>
-
-                  {/* All Assigned Executives Badge for this Conflict Group */}
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-1">
-                      👥 ASSIGNED OWNERS:
-                    </span>
-                    {(item.assignedOwners || []).map((ownerName: string) => (
-                      <span key={ownerName} className="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-800 border border-purple-200 font-extrabold text-[10.5px]">
-                        👤 {ownerName}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Grid of ALL Duplicate Candidate Submissions & Primary Records - CLICKABLE TO OPEN HISTORY */}
-                <div className={`grid grid-cols-1 md:grid-cols-${Math.min(item.records.length, 3)} gap-4`}>
-                  {item.records.map((rec: any, idx: number) => {
-                    const isPrimary = idx === 0;
-                    return (
-                      <div
-                        key={rec.id}
-                        onClick={() => setSelectedLeadForHistory({ record: rec, lead: rec.leadObj || rec, isPrimary })}
-                        className={`p-4 rounded-xl border space-y-2.5 cursor-pointer transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5 hover:ring-2 hover:ring-[#00AFD1]/50 group relative ${isPrimary
-                            ? 'bg-slate-50/90 border-slate-200 hover:bg-white hover:border-[#00AFD1]'
-                            : 'bg-amber-50/40 border-amber-200/80 hover:bg-white hover:border-amber-400'
+          <>
+            {/* Desktop Table / List View */}
+            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10.5px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                      <th className="py-3 px-4">Lead ID / Group</th>
+                      <th className="py-3 px-4">Customer & Contact</th>
+                      <th className="py-3 px-4">Assigned To</th>
+                      <th className="py-3 px-4">Project & Source</th>
+                      <th className="py-3 px-4">Stage (Update to Clear)</th>
+                      <th className="py-3 px-4 text-right">Follow-up / Site Visit / Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activeListRows.map(({ conflict, fullConflict, record, lead, isPrimary }) => {
+                      const uid = String(lead.id || record.rawId || record.id);
+                      const isTargetMatch = Boolean(
+                        (filterPhone && (conflict.phoneKey.includes(filterPhone.replace(/\D/g, '').slice(-10)) || (record.phone || '').includes(filterPhone))) ||
+                        (filterLeadId && (record.id.toLowerCase().includes(filterLeadId.toLowerCase()) || record.rawId.toLowerCase().includes(filterLeadId.toLowerCase()))) ||
+                        (filterLeadName && record.name.toLowerCase().includes(filterLeadName.toLowerCase()))
+                      );
+                      const currentStage = lead.status || record.stage || 'New Lead';
+                      return (
+                        <tr
+                          key={uid}
+                          className={`transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/40 ${
+                            isTargetMatch ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''
                           }`}
-                        title="Click to view complete lead details, first arrival date & assignment history"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className={`text-[10px] font-extrabold uppercase tracking-wider ${isPrimary ? 'text-slate-500' : 'text-amber-700'}`}>
-                            {isPrimary ? 'PRIMARY RECORD' : `DUPLICATE ENTRY #${idx + 1}`}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-xs text-[#00AFD1]">{rec.id}</span>
-                            <span className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-extrabold text-[#6b52d1] bg-purple-50 px-1.5 py-0.5 rounded flex items-center gap-0.5">
-                              Open <ChevronRight className="w-3 h-3" />
+                        >
+                          <td className="py-3 px-4 align-top whitespace-nowrap">
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-black text-xs text-[#00AFD1] bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 rounded-md">
+                                  {record.id}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                  isPrimary
+                                    ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                }`}>
+                                  {isPrimary ? 'Primary' : 'Duplicate'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                                  conflict.matchVariant === 'rose'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : conflict.matchVariant === 'amber'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                }`}>
+                                  {conflict.id}
+                                </span>
+                                <span className="text-[10px] text-slate-400 truncate max-w-[130px]" title={conflict.reason}>
+                                  {conflict.matchType}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-4 align-top">
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
+                                className="font-black text-slate-900 dark:text-slate-100 hover:text-[#6b52d1] text-left cursor-pointer"
+                                title="View complete intake history & timeline"
+                              >
+                                {record.name}
+                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">{record.phone}</span>
+                                <a
+                                  href={`tel:${record.phone}`}
+                                  className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors"
+                                  title={`Call ${record.phone}`}
+                                >
+                                  <Phone className="w-3 h-3" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => openWhatsAppSelection({
+                                    phone: record.phone,
+                                    leadName: record.name,
+                                    staffOrLocation: currentUser,
+                                    leadProject: record.project,
+                                    leadId: uid,
+                                  })}
+                                  className="p-1 rounded-md bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+                                  title="Send WhatsApp"
+                                >
+                                  <MessageSquare className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <div className="text-[10.5px] text-slate-400">
+                                Submitted: <span className="font-semibold text-slate-600 dark:text-slate-300">{record.date}</span>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-4 align-top">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold text-[11px]">
+                              👤 {record.owner}
                             </span>
-                          </div>
-                        </div>
+                          </td>
 
-                        <div>
-                          <h4 className="text-sm font-black text-slate-900 group-hover:text-indigo-950 flex items-center justify-between">
-                            <span>{rec.name}</span>
-                            <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#00AFD1] transition-colors" />
-                          </h4>
-                          <p className="text-[10.5px] font-extrabold text-purple-700 mt-0.5">
-                            Assigned To: <strong className="text-slate-900">{rec.owner}</strong>
-                          </p>
-                        </div>
+                          <td className="py-3 px-4 align-top">
+                            <div className="space-y-0.5">
+                              <div className="font-bold text-indigo-700 dark:text-indigo-300">{record.project}</div>
+                              <div className="text-[11px] text-slate-500">{record.source}</div>
+                            </div>
+                          </td>
 
-                        <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 font-medium pt-2 border-t border-slate-200/60">
-                          <p><span className="text-slate-400 block text-[10px] font-bold">PHONE</span> <strong className="text-slate-800 font-mono text-[11px]">{rec.phone}</strong></p>
-                          <p><span className="text-slate-400 block text-[10px] font-bold">EMAIL</span> <strong className="text-slate-800 truncate block text-[11px]">{rec.email}</strong></p>
-                          <p><span className="text-slate-400 block text-[10px] font-bold">PROJECT</span> <strong className="text-indigo-700 text-[11px]">{rec.project}</strong></p>
-                          <p><span className="text-slate-400 block text-[10px] font-bold">SOURCE</span> <strong className="text-slate-800 text-[11px]">{rec.source}</strong></p>
-                          <p><span className="text-slate-400 block text-[10px] font-bold">STAGE</span> <strong className="text-emerald-700 text-[11px]">{rec.stage}</strong></p>
-                          <p><span className="text-slate-400 block text-[10px] font-bold">SUBMITTED DATE</span> <strong className="text-slate-800 text-[11px]">{rec.date}</strong></p>
-                        </div>
+                          <td className="py-3 px-4 align-top">
+                            <select
+                              value={currentStage}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === '__custom_stage__') {
+                                  setCustomStageTargetLead(lead);
+                                  setCustomStageNameInput('');
+                                } else {
+                                  handleReengagedStageChange(lead, val);
+                                }
+                              }}
+                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2.5 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[165px]"
+                              title="Update stage to move lead out of Re-engaged Leads"
+                            >
+                              {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                                <option value={currentStage}>{currentStage}</option>
+                              )}
+                              {pipelineStages.map(st => (
+                                <option key={st.id} value={st.name}>
+                                  {st.name}
+                                </option>
+                              ))}
+                              <option value="__custom_stage__">+ Add Custom Stage...</option>
+                            </select>
+                          </td>
 
-                        {/* Interactive Click Bar with Prompt */}
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 text-[11px] font-bold text-[#6b52d1] group-hover:text-indigo-700">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-indigo-500" />
-                            <span>View intake history & timeline</span>
-                          </span>
-                          <span className="font-extrabold text-[#00AFD1] flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                            <span>Details</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Resolution Action Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                  <div className="flex items-center gap-2">
-                    {item.records.map((rec: any) => (
-                      <button
-                        key={rec.id}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenInFullLeads(rec.rawId || rec.id);
-                        }}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 hover:border-indigo-300 bg-slate-50 hover:bg-indigo-50/50 text-[10.5px] font-bold text-slate-700 hover:text-indigo-700 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                        title={`Open Lead ${rec.id} in All Leads table`}
-                      >
-                        <ExternalLink className="w-3 h-3 text-slate-400" />
-                        <span>Open {rec.id} in Leads</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenMergePair(item)}
-                      className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 hover:scale-105 active:scale-95"
-                      title="Merge duplicate records into a single consolidated master lead"
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Merge Records</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const recA = item.records[0];
-                        const recB = item.records[1] || item.records[0];
-                        window.history.pushState({}, '', `?view=leads/merge&leadA=${encodeURIComponent(recA.rawId || recA.id)}&leadB=${encodeURIComponent(recB.rawId || recB.id)}&phone=${encodeURIComponent(item.phoneKey)}`);
-                        window.dispatchEvent(new Event('popstate'));
-                      }}
-                      className="px-3 py-2 bg-purple-50 hover:bg-purple-100 text-[#6b52d1] font-bold text-xs rounded-xl border border-purple-200 transition-colors cursor-pointer flex items-center gap-1"
-                      title="Open in Granular Field-by-Field Fusion Studio"
-                    >
-                      <Sliders className="w-3 h-3" />
-                      <span>Field Fusion</span>
-                    </button>
-                    <button
-                      onClick={() => handleResolve(item.id)}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
-                    >
-                      Keep Separate
-                    </button>
-                    <button
-                      onClick={() => handleResolve(item.id)}
-                      className="px-2.5 py-2 text-slate-400 hover:text-slate-600 font-bold text-xs cursor-pointer"
-                    >
-                      Ignore
-                    </button>
-                  </div>
-                </div>
+                          <td className="py-3 px-4 align-top text-right">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openQuickScheduleModal(lead, 'followup')}
+                                className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                title="Set Follow-up (removes lead from Re-engaged Leads)"
+                              >
+                                <Clock className="w-3 h-3" />
+                                <span>Follow-up</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openQuickScheduleModal(lead, 'visit')}
+                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                title="Set Site Visit (removes lead from Re-engaged Leads)"
+                              >
+                                <MapPin className="w-3 h-3" />
+                                <span>Site Visit</span>
+                              </button>
+                              {(fullConflict.records?.length || 0) >= 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenMergePair(fullConflict)}
+                                  className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  title="Merge duplicate pair into master record"
+                                >
+                                  <Layers className="w-3 h-3" />
+                                  <span>Merge</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
+                                className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                                title="View intake history & details"
+                              >
+                                Details
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenInFullLeads(record.rawId || record.id)}
+                                className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors cursor-pointer"
+                                title={`Open ${record.id} in All Leads`}
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDismissedRecordIds(prev => [...prev, uid])}
+                                className="px-2 py-1.5 text-slate-400 hover:text-rose-600 font-bold text-[11px] cursor-pointer"
+                                title="Dismiss from current list"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            );
-          })
+            </div>
+
+            {/* Mobile Responsive List Cards */}
+            <div className="md:hidden space-y-2.5">
+              {activeListRows.map(({ conflict, fullConflict, record, lead, isPrimary }) => {
+                const uid = String(lead.id || record.rawId || record.id);
+                const currentStage = lead.status || record.stage || 'New Lead';
+                return (
+                  <div
+                    key={`mob_${uid}`}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="font-mono font-black text-[11px] text-[#00AFD1] bg-cyan-50 px-1.5 py-0.5 rounded">{record.id}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {conflict.id}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${isPrimary ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-800'}`}>
+                            {isPrimary ? 'Primary' : 'Dup'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLeadForHistory({ record, lead, isPrimary })}
+                          className="font-black text-sm text-slate-900 dark:text-slate-100 text-left"
+                        >
+                          {record.name}
+                        </button>
+                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">{record.phone}</div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <a href={`tel:${record.phone}`} className="p-2 rounded-lg bg-blue-50 text-blue-600"><Phone className="w-3.5 h-3.5" /></a>
+                        <button
+                          type="button"
+                          onClick={() => openWhatsAppSelection({ phone: record.phone, leadName: record.name, staffOrLocation: currentUser, leadProject: record.project, leadId: uid })}
+                          className="p-2 rounded-lg bg-emerald-50 text-emerald-600"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1.5 border-t border-slate-100">
+                      <span>Project: <strong className="text-indigo-700">{record.project}</strong></span>
+                      <span>Owner: <strong className="text-purple-700">{record.owner}</strong></span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 pt-1">
+                      <select
+                        value={currentStage}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom_stage__') {
+                            setCustomStageTargetLead(lead);
+                            setCustomStageNameInput('');
+                          } else {
+                            handleReengagedStageChange(lead, val);
+                          }
+                        }}
+                        className="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-xl px-3 py-2 text-xs"
+                      >
+                        {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                          <option value={currentStage}>{currentStage}</option>
+                        )}
+                        {pipelineStages.map(st => (
+                          <option key={st.id} value={st.name}>{st.name}</option>
+                        ))}
+                        <option value="__custom_stage__">+ Add Custom Stage...</option>
+                      </select>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openQuickScheduleModal(lead, 'followup')}
+                          className="flex-1 px-2.5 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1"
+                        >
+                          <Clock className="w-3.5 h-3.5" /> Follow-up
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickScheduleModal(lead, 'visit')}
+                          className="flex-1 px-2.5 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1"
+                        >
+                          <MapPin className="w-3.5 h-3.5" /> Site Visit
+                        </button>
+                        {(fullConflict.records?.length || 0) >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMergePair(fullConflict)}
+                            className="px-3 py-2 bg-teal-600 text-white rounded-xl text-[11px] font-extrabold flex items-center gap-1"
+                          >
+                            <Layers className="w-3.5 h-3.5" /> Merge
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
@@ -2814,6 +3235,144 @@ export function DuplicateLeadsPage({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Quick Follow-up / Site Visit Schedule Modal from Re-engaged List */}
+      {quickScheduleTarget && (
+        <div className="fixed inset-0 z-[9999] bg-slate-900/55 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveQuickSchedule}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-md max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <h4 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                {quickScheduleTarget.mode === 'visit' ? <MapPin className="w-4 h-4 text-emerald-600" /> : <Clock className="w-4 h-4 text-indigo-600" />}
+                <span>{quickScheduleTarget.mode === 'visit' ? 'Schedule Site Visit' : 'Schedule Follow-up'}</span>
+              </h4>
+              <button type="button" onClick={() => setQuickScheduleTarget(null)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <p className="font-black text-slate-900 dark:text-slate-100">{quickScheduleTarget.lead.name}</p>
+                <p className="text-[11px] text-slate-500 font-mono">{quickScheduleTarget.lead.phone}</p>
+                <p className="text-[10.5px] text-indigo-600 font-semibold mt-1">
+                  Setting this will automatically remove the lead from Re-engaged Leads.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={quickScheduleDate}
+                    onChange={(e) => setQuickScheduleDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#6b52d1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={quickScheduleTime}
+                    onChange={(e) => setQuickScheduleTime(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#6b52d1]"
+                  />
+                </div>
+              </div>
+
+              {quickScheduleTarget.mode === 'visit' && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Confirmation Status</label>
+                  <select
+                    value={quickScheduleConfirmation}
+                    onChange={(e) => setQuickScheduleConfirmation(e.target.value as 'Confirmed' | 'Tentative')}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800"
+                  >
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Tentative">Tentative</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Notes {quickScheduleTarget.mode === 'followup' ? '*' : ''}
+                </label>
+                <textarea
+                  rows={2}
+                  value={quickScheduleNotes}
+                  onChange={(e) => setQuickScheduleNotes(e.target.value)}
+                  placeholder="Enter follow-up or site visit notes..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 focus:outline-none focus:border-[#6b52d1] resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 shrink-0 bg-white dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setQuickScheduleTarget(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={`px-4 py-2 text-white font-extrabold rounded-xl cursor-pointer flex items-center gap-1.5 ${
+                  quickScheduleTarget.mode === 'visit' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-[#6b52d1] hover:bg-[#583fc0]'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{quickScheduleTarget.mode === 'visit' ? 'Save Site Visit' : 'Save Follow-up'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add Custom Stage Modal from Re-engaged List */}
+      {customStageTargetLead && (
+        <div className="fixed inset-0 z-[9999] bg-slate-900/55 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateCustomStageAndAssign}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h4 className="text-sm font-black text-slate-900 dark:text-slate-100">Add & Assign Pipeline Stage</h4>
+              <button type="button" onClick={() => setCustomStageTargetLead(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                New Stage Name for {customStageTargetLead.name} *
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={customStageNameInput}
+                onChange={(e) => setCustomStageNameInput(e.target.value)}
+                placeholder="e.g. Interested, Callback Scheduled..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#6b52d1]"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setCustomStageTargetLead(null)} className="px-3.5 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 bg-[#6b52d1] hover:bg-[#583fc0] text-white font-extrabold rounded-xl cursor-pointer">
+                Add & Apply Stage
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

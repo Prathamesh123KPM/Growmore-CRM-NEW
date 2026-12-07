@@ -24,6 +24,7 @@ import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue } from '../../utils/formatUtils';
+import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
   getNewEnquiries24h,
   getMissedFollowups,
@@ -1106,7 +1107,7 @@ export function DashboardPage({
     });
   }, [userLeads, currentUser, isAdmin, effectiveBranch, branchTargetsMap]);
 
-  const reengagedConflictsCount = sharedMetrics.duplicates.conflictCasesCount;
+  const reengagedConflictsCount = filterReengagedActiveList(sharedMetrics.duplicates.conflicts).length;
   const scheduledSiteVisitsCount = sharedMetrics.siteVisits.scheduledCount;
   const noFutureActivityCount = sharedMetrics.noFutureActivity.count;
   const activeNewCount = sharedMetrics.newEnquiries.count;

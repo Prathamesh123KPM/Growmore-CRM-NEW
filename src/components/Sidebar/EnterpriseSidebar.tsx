@@ -14,6 +14,7 @@ import {
 } from '../../services/crmMetricsService';
 import SidebarItem, { isMenuItemActive } from './SidebarItem';
 import SidebarFooter from './SidebarFooter';
+import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
   Building2,
   PanelLeftClose,
@@ -391,7 +392,7 @@ export default function EnterpriseSidebar({
         };
       }
       if (item.id === 'duplicate_leads') {
-        const dupCount = getDuplicatesMetric(scopedUserLeads).conflictCasesCount;
+        const dupCount = filterReengagedActiveList(getDuplicatesMetric(scopedUserLeads).conflicts).length;
         return {
           ...item,
           badge: dupCount > 0 ? { text: `${dupCount}`, variant: 'amber' as const } : undefined
