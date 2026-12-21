@@ -1,5 +1,7 @@
 import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from '../components/BranchesView';
 import { Staff } from '../types';
+import { getStoredStaffList, updateStoredStaff } from '../data';
+import { isStaffDeleted } from '../utils/deletedRecords';
 
 function shouldSkipCloudTargetSync(): boolean {
   return Boolean((globalThis as any).__DISABLE_CLOUD_SYNC__);
@@ -287,12 +289,81 @@ export function getStoredEmployeeTargets(): Record<string, any> {
 
 let lastLocalEmployeeTargetSaveAt = 0;
 
+function getCurrentMonthPeriodKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export interface SaveEmployeeTargetsOptions {
+  staffList?: Staff[];
+  periodKey?: string;
+  skipBranchSync?: boolean;
+}
+
 /**
- * Save updated employee targets locally, broadcast cross-tab, AND sync to Firebase Cloud Firestore.
- * 
- * CRITICAL INVARIANT: Saving an employee target must NEVER overwrite or mutate branch targets!
+ * Recalculates every branch's total targets as the exact sum of all ACTIVE employees'
+ * assigned targets in that branch, and persists/broadcasts the updated branch targets.
  */
-export function saveStoredEmployeeTargets(updatedMap: Record<string, any>): void {
+export function syncBranchTargetsFromEmployeeTargets(
+  employeeTargetsMap: Record<string, any> = getStoredEmployeeTargets(),
+  staffList?: Staff[],
+  periodKey?: string
+): Record<string, BranchTargetConfig> {
+  const pool = (staffList && staffList.length > 0 ? staffList : getStoredStaffList())
+    .filter(s => s && !isStaffDeleted(s));
+  const activePeriodKey = periodKey || getCurrentMonthPeriodKey();
+
+  const existingBranches = typeof window !== 'undefined' ? getStoredBranchTargets() : DEFAULT_BRANCH_TARGETS;
+  const branchSet = new Set<string>([
+    ...Object.keys(DEFAULT_BRANCH_TARGETS),
+    ...Object.keys(existingBranches),
+  ]);
+
+  pool.forEach(s => {
+    const loc = String(s.location || s.branch || '').trim();
+    if (!loc) return;
+    const lower = loc.toLowerCase();
+    if (
+      lower === 'head office' ||
+      lower === 'company hq' ||
+      lower === 'hq' ||
+      lower === 'all' ||
+      lower === 'all branch' ||
+      lower === 'all locations' ||
+      lower === 'unassigned'
+    ) {
+      return;
+    }
+    branchSet.add(loc);
+  });
+
+  const nextBranchMap: Record<string, BranchTargetConfig> = {};
+  branchSet.forEach(branchName => {
+    const sum = calculateBranchEmployeeTargetSum(branchName, pool, employeeTargetsMap, activePeriodKey);
+    nextBranchMap[branchName] = {
+      svTarget: sum.totalSiteVisitsTarget,
+      bookingTarget: sum.totalBookingUnitsTarget,
+      salesTarget: sum.totalSalesTarget,
+      revenueTarget: sum.totalRevenueTarget,
+      yearlySvTarget: sum.totalSiteVisitsTarget * 12,
+      yearlyBookingTarget: sum.totalBookingUnitsTarget * 12,
+      yearlySalesTarget: sum.totalSalesTarget * 12,
+      yearlyRevenueTarget: sum.totalRevenueTarget * 12,
+    };
+  });
+
+  saveStoredBranchTargets(nextBranchMap);
+  return nextBranchMap;
+}
+
+/**
+ * Save updated employee targets locally, broadcast cross-tab, sync to cloud,
+ * AND automatically recalculate each branch's total target as the sum of active employees' targets.
+ */
+export function saveStoredEmployeeTargets(
+  updatedMap: Record<string, any>,
+  options?: SaveEmployeeTargetsOptions
+): void {
   if (typeof window === 'undefined') return;
   try {
     lastLocalEmployeeTargetSaveAt = Date.now();
@@ -310,6 +381,11 @@ export function saveStoredEmployeeTargets(updatedMap: Record<string, any>): void
     window.dispatchEvent(new CustomEvent('employee_targets_updated', { detail: updatedMap }));
     window.dispatchEvent(new Event('storage'));
 
+    // Auto-recalculate branch total targets from active employees' assigned targets
+    if (!options?.skipBranchSync) {
+      syncBranchTargetsFromEmployeeTargets(updatedMap, options?.staffList, options?.periodKey);
+    }
+
     // Sync to Firebase Cloud Firestore, Supabase & local server
     if (!shouldSkipCloudTargetSync()) {
       import('../firebaseSync')
@@ -319,6 +395,56 @@ export function saveStoredEmployeeTargets(updatedMap: Record<string, any>): void
         });
     }
   } catch (err) {}
+}
+
+/**
+ * Removes/clears an individual employee's assigned target (sets quota to 0)
+ * and updates their branch's total target immediately.
+ */
+export function removeEmployeeTarget(
+  staff: Staff,
+  periodKey?: string,
+  staffList?: Staff[]
+): Record<string, any> {
+  const activePeriodKey = periodKey || getCurrentMonthPeriodKey();
+  const currentPeriodKey = getCurrentMonthPeriodKey();
+  const nameLower = (staff.name || '').trim().toLowerCase();
+
+  const clearedRecord: EmployeeTargetConfig & { removed?: boolean } = {
+    staffId: staff.id,
+    staffName: staff.name,
+    targetMonth: activePeriodKey,
+    salesTarget: 0,
+    revenueTarget: 0,
+    bookingUnitsTarget: 0,
+    siteVisitsTarget: 0,
+    callsTargetPerDay: 0,
+    cashCollectionsTarget: 0,
+    removed: true,
+  };
+
+  const nextMap: Record<string, any> = {
+    ...getStoredEmployeeTargets(),
+    [`${activePeriodKey}_${staff.id}`]: clearedRecord,
+    ...(nameLower ? { [`${activePeriodKey}_${nameLower}`]: clearedRecord } : {}),
+  };
+
+  if (activePeriodKey === currentPeriodKey) {
+    nextMap[staff.id] = clearedRecord;
+    if (nameLower) nextMap[nameLower] = clearedRecord;
+    updateStoredStaff({
+      ...staff,
+      salesTarget: 0,
+      targetLeads: 0,
+      siteVisitsCount: 0,
+    });
+  }
+
+  saveStoredEmployeeTargets(nextMap, {
+    staffList,
+    periodKey: activePeriodKey === currentPeriodKey ? activePeriodKey : undefined,
+  });
+  return nextMap;
 }
 
 export function subscribeToEmployeeTargets(callback: (targets: Record<string, any>) => void): () => void {
@@ -439,11 +565,14 @@ export interface BranchTargetComparison {
 }
 
 /**
- * Filter all non-director staff members assigned to a specific branch location.
+ * Filter all ACTIVE non-director staff members assigned to a specific branch location.
  */
 export function getBranchStaff(branchName: string, staffList: Staff[]): Staff[] {
   const bLower = (branchName || '').trim().toLowerCase();
   return (staffList || []).filter(s => {
+    if (!s || isStaffDeleted(s)) return false;
+    if (s.status && String(s.status).trim().toLowerCase() !== 'active') return false;
+
     const nameLower = (s.name || '').toLowerCase();
     const roleLower = (s.role || '').toLowerCase();
     const desigLower = (s.designation || '').toLowerCase();
@@ -505,6 +634,20 @@ export function resolveEmployeeTarget(
     (periodNameKey ? safeMap[periodNameKey] : undefined) ||
     (nameKey ? safeMap[nameKey] : undefined) ||
     null;
+
+  if (tObj?.removed === true) {
+    return {
+      staffId: staff.id,
+      staffName: staff.name,
+      targetMonth: activePeriodKey,
+      salesTarget: 0,
+      revenueTarget: 0,
+      bookingUnitsTarget: 0,
+      siteVisitsTarget: 0,
+      callsTargetPerDay: 0,
+      cashCollectionsTarget: 0
+    };
+  }
 
   const def = DEFAULT_EMPLOYEE_TARGETS[staffKey] || {};
 

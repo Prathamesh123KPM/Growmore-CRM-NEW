@@ -279,7 +279,6 @@ export const ENTERPRISE_SIDEBAR_GROUPS: MenuGroup[] = [
     items: [
       { id: 'company_settings', label: 'Company Profile', icon: Building2, route: 'settings/company', roles: ['Super Admin'] },
       { id: 'lead_assignment_settings', label: 'Lead Routing', icon: Zap, route: 'settings/auto-assignment', badge: { text: 'Admin SLA', variant: 'amber' }, roles: ['Super Admin'] },
-      { id: 'goals_targets', label: 'Goals & Branch Targets', icon: Target, route: 'settings/goals', badge: { text: 'New', variant: 'purple' }, roles: ['Super Admin'] },
       { id: 'users_staff', label: 'Users & Staff', icon: Users, route: 'settings/users', roles: ['Super Admin'] },
       { id: 'staff_profile_direct', label: 'Employee URL Pages', icon: UserCheck, route: 'staff-profile&staffId=emp_1', badge: { text: '19 Pages', variant: 'indigo' }, roles: ['Super Admin'] },
       { id: 'roles_permissions', label: 'Roles & Permissions', icon: Shield, route: 'settings/roles', roles: ['Super Admin'] },

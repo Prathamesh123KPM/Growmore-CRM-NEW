@@ -257,7 +257,13 @@ export default function StaffView({
 
   const isTelecallerRole = (role?: string) => String(role || '').toLowerCase().includes('telecaller');
 
-  const syncEmployeeTargetRecord = (member: Staff, salesTargetNum: number, bookingsTargetNum: number, siteVisitTargetNum: number) => {
+  const syncEmployeeTargetRecord = (
+    member: Staff,
+    salesTargetNum: number,
+    bookingsTargetNum: number,
+    siteVisitTargetNum: number,
+    updatedStaffPool?: Staff[]
+  ) => {
     const now = new Date();
     const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const existingMap = getStoredEmployeeTargets();
@@ -279,7 +285,10 @@ export default function StaffView({
       [member.id]: targetCfg,
       [(member.name || '').toLowerCase()]: targetCfg
     };
-    saveStoredEmployeeTargets(nextMap);
+    saveStoredEmployeeTargets(nextMap, {
+      staffList: updatedStaffPool,
+      periodKey: curMonthKey,
+    });
   };
 
   // Submission handles
@@ -314,9 +323,10 @@ export default function StaffView({
     };
     delete (newMember as any).password;
 
-    syncEmployeeTargetRecord(newMember, salesTargetNum, bookingsTargetNum, siteVisitTargetNum);
+    const nextStaffPool = [newMember, ...allStaff.filter(s => s.id !== newMember.id)];
     updateStoredStaff(newMember);
     onAddStaff(newMember);
+    syncEmployeeTargetRecord(newMember, salesTargetNum, bookingsTargetNum, siteVisitTargetNum, nextStaffPool);
 
     setIsAddModalOpen(false);
     // Reset add form
@@ -422,9 +432,10 @@ export default function StaffView({
         targetLeads: bookingsTargetNum,
         siteVisitsCount: siteVisitTargetNum
       };
-      syncEmployeeTargetRecord(sanitized, salesTargetNum, bookingsTargetNum, siteVisitTargetNum);
+      const nextStaffPool = allStaff.map(s => s.id === sanitized.id ? sanitized : s);
       updateStoredStaff(sanitized);
       onUpdateStaff(sanitized);
+      syncEmployeeTargetRecord(sanitized, salesTargetNum, bookingsTargetNum, siteVisitTargetNum, nextStaffPool);
       setIsEditModalOpen(false);
       alert(`Updated personnel settings & targets for ${sanitized.name}. Branch: ${assignedBranch}`);
     }

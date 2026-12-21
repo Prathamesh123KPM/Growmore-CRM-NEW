@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { 
+import {
   TARGETS_STORAGE_KEY,
   EMPLOYEE_TARGETS_STORAGE_KEY,
   getStoredBranchTargets,
@@ -10,6 +10,8 @@ import {
   calculateBranchEmployeeTargetSum,
   getBranchTargetComparison,
   resolveEmployeeTarget,
+  removeEmployeeTarget,
+  syncBranchTargetsFromEmployeeTargets,
   getBranchStaff
 } from '../src/services/targetService';
 import { DEFAULT_BRANCH_TARGETS } from '../src/components/BranchesView';
@@ -37,58 +39,132 @@ test('Requirement 1: Branch targets and employee targets use separate storage ke
   assert.equal(EMPLOYEE_TARGETS_STORAGE_KEY, 'boss_crm_employee_targets_v1');
 });
 
-test('Requirement 2: Saving an employee target must NEVER overwrite the branch record', () => {
-  mockStorage[TARGETS_STORAGE_KEY] = JSON.stringify({
-    ...DEFAULT_BRANCH_TARGETS,
-    'Boisar': {
-      svTarget: 50,
-      bookingTarget: 10,
-      salesTarget: 45000000,
-      revenueTarget: 13500000,
-      yearlySvTarget: 600,
-      yearlyBookingTarget: 120,
-      yearlySalesTarget: 540000000,
-      yearlyRevenueTarget: 162000000
+test('Requirement 2: Adding, editing, or removing active employee targets automatically recalculates branch total target', () => {
+  (global as any).localStorage.clear();
+  (globalThis as any).__DISABLE_CLOUD_SYNC__ = true;
+
+  const activeStaff: Staff[] = [
+    {
+      id: 'emp_3',
+      name: 'Pooja Pandey',
+      role: 'Branch Head',
+      status: 'Active',
+      email: 'pooja@growmore.com',
+      location: 'Boisar',
+      branch: 'Boisar',
+      salesTarget: 25000000,
+      targetLeads: 6,
+      siteVisitsCount: 20
+    },
+    {
+      id: 'emp_new_1',
+      name: 'Rohan Sharma',
+      role: 'Sales Executive',
+      status: 'Active',
+      email: 'rohan@growmore.com',
+      location: 'Boisar',
+      branch: 'Boisar',
+      salesTarget: 15000000,
+      targetLeads: 4,
+      siteVisitsCount: 15
     }
-  });
+  ];
 
-  // Verify branch target is initially 45,000,000 (4.5 Cr), 10 deals, 50 SVs
-  const initialBranchTarget = getStoredBranchTargets()['Boisar'];
-  assert.equal(initialBranchTarget.salesTarget, 45000000);
-  assert.equal(initialBranchTarget.bookingTarget, 10);
-  assert.equal(initialBranchTarget.svTarget, 50);
+  const now = new Date();
+  const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  // An employee (e.g., Boisar Branch Head emp_3) has their target saved with much smaller individual numbers
-  const employeeTargetToSave = {
-    staffId: 'emp_3',
-    staffName: 'Pooja Pandey',
-    targetMonth: '2026-10',
-    salesTarget: 25000000, // 2.5 Cr individual target
-    revenueTarget: 25000000,
-    bookingUnitsTarget: 6, // 6 individual units
-    siteVisitsTarget: 20, // 20 individual visits
-    callsTargetPerDay: 45,
-    cashCollectionsTarget: 7500000
+  // 1. Admin assigns targets for initial active staff -> Boisar branch target becomes 2.5 Cr + 1.5 Cr = 4.0 Cr
+  const mapAfterAdd: Record<string, any> = {
+    [`${periodKey}_emp_3`]: {
+      staffId: 'emp_3',
+      staffName: 'Pooja Pandey',
+      targetMonth: periodKey,
+      salesTarget: 25000000,
+      revenueTarget: 7500000,
+      bookingUnitsTarget: 6,
+      siteVisitsTarget: 20
+    },
+    [`${periodKey}_emp_new_1`]: {
+      staffId: 'emp_new_1',
+      staffName: 'Rohan Sharma',
+      targetMonth: periodKey,
+      salesTarget: 15000000,
+      revenueTarget: 4500000,
+      bookingUnitsTarget: 4,
+      siteVisitsTarget: 15
+    }
   };
+  saveStoredEmployeeTargets(mapAfterAdd, { staffList: activeStaff, periodKey });
 
-  const updatedEmployeeMap = {
-    '2026-10_emp_3': employeeTargetToSave,
-    'emp_3': employeeTargetToSave
+  let boisarBranch = getStoredBranchTargets()['Boisar'];
+  assert.equal(boisarBranch.salesTarget, 40000000, 'Branch sales target must equal sum of active employees (4 Cr)');
+  assert.equal(boisarBranch.bookingTarget, 10, 'Branch booking target must equal 6 + 4 = 10 deals');
+  assert.equal(boisarBranch.svTarget, 35, 'Branch SV target must equal 20 + 15 = 35 visits');
+
+  // 2. New employee joins and gets assigned ₹1.0 Cr, 3 deals, 12 visits -> branch total auto-updates to 5.0 Cr, 13 deals, 47 visits
+  const newJoiner: Staff = {
+    id: 'emp_new_2',
+    name: 'Meera Nair',
+    role: 'Sales Executive',
+    status: 'Active',
+    email: 'meera@growmore.com',
+    location: 'Boisar',
+    branch: 'Boisar',
+    salesTarget: 10000000,
+    targetLeads: 3,
+    siteVisitsCount: 12
   };
+  const staffWithNewJoiner = [...activeStaff, newJoiner];
+  const mapAfterJoiner = {
+    ...mapAfterAdd,
+    [`${periodKey}_emp_new_2`]: {
+      staffId: 'emp_new_2',
+      staffName: 'Meera Nair',
+      targetMonth: periodKey,
+      salesTarget: 10000000,
+      revenueTarget: 3000000,
+      bookingUnitsTarget: 3,
+      siteVisitsTarget: 12
+    }
+  };
+  saveStoredEmployeeTargets(mapAfterJoiner, { staffList: staffWithNewJoiner, periodKey });
 
-  // Save the employee target
-  saveStoredEmployeeTargets(updatedEmployeeMap);
+  boisarBranch = getStoredBranchTargets()['Boisar'];
+  assert.equal(boisarBranch.salesTarget, 50000000, 'Branch sales target auto-adds newly joined employee (5 Cr)');
+  assert.equal(boisarBranch.bookingTarget, 13);
+  assert.equal(boisarBranch.svTarget, 47);
 
-  // Verify employee target was saved in employee targets storage
-  const savedEmployeeTargets = getStoredEmployeeTargets();
-  assert.equal(savedEmployeeTargets['emp_3'].salesTarget, 25000000);
-  assert.equal(savedEmployeeTargets['emp_3'].bookingUnitsTarget, 6);
+  // 3. Edit an employee target -> branch total reflects edited amount
+  const mapAfterEdit = {
+    ...mapAfterJoiner,
+    [`${periodKey}_emp_new_1`]: {
+      ...mapAfterJoiner[`${periodKey}_emp_new_1`],
+      salesTarget: 20000000,
+      revenueTarget: 6000000,
+      bookingUnitsTarget: 5
+    }
+  };
+  saveStoredEmployeeTargets(mapAfterEdit, { staffList: staffWithNewJoiner, periodKey });
+  boisarBranch = getStoredBranchTargets()['Boisar'];
+  assert.equal(boisarBranch.salesTarget, 55000000, 'Branch sales target reflects edited employee quota (5.5 Cr)');
+  assert.equal(boisarBranch.bookingTarget, 14);
 
-  // CRITICAL VERIFICATION: Branch targets record must NOT have been overwritten or changed!
-  const currentBranchTarget = getStoredBranchTargets()['Boisar'];
-  assert.equal(currentBranchTarget.salesTarget, 45000000, 'Branch sales target must remain 4.5 Cr');
-  assert.equal(currentBranchTarget.bookingTarget, 10, 'Branch booking target must remain 10 deals');
-  assert.equal(currentBranchTarget.svTarget, 50, 'Branch SV target must remain 50 visits');
+  // 4. Remove an employee target -> branch total subtracts removed target immediately
+  removeEmployeeTarget(newJoiner, periodKey, staffWithNewJoiner);
+  boisarBranch = getStoredBranchTargets()['Boisar'];
+  assert.equal(boisarBranch.salesTarget, 45000000, 'Removing employee target subtracts it from branch total (4.5 Cr)');
+  assert.equal(boisarBranch.bookingTarget, 11);
+  assert.equal(boisarBranch.svTarget, 35);
+
+  // 5. Inactive employee is excluded when recalculating branch total
+  const staffWithInactive = staffWithNewJoiner.map(s =>
+    s.id === 'emp_new_1' ? { ...s, status: 'Inactive' as const } : s
+  );
+  syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), staffWithInactive, periodKey);
+  boisarBranch = getStoredBranchTargets()['Boisar'];
+  assert.equal(boisarBranch.salesTarget, 25000000, 'Inactive employee targets must be excluded from branch sum');
+  assert.equal(boisarBranch.bookingTarget, 6);
+  assert.equal(boisarBranch.svTarget, 20);
 });
 
 test('Requirement 3: Saving a branch target must NEVER overwrite employee target records', () => {

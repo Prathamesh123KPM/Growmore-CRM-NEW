@@ -30,7 +30,7 @@ import { MobileBottomNavBar } from './components/Mobile/MobileBottomNavBar';
 import { debounceSaveLeads, flushLeadsSaveNow, preserveLegacyCrmCache, pruneLegacyStorageKeys, getAdaptiveInterval, loadLeadsFromIdb, saveLeadsToIdb, clearAllStaleLeadsCache, isMobileClient, PRIMARY_LEADS_KEY, getInitialStoredLeads } from './utils/crmStorage';
 import FollowUpReminderToast from './components/FollowUpReminderToast';
 import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
-import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from './services/targetService';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget, syncBranchTargetsFromEmployeeTargets } from './services/targetService';
 import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, saveStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue, isAdminStaff, isLeadAssignedToUser } from './leadRouting';
 import { SearchableSelect } from './components/common/SearchableSelect';
 import { isLeadToday, isLeadTodayOrLast24Hours, isLeadWorkedOnOrContacted, isLeadYesterdayOnwards } from './utils/dateUtils';
@@ -596,6 +596,7 @@ export default function App() {
         window.dispatchEvent(new Event('storage'));
       } catch (e) { }
       syncStaffToFirebase(next);
+      syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), next);
       return next;
     });
   };
@@ -619,6 +620,7 @@ export default function App() {
         window.dispatchEvent(new Event('storage'));
       } catch (e) { }
       syncStaffToFirebase(next);
+      syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), next);
       return next;
     });
   };
@@ -715,6 +717,7 @@ export default function App() {
         window.dispatchEvent(new Event('storage'));
       } catch {}
       syncStaffToFirebase(next);
+      syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), next);
       return next;
     });
 
