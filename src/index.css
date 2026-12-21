@@ -773,12 +773,31 @@ html.dark input:-webkit-autofill:active {
    NATIVE MOBILE APP FEEL, PERFORMANCE & TOUCH OPTIMIZATIONS
    ============================================================ */
 
-/* 1. Global Touch Optimization & Elimination of 300ms Tap Delay */
-html, body {
+/* 1. Global Touch Optimization, Single-Finger Android Scroll & 300ms Tap Elimination */
+html {
   -webkit-tap-highlight-color: transparent;
-  overscroll-behavior-y: contain;
+  overflow-x: clip;
+  touch-action: pan-x pan-y;
   text-size-adjust: 100%;
   -webkit-text-size-adjust: 100%;
+}
+
+body, #root {
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+  overflow-y: visible;
+  touch-action: pan-x pan-y;
+}
+
+main {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-y: auto;
+}
+
+/* Ensure Recharts SVG/wrappers never trap 1-finger vertical page scrolling on Android */
+.recharts-wrapper,
+.recharts-surface {
+  touch-action: pan-y !important;
 }
 
 button, a, input, select, textarea, [role="button"] {
@@ -850,14 +869,20 @@ button, a, input, select, textarea, [role="button"] {
 
 /* 6. Mobile Card List & Viewport Optimizations */
 @media (max-width: 768px) {
-  /* Prevent horizontal blowout */
-  body, #root {
-    overflow-x: hidden;
+  /* Clip horizontal blowout without creating implicit nested vertical scroll containers that break Android 1-finger scroll */
+  html, body, #root {
+    overflow-x: clip;
+    overflow-y: visible;
     width: 100%;
+    touch-action: pan-x pan-y;
   }
 
   /* Compact padding on mobile main content container */
   main {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+    overscroll-behavior-y: auto !important;
+    touch-action: pan-x pan-y;
     padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)) !important;
   }
 
@@ -879,12 +904,12 @@ button, a, input, select, textarea, [role="button"] {
     -webkit-backdrop-filter: none !important;
   }
 
-  /* Smooth touch scrolling on mobile without creating a transform containing block that traps fixed modals */
+  /* Smooth single-finger touch scrolling for bounded modal/drawer scroll containers */
   .mobile-scroll-smooth,
-  main,
   [data-mobile-scroll="true"] {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
+    touch-action: pan-y;
   }
 }
 

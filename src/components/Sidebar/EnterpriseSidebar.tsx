@@ -544,7 +544,7 @@ export default function EnterpriseSidebar({
         className={[
           'fixed top-0 left-0 z-40 h-screen flex',
           'transition-[transform] duration-300 ease-in-out',
-          isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
+          isSidebarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none md:translate-x-0 md:pointer-events-auto',
         ].join(' ')}
       >
         {/* ── TIER 1: PRIMARY ICON RAIL (70px) ── */}

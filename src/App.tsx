@@ -1349,7 +1349,7 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen overflow-x-hidden font-sans flex flex-col md:flex-row antialiased transition-colors duration-200 ${themeMode === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
+    <div className={`min-h-screen overflow-x-clip font-sans flex flex-col md:flex-row antialiased transition-colors duration-200 ${themeMode === 'light' ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
       }`}>
       {((leadSyncStatus === 'offline' || leadSyncStatus === 'pending' || (leadSyncStatus === 'connecting' && leads.length === 0)) || leadSyncError) && (
         <div role="status" className="fixed bottom-24 md:bottom-4 left-4 right-4 md:right-auto max-w-lg z-[100] rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white shadow-lg flex items-center justify-between gap-3">
@@ -1868,7 +1868,7 @@ export default function App() {
         </header>
 
         {/* Dynamic Route Content Stage */}
-        <main className="flex-1 p-3.5 sm:p-6 overflow-x-hidden min-w-0">
+        <main className="flex-1 p-3.5 sm:p-6 overflow-x-clip min-w-0">
           <div key={currentView} className="animate-in fade-in duration-100">
               <React.Suspense fallback={<RouteLoadingFallback />}>
                 <KpmErrorBoundary fallbackModuleName={currentView}>

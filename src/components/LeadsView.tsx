@@ -11390,7 +11390,7 @@ export default function LeadsView({
           </div>
 
           {/* Mobile Leads Card View (< 768px, no horizontal scroll - Issue 10) */}
-          <div className="md:hidden space-y-3 w-full overflow-x-hidden">
+          <div className="md:hidden space-y-3 w-full overflow-x-clip">
             {paginatedLeads.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500">
                 No matching leads found in your active permissions portfolio.
