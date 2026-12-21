@@ -313,6 +313,17 @@ export function canAccessRevenueReports(user?: Staff | any): {
 }
 
 /**
+ * Only Admin (Super Admin / Director) and Branch Head may edit booking forms and details.
+ * Accountants and other roles must not be allowed to edit booking forms.
+ */
+export function canEditBookingForms(user?: Staff | any): boolean {
+  if (!user) return false;
+  const role = getNormalizedStaffRole(user);
+  if (role === 'Accountant') return false;
+  return isSuperAdminOrDirector(user) || isActualBranchHeadUser(user);
+}
+
+/**
  * General Module Access Check based on Central Permission Matrix
  */
 export function canAccessModule(user: Staff | any, module: PermissionModule): boolean {
@@ -562,7 +573,7 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
     return { allowed: true, status: 200, reason: 'Allowed', module: 'Reports' };
   }
 
-  // 6. Booking endpoints (GET /api/bookings, GET /api/bookings/:id, etc.)
+  // 6. Booking endpoints (GET /api/bookings, GET /api/bookings/:id, POST/PUT/PATCH /api/bookings)
   if (cleanPath.startsWith('/api/bookings')) {
     const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
     if (!user || (!canAccessModule(user, 'Bookings') && !isSuperAdminOrDirector(user) && role !== 'Accountant')) {
@@ -572,6 +583,24 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
         reason: `Access Restricted: Role '${role}' does not have permission to access bookings.`,
         module: 'Bookings',
       };
+    }
+    if (m !== 'GET' && m !== 'HEAD') {
+      if (role === 'Accountant') {
+        return {
+          allowed: false,
+          status: 403,
+          reason: 'Access Restricted: Accountants do not have permission to create or edit booking forms. Only Admin and Branch Head can edit booking details.',
+          module: 'Bookings',
+        };
+      }
+      if ((m === 'PUT' || m === 'PATCH' || m === 'DELETE') && !canEditBookingForms(user)) {
+        return {
+          allowed: false,
+          status: 403,
+          reason: `Access Restricted: Role '${role}' cannot edit booking forms. Only Admin and Branch Head have booking form edit permission.`,
+          module: 'Bookings',
+        };
+      }
     }
     return { allowed: true, status: 200, reason: 'Allowed', module: 'Bookings' };
   }

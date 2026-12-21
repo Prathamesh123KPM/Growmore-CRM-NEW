@@ -41,6 +41,7 @@ import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } f
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, preservePermanentBookingTimestamps } from './utils/bookingDatesUtils';
 import { preserveBookingTokenAmountOnMerge } from './utils/bookingValidationUtils';
+import { validateBookingFormEditAccess } from './utils/bookingAccessUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
 import { cleanExistingLeadRecords } from './services/formProjectMappingService';
 import { ensureLeadDisplayIds } from './services/displayIdService';
@@ -1087,6 +1088,21 @@ export default function App() {
   };
 
   const handleUpdateLead = (updatedLead: Lead) => {
+    const existingPreCheck = leads.find(
+      l => l.id === updatedLead.id || (l as any).displayId === updatedLead.id || l.id === (updatedLead as any).displayId
+    );
+    const editPermissionCheck = validateBookingFormEditAccess(
+      currentUser,
+      'lead_update',
+      existingPreCheck,
+      updatedLead,
+      staff
+    );
+    if (!editPermissionCheck.allowed) {
+      console.warn('[Access Restricted] Blocked unauthorized booking edit:', editPermissionCheck.reason);
+      return;
+    }
+
     // Automatically resolve missed state when a lead is moved to a new stage
     const resolvedLead = resolveMissedLeadState(updatedLead, updatedLead.status);
 

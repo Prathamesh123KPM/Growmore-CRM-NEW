@@ -34,6 +34,7 @@ import {
 } from '../utils/accountantBookingUtils';
 import {
   canUserAccessBookingRecord,
+  canUserEditBookingForm,
   canUserViewAllBranchBookings,
   getUserBookingBranch,
   scopeBookingRecordsForUser,
@@ -237,6 +238,10 @@ export default function BookingDetailsView({
   // Open Update Milestone Modal
   const handleOpenUpdateModal = (lead: Lead) => {
     if (isAccountant && isCancelledBookingRecord(lead)) return;
+    if (!isAccountant && !canUserEditBookingForm(currentUser, lead, allStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit booking details.');
+      return;
+    }
     setEditingLead(lead);
     setUpdateAgreementStatus(lead.agreementStatus || 'Pending');
     setUpdateAgreementDate(lead.agreementDate || '');
@@ -266,6 +271,12 @@ export default function BookingDetailsView({
       return;
     }
 
+    if (!canUserEditBookingForm(currentUser, editingLead, allStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit booking details.');
+      setEditingLead(null);
+      return;
+    }
+
     if (isAccountant) {
       if (!canEditBrokerageStatus) {
         setEditingLead(null);
@@ -280,6 +291,12 @@ export default function BookingDetailsView({
         );
         onUpdateLead(updatedForAccountant);
       }
+      setEditingLead(null);
+      return;
+    }
+
+    if (!canUserEditBookingForm(currentUser, editingLead, allStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit booking details.');
       setEditingLead(null);
       return;
     }
@@ -1069,7 +1086,7 @@ export default function BookingDetailsView({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                      {!(isAccountant && isCancelledBookingRecord(lead)) ? (
+                      {(isAccountant ? !isCancelledBookingRecord(lead) : canUserEditBookingForm(currentUser, lead, allStaff)) ? (
                         <button
                           onClick={() => handleOpenUpdateModal(lead)}
                           className="px-3 py-1.5 sm:px-3.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-2xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
@@ -1078,10 +1095,10 @@ export default function BookingDetailsView({
                         </button>
                       ) : (
                         <span className="px-3 py-1.5 rounded-2xl bg-slate-100 text-slate-500 border border-slate-200 font-bold text-xs">
-                          View Only (Cancelled)
+                          {isCancelledBookingRecord(lead) ? 'View Only (Cancelled)' : 'View Only'}
                         </span>
                       )}
-                      {!isAccountant && lead.bookingApprovalStatus !== 'Cancelled' && (lead.status as string) !== 'Booking Cancelled' && (
+                      {canUserEditBookingForm(currentUser, lead, allStaff) && lead.bookingApprovalStatus !== 'Cancelled' && (lead.status as string) !== 'Booking Cancelled' && (
                         <button
                           onClick={() => handleOpenCancelModal(lead)}
                           className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs rounded-2xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"

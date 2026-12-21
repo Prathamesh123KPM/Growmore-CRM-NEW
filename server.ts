@@ -44,6 +44,7 @@ import {
 } from './src/leadRouting';
 import {
   canUserAccessBookingRecord,
+  canUserEditBookingForm,
   canUserViewAllBranchBookings,
   getUserBookingBranch,
   isBookingAccountantUser,
@@ -52,6 +53,7 @@ import {
   resolveBookingRecordBranchAndOwners,
   scopeBookingRecordsForUser,
   validateBookingBranchQueryAccess,
+  validateBookingFormEditAccess,
 } from './src/utils/bookingAccessUtils';
 import { filterSSEEventForRecipient } from './src/utils/leadNotificationRouting';
 import {
@@ -1751,6 +1753,18 @@ app.post('/api/bookings', (req, res) => {
       return res.status(400).json({ error: 'Booking payload with lead id is required' });
     }
 
+    if (reqUser && (isBookingAccountantUser(reqUser) || !canUserEditBookingForm(reqUser, payload, RAW_STAFF_LIST))) {
+      const earlyBookingAccess = validateBookingFormEditAccess(reqUser, 'create_or_submit', null, payload, RAW_STAFF_LIST);
+      if (!earlyBookingAccess.allowed) {
+        return res.status(earlyBookingAccess.status || 403).json({
+          error: 'Access Restricted',
+          message: earlyBookingAccess.reason,
+          code: 403,
+          allowed: false,
+        });
+      }
+    }
+
     const validation = validateBookingMandatoryFields(payload);
     const tokenValidation = validateBookingTokenFieldsIfPresent(payload, { required: false });
     if (!validation.valid || !tokenValidation.valid) {
@@ -1779,6 +1793,23 @@ app.post('/api/bookings', (req, res) => {
         String(l.displayId || '').replace(/^#/, '') === cleanId
     );
     const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    if (reqUser) {
+      const bookingEditAccess = validateBookingFormEditAccess(
+        reqUser,
+        'create_or_submit',
+        existingLead,
+        { ...(existingLead || {}), ...payload },
+        RAW_STAFF_LIST
+      );
+      if (!bookingEditAccess.allowed) {
+        return res.status(bookingEditAccess.status || 403).json({
+          error: 'Access Restricted',
+          message: bookingEditAccess.reason,
+          code: 403,
+          allowed: false,
+        });
+      }
+    }
     const requestedStage = payload.bookingStage || payload.bookingOfferCategory || payload.bookingConfirmationStage || payload.bookingStatus;
     const stagePatch = requestedStage ? buildBookingStageFields(requestedStage) : {};
     const tokenAppliedPayload =
@@ -1851,6 +1882,23 @@ app.post('/api/leads/update', (req, res) => {
     );
 
     const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    if (reqUser) {
+      const leadBookingEditAccess = validateBookingFormEditAccess(
+        reqUser,
+        'lead_update',
+        existingLead,
+        lead,
+        RAW_STAFF_LIST
+      );
+      if (!leadBookingEditAccess.allowed) {
+        return res.status(leadBookingEditAccess.status || 403).json({
+          error: 'Access Restricted',
+          message: leadBookingEditAccess.reason,
+          code: 403,
+          allowed: false,
+        });
+      }
+    }
     if (
       reqUser &&
       !canUserViewAllBranchBookings(reqUser) &&
@@ -1952,6 +2000,23 @@ app.put('/api/leads/:id', (req, res) => {
     );
 
     const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    if (reqUser) {
+      const putBookingEditAccess = validateBookingFormEditAccess(
+        reqUser,
+        'lead_update',
+        existingLead,
+        updateData,
+        RAW_STAFF_LIST
+      );
+      if (!putBookingEditAccess.allowed) {
+        return res.status(putBookingEditAccess.status || 403).json({
+          error: 'Access Restricted',
+          message: putBookingEditAccess.reason,
+          code: 403,
+          allowed: false,
+        });
+      }
+    }
     if (
       reqUser &&
       !canUserViewAllBranchBookings(reqUser) &&
@@ -2045,6 +2110,27 @@ app.post('/api/leads/batch-update', (req, res) => {
     }
 
     const leadMap = new Map<string, any>(currentServerLeads.map(l => [l.id, l]));
+    if (reqUser) {
+      for (const item of batchLeads) {
+        if (!item || !item.id) continue;
+        const existingLead = leadMap.get(item.id);
+        const batchEditAccess = validateBookingFormEditAccess(
+          reqUser,
+          'lead_update',
+          existingLead,
+          item,
+          RAW_STAFF_LIST
+        );
+        if (!batchEditAccess.allowed) {
+          return res.status(batchEditAccess.status || 403).json({
+            error: 'Access Restricted',
+            message: batchEditAccess.reason,
+            code: 403,
+            allowed: false,
+          });
+        }
+      }
+    }
     if (reqUser && !canUserViewAllBranchBookings(reqUser)) {
       for (const incoming of batchLeads) {
         if (!incoming || !incoming.id) continue;

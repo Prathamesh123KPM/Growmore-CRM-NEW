@@ -27,6 +27,7 @@ import { Lead, Staff } from '../../types';
 import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay, getUserScopedLeads } from '../../leadRouting';
 import {
   canUserAccessBookingRecord,
+  canUserEditBookingForm,
   canUserViewAllBranchBookings,
   getUserBookingBranch,
   scopeBookingRecordsForUser,
@@ -147,6 +148,8 @@ function FullBookingModal({
   onCancel: (lead: Lead) => void;
   onSaveEdit: (lead: Lead) => void;
 }) {
+  const liveStaff = useLiveStaff();
+  const canEditBooking = canUserEditBookingForm(currentUser, lead, liveStaff);
   const [isEditing, setIsEditing] = useState(false);
 
   // Editable Form State
@@ -213,6 +216,11 @@ function FullBookingModal({
 
   const handleSaveEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditBooking) {
+      setIsEditing(false);
+      alert('Access Restricted: Only Admin and Branch Head can edit booking details.');
+      return;
+    }
     const mandatoryCheck = validateBookingMandatoryFields({
       carpetArea: editCarpetArea,
       otherCharges: editOtherCharges,
@@ -400,7 +408,7 @@ function FullBookingModal({
           <div className="bg-purple-50/70 p-3.5 rounded-2xl border border-purple-200/80">
             <div className="flex items-center justify-between gap-1">
               <span className="text-[10px] font-black uppercase text-purple-600 tracking-wider block">Booking Revenue</span>
-              {!isEditing && (
+              {!isEditing && canEditBooking && (
                 <button
                   type="button"
                   onClick={() => setIsEditing(true)}
@@ -837,13 +845,15 @@ function FullBookingModal({
                             return rev > 0 ? formatINR(rev) : '—';
                           })()}
                         </strong>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditing(true)}
-                          className="px-2 py-0.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[10px] cursor-pointer transition-colors"
-                        >
-                          {getBookingRevenue(lead) > 0 ? 'Edit' : '+ Add Revenue'}
-                        </button>
+                        {canEditBooking && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditing(true)}
+                            className="px-2 py-0.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[10px] cursor-pointer transition-colors"
+                          >
+                            {getBookingRevenue(lead) > 0 ? 'Edit' : '+ Add Revenue'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -984,7 +994,7 @@ function FullBookingModal({
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            {!isEditing && (
+            {!isEditing && canEditBooking && (
               <button
                 type="button"
                 onClick={() => setIsEditing(true)}
@@ -994,7 +1004,7 @@ function FullBookingModal({
               </button>
             )}
 
-            {!isApproved && !isCancelled && (
+            {canEditBooking && !isApproved && !isCancelled && (
               <button
                 type="button"
                 onClick={() => onCancel(lead)}
@@ -1004,7 +1014,7 @@ function FullBookingModal({
               </button>
             )}
 
-            {isApproved && (
+            {canEditBooking && isApproved && (
               <button
                 type="button"
                 onClick={() => onCancel(lead)}
@@ -1014,7 +1024,7 @@ function FullBookingModal({
               </button>
             )}
 
-            {!isApproved && (
+            {canEditBooking && !isApproved && (
               <button
                 type="button"
                 onClick={() => onConfirm(lead)}
@@ -1049,6 +1059,8 @@ export function AdminBookingsPage({
   onUpdateLead: (lead: Lead) => void;
   currentUser: Staff;
 }) {
+  const liveStaff = useLiveStaff();
+  const canManageBookings = canUserEditBookingForm(currentUser, undefined, liveStaff);
   const [filter, setFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'>('Pending');
   const [search, setSearch] = useState('');
 
@@ -1174,6 +1186,10 @@ export function AdminBookingsPage({
 
   // Confirm Deal Handler
   const handleAcceptBooking = (lead: Lead) => {
+    if (!canUserEditBookingForm(currentUser, lead, liveStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can modify or approve bookings.');
+      return;
+    }
     const approvalNowIso = new Date().toISOString();
     const nowStr = formatDate(approvalNowIso);
     const approvalPatch = buildBookingApprovalMetadata({
@@ -1205,6 +1221,10 @@ export function AdminBookingsPage({
 
   // Save inline edit from Full Booking Modal
   const handleSaveLeadEdit = (updatedLead: Lead) => {
+    if (!canUserEditBookingForm(currentUser, updatedLead, liveStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit booking details.');
+      return;
+    }
     const nowStr = formatDate(new Date());
     const leadWithLog: Lead = {
       ...updatedLead,
@@ -1224,6 +1244,10 @@ export function AdminBookingsPage({
   };
 
   const handleRejectBooking = (lead: Lead) => {
+    if (!canUserEditBookingForm(currentUser, lead, liveStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can reject bookings.');
+      return;
+    }
     const nowStr = formatDate(new Date());
     const updatedLead: Lead = {
       ...lead,
@@ -1254,6 +1278,11 @@ export function AdminBookingsPage({
   const handleConfirmCancellation = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cancellingLead) return;
+    if (!canUserEditBookingForm(currentUser, cancellingLead, liveStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can cancel bookings.');
+      setCancellingLead(null);
+      return;
+    }
 
     const finalReason = cancellationReason === 'Other Reason'
       ? (customCancellationReason.trim() || 'Other Reason')
@@ -1295,6 +1324,10 @@ export function AdminBookingsPage({
   // Handler for New Booking Submission
   const handleNewBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageBookings) {
+      alert('Access Restricted: Only Admin and Branch Head can submit or edit booking forms.');
+      return;
+    }
     if (isSavingNewBooking) return;
 
     // Find the existing lead - booking form MUST link to existing lead_id and NEVER create a new lead
@@ -1524,17 +1557,19 @@ export function AdminBookingsPage({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setNewBookingIdempotencyKey(generateBookingIdempotencyKey());
-              setIsSavingNewBooking(false);
-              setIsNewBookingModalOpen(true);
-            }}
-            className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-2xl font-black text-xs shadow-md shadow-purple-950/40 flex items-center gap-2 cursor-pointer transition-all shrink-0 hover:scale-[1.02] active:scale-95"
-          >
-            <Plus className="w-4 h-4 text-white" /> + Submit New Booking
-          </button>
+          {canManageBookings && (
+            <button
+              type="button"
+              onClick={() => {
+                setNewBookingIdempotencyKey(generateBookingIdempotencyKey());
+                setIsSavingNewBooking(false);
+                setIsNewBookingModalOpen(true);
+              }}
+              className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-2xl font-black text-xs shadow-md shadow-purple-950/40 flex items-center gap-2 cursor-pointer transition-all shrink-0 hover:scale-[1.02] active:scale-95"
+            >
+              <Plus className="w-4 h-4 text-white" /> + Submit New Booking
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1803,7 +1838,7 @@ export function AdminBookingsPage({
                               <Eye className="w-3.5 h-3.5 text-indigo-600" /> Review Booking
                             </button>
 
-                            {!isLeadApproved && (
+                            {canManageBookings && !isLeadApproved && (
                               <button
                                 onClick={() => handleAcceptBooking(lead)}
                                 className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10.5px] rounded-xl shadow-xs cursor-pointer transition-all"
@@ -1813,7 +1848,7 @@ export function AdminBookingsPage({
                               </button>
                             )}
 
-                            {!isLeadCancelledStatus && (
+                            {canManageBookings && !isLeadCancelledStatus && (
                               <button
                                 onClick={() => handleOpenCancelModal(lead)}
                                 className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-[10.5px] rounded-xl shadow-xs cursor-pointer transition-all"
@@ -1857,7 +1892,7 @@ export function AdminBookingsPage({
                         >
                           <BookOpen className="w-3.5 h-3.5" /> View All Bookings ({bookedLeads.length})
                         </button>
-                        {isDemoModeAllowed() && (
+                        {canManageBookings && isDemoModeAllowed() && (
                           <button
                             onClick={handleSimulateIncomingBooking}
                             className="px-3.5 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs rounded-xl cursor-pointer transition-all flex items-center gap-1.5 shadow-sm"
@@ -2490,6 +2525,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
   const handleAddPropertyBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUserEditBookingForm(currentUser, undefined, liveStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can create or edit booking forms.');
+      return;
+    }
     if (isSavingAddBooking) return;
 
     // Check / link to real CRM lead so booking is NEVER an orphan and NEVER creates an extra lead
@@ -2966,7 +3005,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
             </div>
 
-            {!isAccountant && (
+            {canUserEditBookingForm(currentUser, undefined, liveStaff) && (
               <button
                 onClick={() => setIsAddModalOpen(true)}
                 className="px-4 py-2 bg-gradient-to-r from-[#6b52d1] to-[#8b5cf6] hover:from-[#5b42c1] hover:to-[#7c3aed] text-white font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all flex items-center gap-1.5 shrink-0"
@@ -3565,8 +3604,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
           ld?.floorNumber ? `Floor ${ld.floorNumber}` : null
         ].filter(Boolean).join(' • ');
 
+        const canEditThisPopupBooking = canUserEditBookingForm(currentUser, ld || bk, liveStaff);
+
         const handleSaveInlinePopupRevenue = async () => {
-          if (isAccountant) return;
+          if (!canEditThisPopupBooking) return;
           const parsed = parseRupees(inlineRevenueEdit);
           const nextRev = parsed > 0 ? parsed : undefined;
           if (ld) {
@@ -3654,7 +3695,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <p className="text-emerald-800 font-semibold">Token Paid: {tokenStr}</p>
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-emerald-200/70">
                       <p className="text-purple-800 font-extrabold font-mono">Revenue: {revStr}</p>
-                      {!isEditingPopupRevenue && !isAccountant && !isCancelledBookingRecord(ld || bk) && (
+                      {!isEditingPopupRevenue && canEditThisPopupBooking && !isCancelledBookingRecord(ld || bk) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3667,7 +3708,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                         </button>
                       )}
                     </div>
-                    {isEditingPopupRevenue && !isAccountant && !isCancelledBookingRecord(ld || bk) && (
+                    {isEditingPopupRevenue && canEditThisPopupBooking && !isCancelledBookingRecord(ld || bk) && (
                       <div className="flex items-center gap-1.5 pt-1">
                         <input
                           type="text"

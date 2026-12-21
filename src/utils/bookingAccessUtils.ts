@@ -446,3 +446,217 @@ export function isLeadBookingOrCancelledRecord(lead?: Partial<Lead> | any | null
     Boolean(lead.bookingValue && String(lead.bookingValue).trim());
   return hasBookingStatus;
 }
+
+const BROKERAGE_RECEIVED_TOGGLE_ALLOWED_KEYS = new Set([
+  'id',
+  'displayId',
+  'updatedAt',
+  'brokerageReceived',
+  'brokerageStatus',
+  'brokerageReceivedDate',
+  'changeLogs',
+  '_cleanSlateVersion',
+  '_offlineQueuedAt',
+]);
+
+const BOOKING_FORM_EDIT_PROTECTED_KEYS = new Set([
+  'bookingCustomerName',
+  'bookingCustomerPhone',
+  'bookingCustomerEmail',
+  'bookingProjectName',
+  'bookingUnitNo',
+  'unitNumber',
+  'unitType',
+  'propertyType',
+  'buildingName',
+  'floorNumber',
+  'carpetArea',
+  'carpetAreaSqft',
+  'saleableAreaSqft',
+  'otherCharges',
+  'otherThings',
+  'bookingAgreementValue',
+  'agreementValue',
+  'bookingValue',
+  'basicPropertyCost',
+  'allInclusivePackage',
+  'allInclusiveValue',
+  'bookingTokenAmount',
+  'tokenAmount',
+  'tokenPaid',
+  'bookingRevenue',
+  'revenue',
+  'revenueAmount',
+  'bookingBrokerageEarned',
+  'brokerageAmount',
+  'brokeragePercent',
+  'brokerageReceivedAmount',
+  'loanStatus',
+  'bankName',
+  'loanAmount',
+  'agreementStatus',
+  'agreementDate',
+  'agreementNumber',
+  'invoiceNumber',
+  'invoiceDate',
+  'bookingStage',
+  'bookingStatus',
+  'bookingConfirmationStage',
+  'bookingOfferCategory',
+  'bookingApprovalStatus',
+  'bookingConducted',
+  'bookedAt',
+  'bookedBy',
+  'bookedBySales',
+  'channelPartnerName',
+  'cancellationReason',
+  'cancellationNotes',
+  'cancelledAt',
+  'cancelledBy',
+  'refundStatus',
+  'offerApplied',
+  'notes',
+]);
+
+function areBookingFieldValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if ((a === undefined || a === null || a === '') && (b === undefined || b === null || b === '')) {
+    return true;
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Only Admin (Super Admin / Director) and Branch Head may edit booking forms and modify booking details.
+ * Accountants and all other roles are strictly denied booking form editing.
+ */
+export function canUserEditBookingForm(
+  user?: Partial<Staff> | any | null,
+  record?: any,
+  staffList: Partial<Staff>[] = []
+): boolean {
+  if (!user) return false;
+  if (isBookingAccountantUser(user)) return false;
+  if (isBookingAdminUser(user)) return true;
+  if (isBookingBranchHeadUser(user)) {
+    if (record) {
+      return canUserAccessBookingRecord(user, record, staffList);
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether an incoming payload only toggles Brokerage Received (Yes/No) on an active booking,
+ * preserving Accountant's brokerage-status-only permission without allowing any booking detail edits.
+ */
+export function isBrokerageReceivedStatusOnlyPayload(
+  incomingPayload: any,
+  existingRecord?: any
+): boolean {
+  if (!incomingPayload || typeof incomingPayload !== 'object') return false;
+  if (!existingRecord || !isLeadBookingOrCancelledRecord(existingRecord)) return false;
+
+  const stLower = String(existingRecord.status || '').toLowerCase().trim();
+  const appLower = String(existingRecord.bookingApprovalStatus || '').toLowerCase().trim();
+  if (stLower === 'booking cancelled' || stLower === 'cancelled' || appLower === 'cancelled') {
+    return false;
+  }
+
+  if (!('brokerageReceived' in incomingPayload) && !('brokerageStatus' in incomingPayload)) {
+    return false;
+  }
+
+  for (const [key, val] of Object.entries(incomingPayload)) {
+    if (BROKERAGE_RECEIVED_TOGGLE_ALLOWED_KEYS.has(key)) continue;
+    if (!areBookingFieldValuesEqual(val, existingRecord[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Backend & client guard enforcing that only Admin and Branch Head can edit booking forms,
+ * and Accountants cannot submit or modify any booking details (except Brokerage Received Yes/No toggle).
+ */
+export function validateBookingFormEditAccess(
+  user: Partial<Staff> | any | null | undefined,
+  action: 'create_or_submit' | 'edit' | 'lead_update',
+  existingRecord?: any,
+  incomingPayload?: any,
+  staffList: Partial<Staff>[] = []
+): { allowed: boolean; status: number; reason: string } {
+  if (!user) {
+    return {
+      allowed: false,
+      status: 401,
+      reason: 'Authentication required to modify booking records.',
+    };
+  }
+
+  const role = resolveNormalizedBookingRole(user);
+
+  // 1. Accountant restrictions: strictly blocked from creating or editing booking forms/details
+  if (isBookingAccountantUser(user)) {
+    if (action === 'lead_update' && isBrokerageReceivedStatusOnlyPayload(incomingPayload, existingRecord)) {
+      return { allowed: true, status: 200, reason: 'Allowed' };
+    }
+    return {
+      allowed: false,
+      status: 403,
+      reason:
+        'Access Restricted: Accountants do not have permission to edit or modify booking details. Only Admin and Branch Head can edit booking forms.',
+    };
+  }
+
+  // 2. Direct booking edit routes require strictly Admin or own-branch Branch Head
+  if (action === 'edit') {
+    if (!canUserEditBookingForm(user, existingRecord || incomingPayload, staffList)) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' cannot edit booking forms. Only Admin and Branch Head may edit booking details.`,
+      };
+    }
+    return { allowed: true, status: 200, reason: 'Allowed' };
+  }
+
+  // 3. Lead update touching an already-booked record's booking form fields
+  if (action === 'lead_update') {
+    const existingIsBooking = isLeadBookingOrCancelledRecord(existingRecord);
+    const incomingTouchesBookingFields = Boolean(
+      incomingPayload &&
+        typeof incomingPayload === 'object' &&
+        Object.entries(incomingPayload).some(([k, v]) => {
+          if (!BOOKING_FORM_EDIT_PROTECTED_KEYS.has(k)) return false;
+          if (!existingRecord) return v !== undefined && v !== null && v !== '';
+          return !areBookingFieldValuesEqual(v, existingRecord[k]);
+        })
+    );
+
+    if (existingIsBooking && incomingTouchesBookingFields) {
+      if (!canUserEditBookingForm(user, existingRecord, staffList)) {
+        return {
+          allowed: false,
+          status: 403,
+          reason: `Access Restricted: Role '${role}' cannot edit booking forms. Only Admin and Branch Head can edit booking details.`,
+        };
+      }
+    }
+  }
+
+  // 4. Submitting a new booking when record already exists as a booking counts as editing -> Admin/Branch Head only
+  if (action === 'create_or_submit' && existingRecord && isLeadBookingOrCancelledRecord(existingRecord)) {
+    if (!canUserEditBookingForm(user, existingRecord, staffList)) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' cannot edit existing booking details. Only Admin and Branch Head can edit booking forms.`,
+      };
+    }
+  }
+
+  return { allowed: true, status: 200, reason: 'Allowed' };
+}

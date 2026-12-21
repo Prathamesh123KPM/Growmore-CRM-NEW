@@ -122,6 +122,11 @@ import {
   extractAllInclusiveValueDisplay,
   resolveOfficialAgreementValueRaw,
 } from '../utils/bookingAgreementUtils';
+import {
+  canUserEditBookingForm,
+  isBookingAccountantUser,
+  isLeadBookingOrCancelledRecord,
+} from '../utils/bookingAccessUtils';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
@@ -5366,6 +5371,14 @@ export default function LeadsView({
   };
 
   const handleOpenBookingModal = (lead: Lead, targetStage: LeadStatus = 'Booked') => {
+    if (isBookingAccountantUser(currentUser)) {
+      alert('Access Restricted: Accountants do not have permission to edit or submit booking forms.');
+      return;
+    }
+    if (isLeadBookingOrCancelledRecord(lead) && !canUserEditBookingForm(currentUser, lead, allStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit existing booking details.');
+      return;
+    }
     setBookingTargetLead(lead);
     setBookingTargetStage(targetStage);
     setBookingConfirmationStage(
@@ -5427,6 +5440,16 @@ export default function LeadsView({
     e.preventDefault();
     if (isSavingBooking) return;
     if (!bookingTargetLead) return;
+    if (isBookingAccountantUser(currentUser)) {
+      alert('Access Restricted: Accountants do not have permission to edit or submit booking forms.');
+      setIsBookingModalOpen(false);
+      return;
+    }
+    if (isLeadBookingOrCancelledRecord(bookingTargetLead) && !canUserEditBookingForm(currentUser, bookingTargetLead, allStaff)) {
+      alert('Access Restricted: Only Admin and Branch Head can edit existing booking details.');
+      setIsBookingModalOpen(false);
+      return;
+    }
 
     const cleanName = bookingCustomerName.trim();
     const cleanPhoneDigits = bookingCustomerPhone.replace(/\D/g, '');
