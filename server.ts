@@ -622,27 +622,34 @@ function ensureLeadStorage() {
 function readLeadsFromFile(): any[] {
   try {
     ensureLeadStorage();
+    const deletedIds = readDeletedLeadIdsFromFile();
     if (fs.existsSync(LEADS_DATA_FILE)) {
       const raw = fs.readFileSync(LEADS_DATA_FILE, 'utf8');
       const leads = JSON.parse(raw);
       if (Array.isArray(leads)) {
         let hasSentinels = false;
+        const filteredLeads: any[] = [];
         for (const l of leads) {
           if (!l || typeof l !== 'object') continue;
+          if ((l.id && deletedIds.has(String(l.id))) || (l.displayId && deletedIds.has(String(l.displayId)))) {
+            hasSentinels = true;
+            continue;
+          }
           for (const [k, v] of Object.entries(l)) {
             if (v && typeof v === 'object' && ((v as any)._methodName || Object.keys(v).includes('_methodName'))) {
               delete l[k];
               hasSentinels = true;
             }
           }
+          filteredLeads.push(l);
         }
         if (hasSentinels) {
           try {
-            fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(leads, null, 2), 'utf8');
-            console.log('[Storage Server] Automatically purged Firestore sentinels (_methodName) from leads.json.');
+            fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(filteredLeads, null, 2), 'utf8');
+            console.log('[Storage Server] Purged Firestore sentinels or tombstoned leads from leads.json.');
           } catch {}
         }
-        return leads;
+        return filteredLeads;
       }
     }
   } catch (err) {
@@ -659,6 +666,34 @@ function writeLeadsToFile(leads: any[]) {
   } catch (err) {
     console.error('Error writing leads.json:', err);
   }
+}
+
+const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
+
+function readDeletedLeadIdsFromFile(): Set<string> {
+  try {
+    if (fs.existsSync(DELETED_LEADS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(DELETED_LEADS_FILE, 'utf8'));
+      if (Array.isArray(parsed)) {
+        return new Set(parsed.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()));
+      }
+    }
+  } catch {}
+  return new Set<string>();
+}
+
+function recordDeletedLeadIdsToFile(ids: string[]): Set<string> {
+  const deletedSet = readDeletedLeadIdsFromFile();
+  ids.forEach(id => {
+    if (id && String(id).trim()) deletedSet.add(String(id).trim());
+  });
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(DELETED_LEADS_FILE, JSON.stringify(Array.from(deletedSet), null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing deleted_leads.json:', err);
+  }
+  return deletedSet;
 }
 
 const ROUTING_RULES_FILE = path.join(LEADS_DATA_DIR, 'routing_rules.json');
@@ -1603,6 +1638,10 @@ app.delete('/api/leads/:id', (req, res) => {
       currentServerLeads = readLeadsFromFile();
     }
 
+    const matched = currentServerLeads.find(l => l.id === leadId || l.displayId === leadId);
+    const aliases = [leadId, matched?.id, matched?.displayId].filter((v): v is string => Boolean(v));
+    recordDeletedLeadIdsToFile(aliases);
+
     const filtered = currentServerLeads.filter(l => l.id !== leadId && l.displayId !== leadId);
     if (filtered.length !== currentServerLeads.length) {
       cachedServerLeads = filtered;
@@ -1613,10 +1652,9 @@ app.delete('/api/leads/:id', (req, res) => {
         id: leadId,
         timestamp: new Date().toISOString()
       });
-      return res.json({ success: true, message: `Lead ${leadId} deleted` });
     }
 
-    return res.status(404).json({ error: 'Lead not found' });
+    return res.json({ success: true, message: `Lead ${leadId} deleted` });
   } catch (err: any) {
     console.error('Error in DELETE /api/leads/:id:', err);
     return res.status(500).json({ error: 'Failed to delete lead', message: err.message });
@@ -1628,24 +1666,31 @@ app.post('/api/leads/sync', (req, res) => {
   try {
     const { leads } = req.body;
     if (Array.isArray(leads) && leads.length > 0) {
-      const sanitizedLeads = leads.map(l => {
-        const sanitized = sanitizeLeadInsertTimestamps(l);
-        // Normalize Indian phone numbers if valid
-        if (sanitized && sanitized.phone) {
-          const check = validateAndNormalizeIndianPhone(sanitized.phone);
-          if (check.isValid) {
-            sanitized.phone = check.normalized;
+      const deletedIds = readDeletedLeadIdsFromFile();
+      const sanitizedLeads = leads
+        .filter(l => l && !deletedIds.has(String(l.id || '')) && !deletedIds.has(String(l.displayId || '')))
+        .map(l => {
+          const sanitized = sanitizeLeadInsertTimestamps(l);
+          // Normalize Indian phone numbers if valid
+          if (sanitized && sanitized.phone) {
+            const check = validateAndNormalizeIndianPhone(sanitized.phone);
+            if (check.isValid) {
+              sanitized.phone = check.normalized;
+            }
           }
-        }
-        return sanitized;
-      });
+          return sanitized;
+        });
       
       let currentServerLeads = [...cachedServerLeads];
       if (currentServerLeads.length === 0) {
         currentServerLeads = readLeadsFromFile();
       }
 
-      const serverMap = new Map<string, any>(currentServerLeads.map(l => [l.id, l]));
+      const serverMap = new Map<string, any>(
+        currentServerLeads
+          .filter(l => l && !deletedIds.has(String(l.id || '')) && !deletedIds.has(String(l.displayId || '')))
+          .map(l => [l.id, l])
+      );
       sanitizedLeads.forEach(incoming => {
         if (!incoming || !incoming.id) return;
         const existing = serverMap.get(incoming.id);

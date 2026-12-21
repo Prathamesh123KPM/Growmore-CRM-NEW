@@ -16,6 +16,7 @@ import {
   Check
 } from 'lucide-react';
 import { getStoredStaffList, updateStoredStaff } from '../data';
+import { isStaffDeleted } from '../utils/deletedRecords';
 import { 
   verifyStaffCredentials, 
   forceChangeStaffPassword, 
@@ -31,9 +32,10 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
   // Combine allStaff with stored staff directory so newly recruited employees can log in
   const combinedStaffList = React.useMemo(() => {
     const storedStaff = getStoredStaffList();
-    const existing = new Set((allStaff || []).map(s => s.id));
-    const missing = storedStaff.filter(s => !existing.has(s.id));
-    return [...(allStaff || []), ...missing];
+    const activeProps = (allStaff || []).filter(s => s && !isStaffDeleted(s));
+    const existing = new Set(activeProps.map(s => s.id));
+    const missing = storedStaff.filter(s => s && !existing.has(s.id) && !isStaffDeleted(s));
+    return [...activeProps, ...missing];
   }, [allStaff]);
 
   // Check if current URL is /admin or hash/search contains admin

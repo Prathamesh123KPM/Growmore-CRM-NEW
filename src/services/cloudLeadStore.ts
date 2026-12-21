@@ -1,11 +1,12 @@
 import { supabase, createRealtimeChannel, removeRealtimeChannel, isSupabaseQuotaBlocked, clearSupabaseQuotaBlock } from '../supabase';
-import { db, collection, onSnapshot, getDocs } from '../firebase';
+import { db, collection, doc, deleteDoc, onSnapshot, getDocs } from '../firebase';
 import type { Lead } from '../types';
 import { applyCloudLeadChanges, getCloudLeadState, publishCloudLeadState, type CloudLeadState } from './cloudLeadState';
-import { debounceSaveLeads, loadLeadsFromIdb } from '../utils/crmStorage';
+import { debounceSaveLeads, flushLeadsSaveNow, loadLeadsFromIdb } from '../utils/crmStorage';
 import { resolveLeadPhone } from '../utils/phoneValidation';
 import { cleanRawProjectName } from './formProjectMappingService';
 import { egressMonitor } from './egressMonitor';
+import { isLeadDeleted, mergeCloudDeletedLeadTombstones, recordDeletedLeadTombstone } from '../utils/deletedRecords';
 
 // Explicit column selection - avoids wildcard SELECT * and excludes runaway historical blobs
 export const LEAD_QUERY_COLUMNS = 'id,name,phone,email,city,budget,status,stage,priority,assigned_staff_id,assigned_to,branch,project,source,campaign,created_at,updated_at,data';
@@ -165,9 +166,52 @@ export function leadToRow(lead: Lead) {
 
 const listeners = new Set<(state: CloudLeadState) => void>();
 let realtimeChannel: any = null;
+let deletedLeadsChannel: any = null;
 let unsubFirestoreLeads: (() => void) | null = null;
+let unsubDeletedLeadsFirestore: (() => void) | null = null;
 let cleanupNetwork: (() => void) | undefined;
 let isStoreStarted = false;
+const backgroundPurgedLeadIds = new Set<string>();
+
+function scrubZombieCloudLead(lead: Lead) {
+  if (!lead?.id || backgroundPurgedLeadIds.has(lead.id)) return;
+  backgroundPurgedLeadIds.add(lead.id);
+  deleteDoc(doc(db, 'leads', lead.id)).catch(() => {});
+  if (!isSupabaseQuotaBlocked()) {
+    Promise.resolve(supabase.from('leads').delete().eq('id', lead.id)).catch(() => {});
+  }
+}
+
+function stripDeletedLeadsFromCurrentState() {
+  const previous = getCloudLeadState();
+  const filtered = previous.leads.filter(l => l && !isLeadDeleted(l));
+  if (filtered.length !== previous.leads.length) {
+    emit({ ...previous, leads: filtered });
+    flushLeadsSaveNow(filtered);
+  }
+}
+
+async function refreshDeletedLeadTombstonesFromCloud(): Promise<void> {
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const { data } = await withTimeout(
+        Promise.resolve(supabase.from('crm_settings').select('data').eq('id', 'deleted_leads').maybeSingle()),
+        2000
+      );
+      if (data?.data) {
+        mergeCloudDeletedLeadTombstones(data.data);
+      }
+    } catch {}
+  }
+  try {
+    const snap = await withTimeout(getDocs(collection(db, 'crm_settings')), 2000);
+    snap.forEach(d => {
+      if (d.id === 'deleted_leads' && d.data()?.data) {
+        mergeCloudDeletedLeadTombstones(d.data().data);
+      }
+    });
+  } catch {}
+}
 
 function emit(next: CloudLeadState) {
   publishCloudLeadState(next);
@@ -252,7 +296,16 @@ async function loadAllLeads(): Promise<Lead[]> {
           status: 'ok',
           details: `Fetched ${allLeads.length} leads in initial batches`
         });
-        return allLeads.filter(l => !isExcludedPreCutoffLead(l));
+        const liveLeads: Lead[] = [];
+        for (const l of allLeads) {
+          if (isExcludedPreCutoffLead(l)) continue;
+          if (isLeadDeleted(l)) {
+            scrubZombieCloudLead(l);
+            continue;
+          }
+          liveLeads.push(l);
+        }
+        return liveLeads;
       }
     } catch (supaErr: any) {
       console.warn('[Supabase loadAllLeads notice]:', supaErr?.message || supaErr);
@@ -267,7 +320,12 @@ async function loadAllLeads(): Promise<Lead[]> {
         const item = d.data() as Lead;
         if (item?.id) {
           const lead = rowToLead({ ...item, data: item });
-          if (!isExcludedPreCutoffLead(lead)) allLeads.push(lead);
+          if (isExcludedPreCutoffLead(lead)) return;
+          if (isLeadDeleted(lead)) {
+            scrubZombieCloudLead(lead);
+            return;
+          }
+          allLeads.push(lead);
         }
       });
       return allLeads;
@@ -286,7 +344,7 @@ async function loadAllLeads(): Promise<Lead[]> {
         if (list.length > 0) {
           return list
             .map((item: any) => rowToLead({ ...item, data: item.data || item }))
-            .filter((l: Lead) => !isExcludedPreCutoffLead(l));
+            .filter((l: Lead) => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
         }
       }
     } catch {}
@@ -294,7 +352,7 @@ async function loadAllLeads(): Promise<Lead[]> {
 
   // 4. Fallback to cached IndexedDB leads
   const idb = await loadLeadsFromIdb();
-  return (idb || []).map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l));
+  return (idb || []).map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
 }
 
 // Smart Synchronization: Fast Delta Sync (modified since lastServerSync) with Full-Load Fallback
@@ -302,13 +360,20 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
   const lastSync = getLastServerSync();
   const currentInMemory = getCloudLeadState().leads;
 
+  await refreshDeletedLeadTombstonesFromCloud();
+
   // 1. Hydrate from full IndexedDB snapshot whenever in-memory only holds the slimmed boot cache (or is empty)
-  let baseLeads = currentInMemory;
+  let baseLeads = currentInMemory.filter(l => !isLeadDeleted(l));
+  let hadTombstonedLocalCache = baseLeads.length !== currentInMemory.length;
   if (typeof window !== 'undefined' && (!baseLeads.length || baseLeads.length <= 350)) {
     try {
       const idbLeads = await loadLeadsFromIdb();
       if (idbLeads && idbLeads.length > baseLeads.length) {
-        baseLeads = idbLeads.map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l));
+        const filteredIdb = idbLeads.map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
+        if (filteredIdb.length !== idbLeads.length) {
+          hadTombstonedLocalCache = true;
+        }
+        baseLeads = filteredIdb;
         emit({ leads: baseLeads, status: isSupabaseQuotaBlocked() ? 'synced' : 'connecting', lastServerSync: lastSync });
       }
     } catch (_) {}
@@ -333,7 +398,11 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
         if (data.length === 0) {
           const nowTs = Date.now();
           setLastServerSync(nowTs);
-          emit({ leads: baseLeads, status: 'synced', lastServerSync: nowTs });
+          const cleanBase = baseLeads.filter(l => !isLeadDeleted(l));
+          emit({ leads: cleanBase, status: 'synced', lastServerSync: nowTs });
+          if (hadTombstonedLocalCache || cleanBase.length !== baseLeads.length) {
+            flushLeadsSaveNow(cleanBase);
+          }
           egressMonitor.trackQuery({
             operation: 'SELECT leads (Delta Sync - No Changes)',
             table: 'leads',
@@ -344,16 +413,16 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
             status: 'ok',
             details: `0 records modified since ${sinceDate}`
           });
-          return baseLeads;
+          return cleanBase;
         }
 
         // Modified records found: merge changed leads in-place without refetching full database
         if (data.length < 1000) {
-          const modifiedLeads = data.map(rowToLead);
+          const modifiedLeads = data.map(rowToLead).filter(l => !isLeadDeleted(l));
           const updatedList = applyCloudLeadChanges(
             baseLeads,
             modifiedLeads.map(l => ({ type: 'modified', id: l.id, lead: l }))
-          );
+          ).filter(l => !isLeadDeleted(l));
           const nowTs = Date.now();
           setLastServerSync(nowTs);
           emit({ leads: updatedList, status: 'synced', lastServerSync: nowTs });
@@ -377,7 +446,7 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
   }
 
   // 3. Fallback or initial cold start: fetch full leads with explicit column selection
-  const allLeads = await loadAllLeads();
+  const allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l));
   const nowTs = Date.now();
   setLastServerSync(nowTs);
   emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs });
@@ -386,9 +455,9 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
 }
 
 function persistLeadsToLocalCache(leads: Lead[]) {
-  if (typeof window === 'undefined' || !leads || leads.length === 0) return;
+  if (typeof window === 'undefined' || !leads) return;
   // Delegate to debounced persistence (async IDB + trimmed localStorage) so UI thread never stalls
-  debounceSaveLeads(leads, 1200);
+  debounceSaveLeads(leads.filter(l => !isLeadDeleted(l)), 1200);
 }
 
 function start() {
@@ -406,6 +475,17 @@ function start() {
     emit({ ...cur, status: cur.leads.length > 0 ? 'synced' : 'error', error: cur.leads.length > 0 ? undefined : (error?.message || 'Failed to fetch leads') });
   });
 
+  // Subscribe to cloud deleted-leads tombstones in Firestore
+  try {
+    unsubDeletedLeadsFirestore = onSnapshot(doc(db, 'crm_settings', 'deleted_leads'), (snap) => {
+      const val = snap.data()?.data;
+      if (val && typeof val === 'object') {
+        mergeCloudDeletedLeadTombstones(val);
+        stripDeletedLeadsFromCurrentState();
+      }
+    }, () => {});
+  } catch {}
+
   // Subscribe to Firebase Firestore Realtime changes
   try {
     unsubFirestoreLeads = onSnapshot(collection(db, 'leads'), (snapshot) => {
@@ -414,10 +494,16 @@ function start() {
         const changes: { type: 'added' | 'modified' | 'removed'; id: string; lead?: Lead }[] = [];
         for (const change of docChanges) {
           const raw = change.doc.data() as Lead;
-          if (raw?.id) {
-            const lead = rowToLead({ ...raw, data: raw });
-            if (change.type === 'removed' || isExcludedPreCutoffLead(lead)) {
-              changes.push({ type: 'removed', id: lead.id });
+          const docId = raw?.id || change.doc.id;
+          if (docId) {
+            const lead = raw?.id ? rowToLead({ ...raw, data: raw }) : ({ id: docId } as Lead);
+            if (change.type === 'removed' || isExcludedPreCutoffLead(lead) || isLeadDeleted(lead)) {
+              if (change.type === 'removed') {
+                recordDeletedLeadTombstone(docId);
+              } else if (isLeadDeleted(lead)) {
+                scrubZombieCloudLead(lead);
+              }
+              changes.push({ type: 'removed', id: docId });
             } else if (change.type === 'added') {
               changes.push({ type: 'added', id: lead.id, lead });
             } else if (change.type === 'modified') {
@@ -441,6 +527,20 @@ function start() {
 
   // Subscribe to Supabase Realtime changes only if Supabase is not quota-blocked
   if (!isSupabaseQuotaBlocked()) {
+    deletedLeadsChannel = createRealtimeChannel('deleted_leads_tombstones_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.deleted_leads' },
+        (payload) => {
+          const val = (payload.new as any)?.data;
+          if (val && typeof val === 'object') {
+            mergeCloudDeletedLeadTombstones(val);
+            stripDeletedLeadsFromCurrentState();
+          }
+        }
+      )
+      .subscribe();
+
     realtimeChannel = createRealtimeChannel('crm_leads')
       .on(
         'postgres_changes',
@@ -449,20 +549,32 @@ function start() {
           const previous = getCloudLeadState();
           if (payload.eventType === 'INSERT') {
             const lead = rowToLead(payload.new);
+            if (isLeadDeleted(lead)) {
+              scrubZombieCloudLead(lead);
+              return;
+            }
             const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'added', id: lead.id, lead }]);
             emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
             persistLeadsToLocalCache(nextLeads);
           } else if (payload.eventType === 'UPDATE') {
             const lead = rowToLead(payload.new);
+            if (isLeadDeleted(lead)) {
+              scrubZombieCloudLead(lead);
+              const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'removed', id: lead.id }]);
+              emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
+              persistLeadsToLocalCache(nextLeads);
+              return;
+            }
             const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'modified', id: lead.id, lead }]);
             emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
             persistLeadsToLocalCache(nextLeads);
           } else if (payload.eventType === 'DELETE') {
             const id = (payload.old as any)?.id;
             if (id) {
+              recordDeletedLeadTombstone(id);
               const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'removed', id }]);
               emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
-              persistLeadsToLocalCache(nextLeads);
+              flushLeadsSaveNow(nextLeads);
             }
           }
         }
@@ -505,8 +617,14 @@ export function subscribeToCloudLeads(listener: (state: CloudLeadState) => void)
         removeRealtimeChannel(realtimeChannel);
         realtimeChannel = null;
       }
+      if (deletedLeadsChannel) {
+        removeRealtimeChannel(deletedLeadsChannel);
+        deletedLeadsChannel = null;
+      }
       unsubFirestoreLeads?.();
       unsubFirestoreLeads = null;
+      unsubDeletedLeadsFirestore?.();
+      unsubDeletedLeadsFirestore = null;
       cleanupNetwork?.();
       cleanupNetwork = undefined;
       // Preserve current leads in memory even if listeners temporarily detach (e.g. React StrictMode)

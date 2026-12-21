@@ -3,6 +3,7 @@ import { isLeadToday, parseLeadArrivalDate, isLeadReceivedLast24Hours, isLeadWor
 import { formatDate, formatDateOnly, formatTimeOnly } from './utils/formatUtils';
 import { isLeadUntouched } from './services/crmMetricsService';
 import { getProjectLocation } from './projectsData';
+import { isStaffDeleted } from './utils/deletedRecords';
 
 export interface LeadRoutingRule {
   id: string;
@@ -113,7 +114,6 @@ export const KNOWN_STAFF_DIRECTORY: { id: string; name: string; role?: string; l
   { id: 'emp_9', name: 'Nitu Rajbhar', role: 'Telecaller', location: 'Palghar', designation: 'Telecalling Head' },
   { id: 'emp_10', name: 'Nilesh Bhagat', role: 'Sales Executive', location: 'Virar', designation: 'Closing Manager' },
   { id: 'emp_11', name: 'Sneha Tiwari', role: 'Telecaller', location: 'Virar', designation: 'Telecaller' },
-  { id: 'emp_12', name: 'Tanvi Jadhav', role: 'Sales Executive', location: 'Palghar', designation: 'Sourcing Manager' },
   { id: 'emp_13', name: 'Gaurav Sharma', role: 'Sales Executive', location: 'Boisar', designation: 'Closing Manager' },
   { id: 'emp_14', name: 'Naveen Padihar', role: 'Sales Executive', location: 'Virar', designation: 'Sourcing Manager' },
   { id: 'emp_15', name: 'Pinki Sahani', role: 'Sales Executive', location: 'Palghar', designation: 'Closing Manager' },
@@ -135,12 +135,12 @@ function readRuntimeStaffDirectory(): Staff[] {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed as Staff[];
+          return (parsed as Staff[]).filter(s => s && !isStaffDeleted(s));
         }
       }
     } catch {}
   }
-  return KNOWN_STAFF_DIRECTORY as Staff[];
+  return (KNOWN_STAFF_DIRECTORY as Staff[]).filter(s => s && !isStaffDeleted(s));
 }
 
 /**

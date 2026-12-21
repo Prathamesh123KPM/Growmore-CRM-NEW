@@ -435,17 +435,6 @@ export default function DashboardView({
       branch: 'Boisar'
     },
     {
-      id: 'fup_2',
-      leadId: 'lead_107',
-      leadName: 'Amitabh Verma',
-      leadPhone: '+91 98765 12345',
-      dateTime: '01:15 PM Today',
-      notes: 'Provide floor plan specs & car parking slot allotment options',
-      status: 'Pending',
-      executiveId: 'emp_12',
-      branch: 'Boisar'
-    },
-    {
       id: 'fup_3',
       leadId: 'lead_105',
       leadName: 'Sneha Kulkarni',

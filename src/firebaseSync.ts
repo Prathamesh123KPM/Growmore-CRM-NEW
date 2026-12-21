@@ -2,8 +2,19 @@ import { supabase, createRealtimeChannel, isSupabaseQuotaBlocked } from './supab
 import { subscribeToCloudLeads, refreshCloudLeads, rowToLead, leadToRow, CLEAN_SLATE_VERSION } from './services/cloudLeadStore';
 import { Lead, Staff } from './types';
 import { validateAndNormalizeIndianPhone, resolveLeadPhone } from './utils/phoneValidation';
-import { db, doc, setDoc, deleteDoc, writeBatch, collection, getDocs, onSnapshot } from './firebase';
+import { db, doc, setDoc, deleteDoc, writeBatch, collection, getDocs, onSnapshot, query, where } from './firebase';
 import { pruneLegacyStorageKeys } from './utils/crmStorage';
+import {
+  isStaffDeleted,
+  recordDeletedStaffTombstone,
+  mergeCloudDeletedStaffTombstones,
+  getDeletedStaffTombstones,
+  isLeadDeleted,
+  recordDeletedLeadTombstone,
+  mergeCloudDeletedLeadTombstones,
+  DeletedStaffTombstones,
+  DeletedLeadTombstones,
+} from './utils/deletedRecords';
 
 /**
  * Universal deep sanitization helper.
@@ -122,14 +133,15 @@ export async function deleteAllLeadsFromFirebase() {
  * Bulk sync ALL leads (including notes, change logs, follow-ups, and visit history) to Firebase Firestore and Supabase
  */
 export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
-  if (!leads?.length) return 0;
+  const activeLeads = (leads || []).filter(lead => lead?.id && !isLeadDeleted(lead));
+  if (!activeLeads.length) return 0;
   let committed = 0;
 
   // 1. Sync to Firebase Firestore in batches of 400 (Firestore limit is 500 ops per batch)
   try {
     const firestoreBatchSize = 400;
-    for (let index = 0; index < leads.length; index += firestoreBatchSize) {
-      const chunk = leads.slice(index, index + firestoreBatchSize).filter(lead => lead?.id);
+    for (let index = 0; index < activeLeads.length; index += firestoreBatchSize) {
+      const chunk = activeLeads.slice(index, index + firestoreBatchSize);
       const batch = writeBatch(db);
       for (const lead of chunk) {
         batch.set(doc(db, 'leads', lead.id), cleanLeadForFirestore(lead));
@@ -143,22 +155,24 @@ export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
   }
 
   // 2. Dual-write to Supabase in chunks of 100
-  try {
-    const chunkSize = 100;
-    for (let index = 0; index < leads.length; index += chunkSize) {
-      const chunk = leads.slice(index, index + chunkSize).filter(lead => lead?.id);
-      const rows = chunk.map(leadToRow);
-      await supabase.from('leads').upsert(rows);
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const chunkSize = 100;
+      for (let index = 0; index < activeLeads.length; index += chunkSize) {
+        const chunk = activeLeads.slice(index, index + chunkSize);
+        const rows = chunk.map(leadToRow);
+        await supabase.from('leads').upsert(rows);
+      }
+    } catch (error) {
+      // If Supabase quota is restricted, Firebase Firestore keeps data safe
     }
-  } catch (error) {
-    // If Supabase quota is restricted, Firebase Firestore keeps data safe
   }
 
-  return committed || leads.length;
+  return committed || activeLeads.length;
 }
 
 export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
-  if (!lead?.id) return false;
+  if (!lead?.id || isLeadDeleted(lead)) return false;
   let firestoreSuccess = false;
 
   // 1. Write to Firebase Firestore
@@ -171,98 +185,229 @@ export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
   }
 
   // 2. Dual-write to Supabase
-  try {
-    const row = leadToRow(lead);
-    const { error } = await supabase.from('leads').upsert(row);
-    if (!error) return true;
-  } catch (error) {
-    if (!firestoreSuccess) {
-      reportCloudWriteError(error, 'Saving lead');
-      return false;
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const row = leadToRow(lead);
+      const { error } = await supabase.from('leads').upsert(row);
+      if (!error) return true;
+    } catch (error) {
+      if (!firestoreSuccess) {
+        reportCloudWriteError(error, 'Saving lead');
+        return false;
+      }
     }
   }
   return true;
 }
 
-export async function deleteLeadFromFirebase(leadId: string): Promise<boolean> {
-  if (!leadId) return false;
-
-  // 1. Delete from Firebase Firestore
+export async function syncDeletedLeadTombstonesToCloud(tombstones: DeletedLeadTombstones): Promise<void> {
   try {
-    const docRef = doc(db, 'leads', leadId);
-    await deleteDoc(docRef);
+    await setDoc(doc(db, 'crm_settings', 'deleted_leads'), {
+      data: tombstones,
+      updated_at: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[Firebase Firestore] Deleted leads tombstone sync notice:', err);
+  }
+  if (isSupabaseQuotaBlocked()) return;
+  try {
+    await supabase.from('crm_settings').upsert({
+      id: 'deleted_leads',
+      data: tombstones,
+      updated_at: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[Supabase] Deleted leads tombstone sync notice:', err);
+  }
+}
+
+export async function deleteLeadFromFirebase(leadId: string, aliases: string[] = []): Promise<boolean> {
+  const ids = Array.from(new Set([leadId, ...aliases].map(id => (id || '').trim()).filter(Boolean)));
+  if (ids.length === 0) return false;
+
+  // 0. Record local & cloud tombstones so delta sync / offline tabs never resurrect the lead
+  const nextTombstones = recordDeletedLeadTombstone(ids);
+  await syncDeletedLeadTombstonesToCloud(nextTombstones);
+
+  let firestoreOk = true;
+  // 1. Delete from Firebase Firestore (both canonical doc ID and any non-canonical doc matched by id/displayId)
+  try {
+    await Promise.all(ids.map(id => deleteDoc(doc(db, 'leads', id))));
+    for (const id of ids) {
+      const byIdSnap = await getDocs(query(collection(db, 'leads'), where('id', '==', id)));
+      for (const d of byIdSnap.docs) {
+        await deleteDoc(d.ref);
+      }
+      const byDisplaySnap = await getDocs(query(collection(db, 'leads'), where('displayId', '==', id)));
+      for (const d of byDisplaySnap.docs) {
+        await deleteDoc(d.ref);
+      }
+    }
   } catch (fErr) {
-    console.warn('[Firebase Firestore] Delete error:', fErr);
+    firestoreOk = false;
+    console.warn('[Firebase Firestore] Delete lead error:', fErr);
   }
 
   // 2. Delete from Supabase
-  try {
-    const { error } = await supabase.from('leads').delete().eq('id', leadId);
-    if (error) throw error;
-  } catch (error) {
-    // ignore
+  let supabaseOk = true;
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const { error } = await supabase.from('leads').delete().in('id', ids);
+      if (error) throw error;
+    } catch (error) {
+      supabaseOk = false;
+      if (!firestoreOk) {
+        reportCloudWriteError(error, 'Deleting lead');
+      }
+    }
   }
-  return true;
+
+  // 3. Also purge from local Express storage if running locally
+  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    try {
+      await fetch(`/api/leads/${encodeURIComponent(leadId)}`, { method: 'DELETE' });
+    } catch {}
+  }
+
+  return firestoreOk || supabaseOk;
+}
+
+export async function syncDeletedStaffTombstonesToCloud(tombstones: DeletedStaffTombstones): Promise<void> {
+  try {
+    await setDoc(doc(db, 'crm_settings', 'deleted_staff'), {
+      data: tombstones,
+      updated_at: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[Firebase Firestore] Deleted staff tombstone sync notice:', err);
+  }
+  if (isSupabaseQuotaBlocked()) return;
+  try {
+    await supabase.from('crm_settings').upsert({
+      id: 'deleted_staff',
+      data: tombstones,
+      updated_at: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn('[Supabase] Deleted staff tombstone sync notice:', err);
+  }
 }
 
 /**
  * Bulk sync all staff accounts and credentials to Firebase Firestore and Supabase
  */
 export async function syncStaffToFirebase(staffList: Staff[]) {
-  if (!staffList || staffList.length === 0) return;
+  const activeStaff = (staffList || []).filter(s => s?.id && !isStaffDeleted(s));
+  if (activeStaff.length === 0) return;
 
   // 1. Write to Firebase Firestore
   try {
     const batch = writeBatch(db);
-    for (const m of staffList) {
-      if (m?.id) {
-        batch.set(doc(db, 'staff', m.id), cleanForFirestore(m));
-      }
+    for (const m of activeStaff) {
+      batch.set(doc(db, 'staff', m.id), cleanForFirestore(m));
     }
     await batch.commit();
-    console.log(`✓ Firebase Firestore: synced ${staffList.length} staff records.`);
+    console.log(`✓ Firebase Firestore: synced ${activeStaff.length} staff records.`);
   } catch (fErr) {
     console.warn('[Firebase Firestore] syncStaff notice:', fErr);
   }
 
   // 2. Dual-write to Supabase
-  try {
-    const rows = staffList.filter(s => s?.id).map(m => ({
-      id: m.id,
-      name: m.name || 'Staff',
-      email: m.email || null,
-      phone: m.phone || null,
-      role: m.role || 'Telecaller',
-      status: m.status || 'Active',
-      branch: m.branch || (m as any).location || null,
-      data: m,
-      updated_at: new Date().toISOString()
-    }));
-    await supabase.from('staff').upsert(rows);
-  } catch (err) {
-    // ignore
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const rows = activeStaff.map(m => ({
+        id: m.id,
+        name: m.name || 'Staff',
+        email: m.email || null,
+        phone: m.phone || null,
+        role: m.role || 'Telecaller',
+        status: m.status || 'Active',
+        branch: m.branch || (m as any).location || null,
+        data: m,
+        updated_at: new Date().toISOString()
+      }));
+      await supabase.from('staff').upsert(rows);
+    } catch (err) {
+      // ignore
+    }
   }
 }
 
 /** Shared employee updates via Firebase Firestore and Supabase Realtime */
 export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onError?: (error: any) => void) {
-  let cachedStaff: Staff[] = [];
+  let firestoreStaff: Staff[] | null = null;
+  let supabaseStaff: Staff[] | null = null;
+  const backgroundPurgedIds = new Set<string>();
+
+  const scrubDeletedCloudStaff = (deletedMembers: Staff[]) => {
+    for (const member of deletedMembers) {
+      const key = member?.id || member?.email;
+      if (!key || backgroundPurgedIds.has(key)) continue;
+      backgroundPurgedIds.add(key);
+      deleteStaffFromFirebase(member.id || '', member.email).catch(() => {});
+    }
+  };
+
+  const emitMergedStaff = () => {
+    const mergedMap = new Map<string, Staff>();
+    // Apply Supabase first, then Firestore so canonical Firestore edits take precedence while merging
+    const sources = [supabaseStaff || [], firestoreStaff || []];
+    const zombieDeleted: Staff[] = [];
+    for (const source of sources) {
+      for (const member of source) {
+        if (!member?.id) continue;
+        if (isStaffDeleted(member)) {
+          zombieDeleted.push(member);
+          mergedMap.delete(member.id);
+          continue;
+        }
+        mergedMap.set(member.id, member);
+      }
+    }
+    if (zombieDeleted.length > 0) {
+      scrubDeletedCloudStaff(zombieDeleted);
+    }
+    const result = Array.from(mergedMap.values()).filter(s => s && !isStaffDeleted(s));
+    if (result.length > 0 || (firestoreStaff !== null && supabaseStaff !== null)) {
+      onStaff(result);
+    }
+  };
+
+  // Keep cloud deleted-staff tombstones synchronized in both directions
+  const mergedLocal = getDeletedStaffTombstones();
+  syncDeletedStaffTombstonesToCloud(mergedLocal).catch(() => {});
+
+  let unsubTombstoneFirestore: (() => void) | null = null;
+  try {
+    unsubTombstoneFirestore = onSnapshot(doc(db, 'crm_settings', 'deleted_staff'), (snap) => {
+      const val = snap.data()?.data;
+      if (val && typeof val === 'object') {
+        mergeCloudDeletedStaffTombstones(val);
+        emitMergedStaff();
+      }
+    }, () => {});
+  } catch {}
 
   // 1. Listen to Firebase Firestore Realtime
   let unsubFirestore: (() => void) | null = null;
   try {
     unsubFirestore = onSnapshot(collection(db, 'staff'), (snapshot) => {
-      if (!snapshot.empty) {
-        const list: Staff[] = [];
-        snapshot.forEach(d => {
-          const s = d.data() as Staff;
-          if (s?.id) list.push(s);
-        });
-        if (list.length > 0) {
-          cachedStaff = list;
-          onStaff(cachedStaff);
+      const list: Staff[] = [];
+      const zombieDeleted: Staff[] = [];
+      snapshot.forEach(d => {
+        const s = d.data() as Staff;
+        if (!s?.id) return;
+        if (isStaffDeleted(s)) {
+          zombieDeleted.push(s);
+          return;
         }
+        list.push(s);
+      });
+      if (zombieDeleted.length > 0) {
+        scrubDeletedCloudStaff(zombieDeleted);
       }
+      firestoreStaff = list;
+      emitMergedStaff();
     }, (err) => {
       console.warn('[Firebase Firestore] Staff subscription notice:', err);
     });
@@ -272,43 +417,86 @@ export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onEr
 
   // 2. Supabase fetch and channel listener (skipped when quota-restricted)
   let channel: any = null;
+  let tombstoneChannel: any = null;
   if (!isSupabaseQuotaBlocked()) {
+    const fetchTombstones = async () => {
+      try {
+        const { data } = await supabase.from('crm_settings').select('data').eq('id', 'deleted_staff').maybeSingle();
+        if (data?.data) {
+          mergeCloudDeletedStaffTombstones(data.data);
+          emitMergedStaff();
+        }
+      } catch {}
+    };
+
     const fetchStaff = async () => {
       try {
         const { data, error } = await supabase.from('staff').select('id, name, email, phone, role, status, branch, data, updated_at');
-        if (!error && data && data.length > 0) {
-          cachedStaff = data.map(r => (r.data || r) as Staff);
-          onStaff(cachedStaff);
+        if (!error && data) {
+          const active: Staff[] = [];
+          const zombieDeleted: Staff[] = [];
+          for (const row of data) {
+            const member = (row.data || row) as Staff;
+            if (!member?.id) continue;
+            if (isStaffDeleted(member)) {
+              zombieDeleted.push(member);
+              continue;
+            }
+            active.push(member);
+          }
+          if (zombieDeleted.length > 0) {
+            scrubDeletedCloudStaff(zombieDeleted);
+          }
+          supabaseStaff = active;
+          emitMergedStaff();
         }
       } catch (err) {
         onError?.(err);
       }
     };
 
-    fetchStaff();
+    fetchTombstones().finally(() => fetchStaff());
+
+    tombstoneChannel = createRealtimeChannel('deleted_staff_tombstones_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.deleted_staff' },
+        (payload) => {
+          const val = (payload.new as any)?.data;
+          if (val && typeof val === 'object') {
+            mergeCloudDeletedStaffTombstones(val);
+            emitMergedStaff();
+          }
+        }
+      )
+      .subscribe();
 
     channel = createRealtimeChannel('staff_realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'staff' },
         (payload) => {
-          if (payload.eventType === 'INSERT') {
-            const newMember = (payload.new?.data || payload.new) as Staff;
-            if (newMember?.id) {
-              cachedStaff = [...cachedStaff.filter(s => s.id !== newMember.id), newMember];
-              onStaff(cachedStaff);
-            }
-          } else if (payload.eventType === 'UPDATE') {
-            const updatedMember = (payload.new?.data || payload.new) as Staff;
-            if (updatedMember?.id) {
-              cachedStaff = cachedStaff.map(s => s.id === updatedMember.id ? updatedMember : s);
-              onStaff(cachedStaff);
+          const current = supabaseStaff || [];
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const member = (payload.new?.data || payload.new) as Staff;
+            if (member?.id) {
+              if (isStaffDeleted(member)) {
+                supabaseStaff = current.filter(s => s.id !== member.id);
+                scrubDeletedCloudStaff([member]);
+              } else {
+                const exists = current.some(s => s.id === member.id);
+                supabaseStaff = exists
+                  ? current.map(s => s.id === member.id ? member : s)
+                  : [...current, member];
+              }
+              emitMergedStaff();
             }
           } else if (payload.eventType === 'DELETE') {
             const deletedId = (payload.old as any)?.id;
             if (deletedId) {
-              cachedStaff = cachedStaff.filter(s => s.id !== deletedId);
-              onStaff(cachedStaff);
+              recordDeletedStaffTombstone(deletedId);
+              supabaseStaff = current.filter(s => s.id !== deletedId);
+              emitMergedStaff();
             }
           }
         }
@@ -317,23 +505,57 @@ export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onEr
   }
 
   return () => {
+    unsubTombstoneFirestore?.();
     unsubFirestore?.();
     if (channel) supabase.removeChannel(channel);
+    if (tombstoneChannel) supabase.removeChannel(tombstoneChannel);
   };
 }
 
-export async function deleteStaffFromFirebase(staffId: string) {
+export async function deleteStaffFromFirebase(staffId: string, email?: string): Promise<boolean> {
+  if (!staffId && !email) return false;
+  const nextTombstones = recordDeletedStaffTombstone(staffId, email);
+  await syncDeletedStaffTombstonesToCloud(nextTombstones);
+
+  let firestoreOk = true;
   try {
-    await deleteDoc(doc(db, 'staff', staffId));
+    if (staffId) {
+      await deleteDoc(doc(db, 'staff', staffId));
+      const byIdSnap = await getDocs(query(collection(db, 'staff'), where('id', '==', staffId)));
+      for (const d of byIdSnap.docs) {
+        await deleteDoc(d.ref);
+      }
+    }
+    if (email) {
+      const byEmailSnap = await getDocs(query(collection(db, 'staff'), where('email', '==', email)));
+      for (const d of byEmailSnap.docs) {
+        await deleteDoc(d.ref);
+      }
+    }
   } catch (fErr) {
+    firestoreOk = false;
     console.warn('[Firebase Firestore] Delete staff error:', fErr);
   }
-  try {
-    const { error } = await supabase.from('staff').delete().eq('id', staffId);
-    if (error) throw error;
-  } catch (error) {
-    reportCloudWriteError(error, 'Deleting employee');
+
+  let supabaseOk = true;
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      if (staffId) {
+        const { error } = await supabase.from('staff').delete().eq('id', staffId);
+        if (error) throw error;
+      }
+      if (email) {
+        const { error: emailErr } = await supabase.from('staff').delete().eq('email', email);
+        if (emailErr) throw emailErr;
+      }
+    } catch (error) {
+      supabaseOk = false;
+      if (!firestoreOk) {
+        reportCloudWriteError(error, 'Deleting employee');
+      }
+    }
   }
+  return firestoreOk || supabaseOk;
 }
 
 /** Direct async fetch of all Lead Routing Rules from Firebase Firestore / Supabase */
@@ -750,6 +972,7 @@ export async function syncAutomaticLeadUpdates(updates: Lead[], originals: Lead[
   // Fast batch write to Firestore when Supabase is quota-blocked or unavailable
   const safeFirestoreUpdates: Lead[] = [];
   for (const updated of updates) {
+    if (!updated?.id || isLeadDeleted(updated)) continue;
     const original = before.get(updated.id);
     if (!original) continue;
     if (isSupabaseQuotaBlocked()) {

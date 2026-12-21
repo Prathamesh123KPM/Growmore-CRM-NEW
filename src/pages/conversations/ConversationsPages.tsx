@@ -895,7 +895,6 @@ export const ALL_CRM_EMPLOYEES_LIST = [
   'Nitu Rajbhar',
   'Nilesh Bhagat',
   'Sneha Tiwari',
-  'Tanvi Jadhav',
   'Gaurav Sharma',
   'Naveen Padihar',
   'Pinki Sahani',

@@ -1,4 +1,5 @@
 import { Lead } from '../types';
+import { isLeadDeleted } from './deletedRecords';
 
 export const PRIMARY_LEADS_KEY = 'boss_crm_leads_v105_authoritative';
 const META_KEY = 'boss_crm_leads_meta_v1';
@@ -171,8 +172,13 @@ let saveDebounceTimer: any = null;
 let pendingLeadsToSave: Lead[] | null = null;
 
 /**
- * Flush any pending write immediately (e.g. on page unload).
+ * Flush any pending write immediately (e.g. on page unload or deletion).
  */
+export function flushLeadsSaveNow(leads: Lead[]): void {
+  pendingLeadsToSave = leads;
+  flushPendingLeadsSave();
+}
+
 export function flushPendingLeadsSave(): void {
   if (saveDebounceTimer) {
     clearTimeout(saveDebounceTimer);
@@ -181,7 +187,7 @@ export function flushPendingLeadsSave(): void {
   if (!pendingLeadsToSave || typeof window === 'undefined' || !window.localStorage) {
     return;
   }
-  const leads = pendingLeadsToSave;
+  const leads = pendingLeadsToSave.filter(l => l && !isLeadDeleted(l));
   pendingLeadsToSave = null;
 
   try {
@@ -259,7 +265,7 @@ export function getInitialStoredLeads(): Lead[] | null {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as Lead[];
+        return (parsed as Lead[]).filter(l => l && !isLeadDeleted(l));
       }
     }
   } catch (_) {}

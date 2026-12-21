@@ -1,5 +1,5 @@
 import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
-import { getCloudLeads } from './services/cloudLeadState';
+import { getCloudLeads, removeCloudLead } from './services/cloudLeadState';
 import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
 import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
@@ -27,7 +27,7 @@ import { dispatchMetaLeadCapi } from './services/metaCapiService';
 // Module Components
 import Sidebar from './components/Sidebar';
 import { MobileBottomNavBar } from './components/Mobile/MobileBottomNavBar';
-import { debounceSaveLeads, preserveLegacyCrmCache, pruneLegacyStorageKeys, getAdaptiveInterval, loadLeadsFromIdb, saveLeadsToIdb, clearAllStaleLeadsCache, isMobileClient, PRIMARY_LEADS_KEY, getInitialStoredLeads } from './utils/crmStorage';
+import { debounceSaveLeads, flushLeadsSaveNow, preserveLegacyCrmCache, pruneLegacyStorageKeys, getAdaptiveInterval, loadLeadsFromIdb, saveLeadsToIdb, clearAllStaleLeadsCache, isMobileClient, PRIMARY_LEADS_KEY, getInitialStoredLeads } from './utils/crmStorage';
 import FollowUpReminderToast from './components/FollowUpReminderToast';
 import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
 import { getStoredEmployeeTargets, subscribeToEmployeeTargets } from './services/targetService';
@@ -47,6 +47,7 @@ import { kpmTracker } from './services/kpmErrorTracker';
 import { telemetry } from './services/telemetry';
 import { recalibrateExistingLeadTimestamps } from './services/metaLeadTimestampService';
 import { isLeadAffectedByBatchOrPlaceholderTime } from './utils/metaTimestampUtils';
+import { isStaffDeleted, isLeadDeleted, recordDeletedStaffTombstone } from './utils/deletedRecords';
 
 // Helper for typed lazy named exports
 const lazyNamed = <T extends Record<string, any>, K extends keyof T>(
@@ -276,16 +277,7 @@ export default function App() {
       }
     } catch (e) { }
 
-    const deletedIds = new Set<string>((() => {
-      try {
-        const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
-        return raw ? JSON.parse(raw) : [];
-      } catch {
-        return [];
-      }
-    })());
-
-    return baseStaffList.filter(s => s && !deletedIds.has(s.id)).map(s => {
+    return baseStaffList.filter(s => s && !isStaffDeleted(s)).map(s => {
       const keyWithMonth = `${curMonthKey}_${s.id}`;
       const nameLower = (s.name || '').toLowerCase();
       const targetCfg = empTargets[keyWithMonth] || empTargets[s.id] || empTargets[`${curMonthKey}_${nameLower}`] || empTargets[nameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[s.id];
@@ -723,20 +715,15 @@ export default function App() {
       syncLeadToFirebase(ul);
     });
 
-    // 2. Permanently record dismissed staff ID and remove from staff list + cloud
-    try {
-      const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
-      const existing: string[] = raw ? JSON.parse(raw) : [];
-      if (!existing.includes(dismissed.id)) {
-        localStorage.setItem('boss_crm_deleted_staff_ids_v1', JSON.stringify([...existing, dismissed.id]));
-      }
-    } catch {}
-
-    deleteStaffFromFirebase(dismissed.id);
+    // 2. Permanently record dismissed staff ID & email tombstones and remove from staff list + cloud
+    recordDeletedStaffTombstone(dismissed.id, dismissed.email);
+    void deleteStaffFromFirebase(dismissed.id, dismissed.email);
     setStaff(prev => {
-      const next = prev.filter(s => s.id !== dismissed.id);
+      const next = prev.filter(s => s && s.id !== dismissed.id && !isStaffDeleted(s));
       try {
         localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('growmore_staff_updated'));
+        window.dispatchEvent(new Event('storage'));
       } catch {}
       syncStaffToFirebase(next);
       return next;
@@ -895,12 +882,7 @@ export default function App() {
     if (!isAuthenticated) return;
     return subscribeToFirebaseStaff(cloudStaff => {
       if (!cloudStaff.length) return;
-      let deletedSet = new Set<string>();
-      try {
-        const raw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
-        if (raw) deletedSet = new Set(JSON.parse(raw));
-      } catch {}
-      const activeCloudStaff = cloudStaff.filter(member => member && !deletedSet.has(member.id));
+      const activeCloudStaff = cloudStaff.filter(member => member && !isStaffDeleted(member));
       const empTargets = getStoredEmployeeTargets();
       const now = new Date();
       const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -1146,6 +1128,7 @@ export default function App() {
       ...leadToSave,
       ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
     };
+    if (isLeadDeleted(sanitizedLead)) return;
 
     setLeads(prev => {
       const exists = prev.some(l => l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId);
@@ -1163,39 +1146,42 @@ export default function App() {
     if (!updatedLeadsList || updatedLeadsList.length === 0) return;
 
     const updateMap = new Map<string, Lead>();
-    const sanitizedList = updatedLeadsList.map(lead => {
-      const resolved = resolveMissedLeadState(lead, lead.status);
-      const isNeetu = 
-        resolved.assignedStaffId === 'emp_9' || 
-        resolved.telecallerStaffId === 'emp_9' || 
-        isNeetuOrNitu(resolved.assignedTo) || 
-        isNeetuOrNitu(resolved.telecallerName);
+    const sanitizedList = updatedLeadsList
+      .filter(lead => lead && !isLeadDeleted(lead))
+      .map(lead => {
+        const resolved = resolveMissedLeadState(lead, lead.status);
+        const isNeetu = 
+          resolved.assignedStaffId === 'emp_9' || 
+          resolved.telecallerStaffId === 'emp_9' || 
+          isNeetuOrNitu(resolved.assignedTo) || 
+          isNeetuOrNitu(resolved.telecallerName);
 
-      let leadToSave: Lead = { ...resolved };
-      if (isNeetu) {
-        leadToSave.assignedStaffId = 'emp_9';
-        leadToSave.assignedTo = 'Nitu Rajbhar';
-        leadToSave.telecallerStaffId = 'emp_9';
-        leadToSave.telecallerName = 'Nitu Rajbhar';
-      }
+        let leadToSave: Lead = { ...resolved };
+        if (isNeetu) {
+          leadToSave.assignedStaffId = 'emp_9';
+          leadToSave.assignedTo = 'Nitu Rajbhar';
+          leadToSave.telecallerStaffId = 'emp_9';
+          leadToSave.telecallerName = 'Nitu Rajbhar';
+        }
 
-      const isAssigned = Boolean(
-        leadToSave.assignedStaffId && 
-        leadToSave.assignedStaffId !== 'unassigned' && 
-        leadToSave.assignedStaffId !== '' &&
-        leadToSave.assignedTo &&
-        leadToSave.assignedTo !== 'Unassigned'
-      );
-      const sanitized: Lead = {
-        ...leadToSave,
-        ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
-      };
-      updateMap.set(sanitized.id, sanitized);
-      if ((sanitized as any).displayId) {
-        updateMap.set((sanitized as any).displayId, sanitized);
-      }
-      return sanitized;
-    });
+        const isAssigned = Boolean(
+          leadToSave.assignedStaffId && 
+          leadToSave.assignedStaffId !== 'unassigned' && 
+          leadToSave.assignedStaffId !== '' &&
+          leadToSave.assignedTo &&
+          leadToSave.assignedTo !== 'Unassigned'
+        );
+        const sanitized: Lead = {
+          ...leadToSave,
+          ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
+        };
+        updateMap.set(sanitized.id, sanitized);
+        if ((sanitized as any).displayId) {
+          updateMap.set((sanitized as any).displayId, sanitized);
+        }
+        return sanitized;
+      });
+    if (sanitizedList.length === 0) return;
 
     setLeads(prev => {
       const nextList = prev.map(l => {
@@ -1913,12 +1899,19 @@ export default function App() {
                     onAddBulkLeads={handleBulkAddLeads}
                     onUpdateLead={handleUpdateLead}
                     onDeleteLead={(leadId) => {
+                      const targetLead = leads.find(l => l.id === leadId || (l as any).displayId === leadId);
+                      const aliases = targetLead
+                        ? [targetLead.id, (targetLead as any).displayId].filter((v): v is string => Boolean(v))
+                        : [leadId];
+                      removeCloudLead(aliases);
                       setLeads(prev => {
-                        const updated = prev.filter(l => l.id !== leadId);
-                        debounceSaveLeads(updated);
+                        const updated = prev.filter(
+                          l => l.id !== leadId && (l as any).displayId !== leadId && !isLeadDeleted(l)
+                        );
+                        flushLeadsSaveNow(updated);
                         return updated;
                       });
-                      deleteLeadFromFirebase(leadId);
+                      void deleteLeadFromFirebase(targetLead?.id || leadId, aliases);
                     }}
                     allStaff={staff}
                     currentUser={currentUser}

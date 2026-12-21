@@ -12,6 +12,7 @@ const naveenImg = new URL('./naveen.jpeg', import.meta.url).href;
 const vaibhaviImg = new URL('./vaibhavi.jpeg', import.meta.url).href;
 
 import { getInitialPasswordHash, migrateStaffMember, migrateStaffList } from './auth/passwordService';
+import { isStaffDeleted } from './utils/deletedRecords';
 
 /**
  * DEPRECATED: Plain text passwords are no longer stored or exposed in Growmore CRM.
@@ -290,24 +291,6 @@ export const RAW_STAFF_LIST: Staff[] = [
     completedLeads: 58,
   },
   {
-    id: 'emp_12',
-    name: 'Tanvi Jadhav',
-    avatar: createInitialsAvatar('Tanvi Jadhav', 'F59E0B'),
-    email: 'tanvi.jadhav@growmore.com',
-    phone: '+91 89834 95386',
-    department: 'Sales',
-    designation: 'Telecaller & Sales Executive',
-    role: 'Sales Executive',
-    status: 'Active',
-    joiningDate: '2024-06-01',
-    location: 'Palghar',
-    idNo: '10',
-    targetLeads: 40,
-    completedLeads: 33,
-    salesTarget: 25000000,
-    salesAchieved: 20000000,
-  },
-  {
     id: 'emp_13',
     name: 'Gaurav Sharma',
     avatar: createInitialsAvatar('Gaurav Sharma', '3B82F6'),
@@ -461,7 +444,7 @@ export const RAW_STAFF_LIST: Staff[] = [
   }
 ];
 
-export const INITIAL_STAFF: Staff[] = RAW_STAFF_LIST.map(st => migrateStaffMember({
+export const INITIAL_STAFF: Staff[] = RAW_STAFF_LIST.filter(st => !isStaffDeleted(st)).map(st => migrateStaffMember({
   ...st,
   targetLeads: 0,
   completedLeads: 0,
@@ -500,20 +483,18 @@ export const INITIAL_FOLLOW_UPS: FollowUpSchedule[] = [];
 export const INITIAL_ACTIVITY_LOGS: ActivityLog[] = [];
 
 export function getStoredStaffList(): Staff[] {
-  if (typeof window === 'undefined') return INITIAL_STAFF;
+  if (typeof window === 'undefined') return INITIAL_STAFF.filter(s => s && !isStaffDeleted(s));
   try {
-    const deletedRaw = localStorage.getItem('boss_crm_deleted_staff_ids_v1');
-    const deletedSet = new Set<string>(deletedRaw ? JSON.parse(deletedRaw) : []);
     const saved = localStorage.getItem('boss_crm_staff_v4');
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return migrateStaffList(parsed).filter(s => s && !deletedSet.has(s.id));
+        return migrateStaffList(parsed).filter(s => s && !isStaffDeleted(s));
       }
     }
-    return INITIAL_STAFF.filter(s => s && !deletedSet.has(s.id));
+    return INITIAL_STAFF.filter(s => s && !isStaffDeleted(s));
   } catch (e) {
-    return INITIAL_STAFF;
+    return INITIAL_STAFF.filter(s => s && !isStaffDeleted(s));
   }
 }
 
@@ -546,6 +527,9 @@ export function updateStoredStaff(updated: Staff): void {
       ...updated,
       branch: updated.branch || updated.location
     });
+    if (isStaffDeleted(migrated)) {
+      return;
+    }
     const idx = RAW_STAFF_LIST.findIndex(s => s.id === migrated.id || s.name.toLowerCase() === migrated.name.toLowerCase());
     if (idx !== -1) {
       RAW_STAFF_LIST[idx] = { ...RAW_STAFF_LIST[idx], ...migrated };
@@ -555,7 +539,8 @@ export function updateStoredStaff(updated: Staff): void {
       INITIAL_STAFF[initIdx] = { ...INITIAL_STAFF[initIdx], ...migrated };
     }
     const saved = localStorage.getItem('boss_crm_staff_v4');
-    let staffList: Staff[] = saved ? migrateStaffList(JSON.parse(saved)) : [...RAW_STAFF_LIST.map(migrateStaffMember)];
+    let staffList: Staff[] = (saved ? migrateStaffList(JSON.parse(saved)) : [...RAW_STAFF_LIST.map(migrateStaffMember)])
+      .filter(s => s && !isStaffDeleted(s));
     const sIdx = staffList.findIndex(s => s.id === migrated.id || s.name.toLowerCase() === migrated.name.toLowerCase());
     if (sIdx !== -1) {
       staffList[sIdx] = { ...staffList[sIdx], ...migrated };

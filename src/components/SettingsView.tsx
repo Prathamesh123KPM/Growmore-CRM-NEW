@@ -13,6 +13,7 @@ import { Badge } from './shared/Badge';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
 import { Lead, Staff } from '../types';
 import { RAW_STAFF_LIST, INITIAL_BRANCHES, updateStoredStaff, getStoredStaffList } from '../data';
+import { isStaffDeleted } from '../utils/deletedRecords';
 import { MetaTokenHealthBanner } from './MetaTokenHealthBanner';
 import FormProjectMappingTable from './FormProjectMappingTable';
 import { lazy as reactLazy, Suspense as ReactSuspense } from 'react';
@@ -54,7 +55,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; g
 ];
 
 // ── All 19 Company Employees Data ──────────────────────────────────────────────
-const MOCK_USERS = RAW_STAFF_LIST.map((staff, idx) => ({
+const MOCK_USERS = RAW_STAFF_LIST.filter(staff => !isStaffDeleted(staff)).map((staff, idx) => ({
   id: staff.id,
   name: staff.name,
   email: staff.email,
@@ -328,7 +329,7 @@ interface UsersTabProps {
 }
 
 export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteStaff }: UsersTabProps) {
-  const displayStaff = allStaff.length > 0 ? allStaff : getStoredStaffList();
+  const displayStaff = (allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(s => s && !isStaffDeleted(s));
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
