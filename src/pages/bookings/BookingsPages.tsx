@@ -412,7 +412,7 @@ function FullBookingModal({
           
           {isEditing ? (
             /* Inline Edit Form */
-            <form onSubmit={handleSaveEditSubmit} className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-200">
+            <form onSubmit={handleSaveEditSubmit} noValidate className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-200">
               <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                 <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <Edit className="w-4 h-4 text-purple-600" /> Edit Booking Data & Terms
@@ -1399,6 +1399,10 @@ export function AdminBookingsPage({
       unitNumber: unit,
       bookingUnitNo: unit,
       unitType: conf,
+      carpetAreaSqft: '685 sq.ft.',
+      carpetArea: '685 sq.ft.',
+      otherCharges: 'Parking ₹ 1,50,000 + Club & Society Charges',
+      otherThings: 'Parking ₹ 1,50,000 + Club & Society Charges',
       bookingAgreementValue: valStr,
       bookingValue: valStr,
       bookingTokenAmount: '₹1,00,000',
@@ -1837,7 +1841,7 @@ export function AdminBookingsPage({
               </button>
             </div>
 
-            <form onSubmit={handleNewBookingSubmit} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto">
+            <form onSubmit={handleNewBookingSubmit} noValidate className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto">
               <div>
                 <label className="block text-slate-700 font-bold mb-1">
                   Link to Existing CRM Lead <span className="text-rose-500">*</span>
@@ -1856,6 +1860,10 @@ export function AdminBookingsPage({
                       if (found.projectInterested) setNewProject(found.projectInterested);
                       if (found.unitNumber || found.bookingUnitNo) setNewUnitNumber(found.unitNumber || found.bookingUnitNo || '');
                       if (found.propertyType) setNewConfig(found.propertyType as string);
+                      const preCarpet = extractBookingCarpetArea(found);
+                      const preOther = extractBookingOtherCharges(found);
+                      if (preCarpet) setNewCarpetArea(preCarpet);
+                      if (preOther) setNewOtherCharges(preOther);
                     }
                   }}
                   options={leads.map(l => ({
@@ -2540,6 +2548,9 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       setApplicantName('');
       setApplicantPhone('');
       setUnitNumber('');
+      setCarpetAreaInput('');
+      setOtherChargesInput('');
+      setAddBookingErrors({});
       setBookingRevenueInput('');
     } finally {
       setIsSavingAddBooking(false);
@@ -3017,7 +3028,15 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                         <td className="p-3 font-semibold text-slate-600 font-mono" title={getBookingAdminTooltip(row)}>{formatBookingId(row)}</td>
                         <td className="p-3 font-mono font-semibold text-[#6b52d1]" title={getLeadAdminTooltip((row as any).rawLead || row.leadId)}>{formatLeadId(row.leadId || row)}</td>
                         <td className="p-3 font-bold text-slate-900">{applicantStr}</td>
-                        <td className="p-3 text-slate-700 font-medium">{projectUnitStr}</td>
+                        <td className="p-3 text-slate-700 font-medium">
+                          <span>{projectUnitStr}</span>
+                          {(extractBookingCarpetArea(matchedLead || row) || extractBookingOtherCharges(matchedLead || row)) && (
+                            <span className="block text-[10px] text-slate-500 mt-0.5">
+                              Carpet: <strong className="font-mono">{extractBookingCarpetArea(matchedLead || row) || '—'}</strong>
+                              {' · '}Other: <strong>{extractBookingOtherCharges(matchedLead || row) || '—'}</strong>
+                            </span>
+                          )}
+                        </td>
                         <td className="p-3 font-extrabold text-emerald-700 font-mono">
                           {agreementValueStr}
                         </td>
@@ -3116,7 +3135,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
               </button>
             </div>
 
-            <form onSubmit={handleAddPropertyBookingSubmit} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto">
+            <form onSubmit={handleAddPropertyBookingSubmit} noValidate className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto">
               <div>
                 <label className="block text-slate-700 font-bold mb-1">
                   Link to Existing CRM Lead <span className="text-rose-500">*</span>
@@ -3135,6 +3154,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                       if (found.projectInterested) setProjectName(found.projectInterested);
                       if (found.unitNumber || found.bookingUnitNo) setUnitNumber(found.unitNumber || found.bookingUnitNo || '');
                       if (found.propertyType) setConfiguration(found.propertyType as string);
+                      const preCarpet = extractBookingCarpetArea(found);
+                      const preOther = extractBookingOtherCharges(found);
+                      if (preCarpet) setCarpetAreaInput(preCarpet);
+                      if (preOther) setOtherChargesInput(preOther);
                     }
                   }}
                   options={scopedAssignableLeads.map(l => ({

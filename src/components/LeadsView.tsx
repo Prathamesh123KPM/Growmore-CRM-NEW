@@ -14348,7 +14348,7 @@ export default function LeadsView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveBookingDetails} className="flex-1 overflow-y-auto px-6 space-y-5 text-xs pb-4">
+            <form onSubmit={handleSaveBookingDetails} noValidate className="flex-1 overflow-y-auto px-6 space-y-5 text-xs pb-4">
 
               {/* STAGE SELECTION: TENTATIVE CONFIRM VS CONFIRMED BOOKING */}
               <div className="bg-gradient-to-r from-amber-50 via-purple-50 to-emerald-50 p-4 rounded-2xl border-2 border-amber-300 shadow-2xs space-y-2">
