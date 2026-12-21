@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Lead, LeadStatus, Staff } from '../types';
+import { buildBookingApprovalMetadata } from '../utils/bookingDatesUtils';
 import { matchesLeadVisitParticipant, isBookedLead } from '../leadRouting';
 import { formatDate, formatINR } from '../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, PipelineStageConfig } from '../services/pipelineStagesService';
@@ -70,10 +71,11 @@ export default function KanbanView({
         siteVisitCompletedAt: formatDate(new Date()),
       } : {}),
       ...(isBooked ? {
-        bookedAt: lead.bookedAt || new Date().toISOString(),
-        bookingStatus: 'Conducted',
-        bookingApprovalStatus: 'Approved',
-        bookingConfirmationStage: 'Confirmed'
+        ...buildBookingApprovalMetadata({
+          existingLead: lead,
+          approvedBy: currentUser.name,
+        }),
+        bookingApprovalRequestedBy: lead.bookingApprovalRequestedBy || currentUser.name,
       } : {}),
       followUpHistory: [
         ...lead.followUpHistory,

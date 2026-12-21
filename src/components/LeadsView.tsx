@@ -2162,15 +2162,11 @@ export default function LeadsView({
       siteVisitDone: isRevisit ? true : (isBooked ? true : (isPostVisit ? true : leadToUpdate.siteVisitDone)),
       nextFollowUpDate: isBooked ? undefined : resolvedNextDate,
       ...(isBooked ? {
-        ...buildBookingSubmissionMetadata({
+        ...buildBookingApprovalMetadata({
           existingLead: leadToUpdate,
-          submittedBy: userName,
+          approvedBy: userName,
         }),
-        bookingStatus: 'Conducted',
-        bookingApprovalStatus: 'Approved',
-        bookingConfirmationStage: 'Confirmed',
-        bookingApprovedAt: new Date().toISOString(),
-        bookingApprovedBy: userName,
+        bookingApprovalRequestedBy: leadToUpdate.bookingApprovalRequestedBy || userName,
         bookingCustomerName: leadToUpdate.bookingCustomerName || leadToUpdate.name,
         bookingCustomerPhone: leadToUpdate.bookingCustomerPhone || leadToUpdate.phone
       } : {

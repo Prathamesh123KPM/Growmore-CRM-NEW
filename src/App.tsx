@@ -39,7 +39,7 @@ import { deduplicateIncomingLead, processIncomingLeadsBatch } from './utils/lead
 import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries24h, resolveMissedLeadState, scopeLeadsByRoleAndBranch, isLeadMissedCall, isOverdueFollowup, isLeadNewEnquiry, isLeadNoFutureActivity } from './services/crmMetricsService';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
-import { buildBookingApprovalMetadata, resolveBookingSubmittedAt } from './utils/bookingDatesUtils';
+import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, preservePermanentBookingTimestamps } from './utils/bookingDatesUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
 import { cleanExistingLeadRecords } from './services/formProjectMappingService';
 import { ensureLeadDisplayIds } from './services/displayIdService';
@@ -1120,16 +1120,21 @@ export default function App() {
     };
     if (isLeadDeleted(sanitizedLead)) return;
 
+    const existingForGuard = leads.find(
+      l => l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId
+    );
+    const guardedLead = preservePermanentBookingTimestamps(existingForGuard, sanitizedLead);
+
     setLeads(prev => {
-      const exists = prev.some(l => l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId);
+      const exists = prev.some(l => l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId);
       const updated = exists
-        ? prev.map(l => (l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId) ? { ...l, ...sanitizedLead } : l)
-        : [sanitizedLead, ...prev];
+        ? prev.map(l => (l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId) ? preservePermanentBookingTimestamps(l, { ...l, ...guardedLead }) : l)
+        : [guardedLead, ...prev];
       debounceSaveLeads(updated);
       return updated;
     });
 
-    syncLeadToFirebase(sanitizedLead);
+    syncLeadToFirebase(guardedLead);
   };
 
   const handleBatchUpdateLeads = (updatedLeadsList: Lead[]) => {

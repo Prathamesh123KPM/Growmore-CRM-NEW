@@ -38,7 +38,7 @@ export function resolveBookingApprovedAt(
 
 /**
  * Builds consistent metadata when an employee marks a lead as Booking Done / submits a booking.
- * Always records bookingSubmittedAt & bookingApprovalRequestedAt and resets any prior approval timestamp.
+ * Preserves any existing original submission timestamp permanently and records nowIso only if unset.
  */
 export function buildBookingSubmissionMetadata(params: {
   existingLead?: Partial<Lead> | null;
@@ -47,17 +47,18 @@ export function buildBookingSubmissionMetadata(params: {
 }) {
   const nowIso = params.nowIso || new Date().toISOString();
   const existing = params.existingLead;
+  const originalSubmittedAt = resolveBookingSubmittedAt(existing) || nowIso;
   const requester =
-    nonEmptyString(params.submittedBy) ||
     nonEmptyString(existing?.bookingApprovalRequestedBy) ||
+    nonEmptyString(params.submittedBy) ||
     nonEmptyString(existing?.assignedTo) ||
     'Staff';
 
   return {
-    bookingSubmittedAt: nowIso,
-    bookingApprovalRequestedAt: nowIso,
+    bookingSubmittedAt: originalSubmittedAt,
+    bookingApprovalRequestedAt: nonEmptyString(existing?.bookingApprovalRequestedAt) || originalSubmittedAt,
     bookingApprovalRequestedBy: requester,
-    bookedAt: nonEmptyString(existing?.bookedAt) || nowIso,
+    bookedAt: nonEmptyString(existing?.bookedAt) || originalSubmittedAt,
     bookingApprovalStatus: 'Pending Approval' as const,
     bookingApprovedAt: undefined,
     bookingApprovedBy: undefined,
@@ -66,7 +67,8 @@ export function buildBookingSubmissionMetadata(params: {
 
 /**
  * Builds consistent metadata when an admin approves a booking.
- * Preserves the original bookingSubmittedAt while recording the exact approval timestamp.
+ * Never overwrites the original bookingSubmittedAt, bookingApprovalRequestedAt, or bookedAt;
+ * preserves both original submission timestamp and approval timestamp permanently.
  */
 export function buildBookingApprovalMetadata(params: {
   existingLead?: Partial<Lead> | null;
@@ -76,6 +78,11 @@ export function buildBookingApprovalMetadata(params: {
   const nowIso = params.nowIso || new Date().toISOString();
   const existing = params.existingLead;
   const submittedAt = resolveBookingSubmittedAt(existing) || nowIso;
+  const existingApprovalStatus = String(existing?.bookingApprovalStatus || '').toLowerCase().trim();
+  const existingApprovedAt =
+    existingApprovalStatus === 'approved' ? nonEmptyString(existing?.bookingApprovedAt) : undefined;
+  const existingApprovedBy =
+    existingApprovalStatus === 'approved' ? nonEmptyString(existing?.bookingApprovedBy) : undefined;
 
   return {
     bookingApprovalStatus: 'Approved' as const,
@@ -84,8 +91,70 @@ export function buildBookingApprovalMetadata(params: {
     bookingSubmittedAt: submittedAt,
     bookingApprovalRequestedAt: nonEmptyString(existing?.bookingApprovalRequestedAt) || submittedAt,
     bookedAt: nonEmptyString(existing?.bookedAt) || submittedAt,
-    bookingApprovedAt: nowIso,
-    bookingApprovedBy: nonEmptyString(params.approvedBy) || 'Sandeep Sharma',
+    bookingApprovedAt: existingApprovedAt || nowIso,
+    bookingApprovedBy: existingApprovedBy || nonEmptyString(params.approvedBy) || 'Sandeep Sharma',
+  };
+}
+
+/**
+ * Guards merged lead updates so once Booking Submitted Date or Booking Approved Date
+ * are recorded on an active booking, subsequent edits, approvals, or sync merges never overwrite them.
+ */
+export function preservePermanentBookingTimestamps(
+  existingLead: Partial<Lead> | null | undefined,
+  incomingLead: Lead
+): Lead {
+  if (!existingLead) return incomingLead;
+
+  const incomingStatus = String(incomingLead.status || '').toLowerCase().trim();
+  const incomingApproval = String(incomingLead.bookingApprovalStatus || '').toLowerCase().trim();
+  const isUnbookedReset =
+    incomingLead.bookingSubmittedAt === undefined &&
+    incomingLead.bookingApprovalRequestedAt === undefined &&
+    incomingLead.bookedAt === undefined &&
+    !incomingApproval &&
+    !['booked', 'booking', 'booking done', 'bookings done', 'deal closed', 'won', 'booking cancelled'].includes(incomingStatus);
+
+  if (isUnbookedReset) {
+    return incomingLead;
+  }
+
+  const preservedSubmittedAt =
+    nonEmptyString(existingLead.bookingSubmittedAt) ||
+    nonEmptyString(existingLead.bookingApprovalRequestedAt) ||
+    nonEmptyString(existingLead.bookedAt) ||
+    resolveBookingSubmittedAt(incomingLead);
+
+  const preservedRequestedAt =
+    nonEmptyString(existingLead.bookingApprovalRequestedAt) ||
+    preservedSubmittedAt;
+
+  const preservedBookedAt =
+    nonEmptyString(existingLead.bookedAt) ||
+    preservedSubmittedAt;
+
+  const shouldPreserveApproved =
+    incomingApproval === 'approved' ||
+    (String(existingLead.bookingApprovalStatus || '').toLowerCase().trim() === 'approved' &&
+      incomingApproval !== 'pending approval' &&
+      incomingApproval !== 'rejected' &&
+      incomingApproval !== 'cancelled');
+
+  const preservedApprovedAt = shouldPreserveApproved
+    ? (nonEmptyString(existingLead.bookingApprovedAt) || nonEmptyString(incomingLead.bookingApprovedAt))
+    : incomingLead.bookingApprovedAt;
+
+  const preservedApprovedBy = shouldPreserveApproved
+    ? (nonEmptyString(existingLead.bookingApprovedBy) || nonEmptyString(incomingLead.bookingApprovedBy))
+    : incomingLead.bookingApprovedBy;
+
+  return {
+    ...incomingLead,
+    ...(preservedSubmittedAt ? { bookingSubmittedAt: preservedSubmittedAt } : {}),
+    ...(preservedRequestedAt ? { bookingApprovalRequestedAt: preservedRequestedAt } : {}),
+    ...(preservedBookedAt ? { bookedAt: preservedBookedAt } : {}),
+    ...(preservedApprovedAt !== undefined ? { bookingApprovedAt: preservedApprovedAt } : {}),
+    ...(preservedApprovedBy !== undefined ? { bookingApprovedBy: preservedApprovedBy } : {}),
   };
 }
 

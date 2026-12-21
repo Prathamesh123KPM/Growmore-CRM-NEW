@@ -6,7 +6,9 @@ import {
   resolveBookingSubmittedAt,
   resolveBookingApprovedAt,
   getBookingTimelineSummary,
+  preservePermanentBookingTimestamps,
 } from '../src/utils/bookingDatesUtils';
+import { mergeLeadUpdates } from '../src/utils/leadUpdates';
 import { Lead } from '../src/types';
 
 test('Booking Submitted Date is automatically recorded when employee marks lead as Booking Done', () => {
@@ -123,4 +125,73 @@ test('getBookingTimelineSummary detects Admin-side approval delays vs on-time em
   assert.equal(pendingDelayed.isDelayedAdminSide, true);
   assert.equal(pendingDelayed.responsibility, 'Admin Delayed');
   assert.match(pendingDelayed.turnaroundLabel, /Admin Pending 2d.*Delayed/);
+});
+
+test('Original submission and approval timestamps remain permanently preserved across subsequent edits and merges', () => {
+  const originalSubmit = '2026-12-10T08:00:00.000Z';
+  const originalApprove = '2026-12-11T14:30:00.000Z';
+  const laterAttempt = '2026-12-21T13:00:00.000Z';
+
+  const existing: Lead = {
+    id: 'lead_perm_1',
+    name: 'Neha Kulkarni',
+    email: 'neha@example.com',
+    phone: '+91 98200 11223',
+    city: 'Palghar',
+    source: 'Meta Ads',
+    status: 'Booked',
+    priority: 'High',
+    assignedTo: 'Pooja Pandey',
+    assignedStaffId: 'emp_pooja',
+    createdDate: '2026-12-09',
+    projectInterested: 'Decent Skyrise',
+    budget: '4500000',
+    propertyType: '2 BHK',
+    notes: '',
+    followUpHistory: [],
+    visitHistory: [],
+    bookingApprovalStatus: 'Approved',
+    bookingSubmittedAt: originalSubmit,
+    bookingApprovalRequestedAt: originalSubmit,
+    bookedAt: originalSubmit,
+    bookingApprovedAt: originalApprove,
+    bookingApprovedBy: 'Sandeep Sharma',
+  };
+
+  // Calling buildBookingApprovalMetadata again at a later date must preserve both original timestamps
+  const reapproved = {
+    ...existing,
+    ...buildBookingApprovalMetadata({
+      existingLead: existing,
+      approvedBy: 'Another Admin',
+      nowIso: laterAttempt,
+    }),
+  };
+  assert.equal(reapproved.bookingSubmittedAt, originalSubmit);
+  assert.equal(reapproved.bookingApprovalRequestedAt, originalSubmit);
+  assert.equal(reapproved.bookedAt, originalSubmit);
+  assert.equal(reapproved.bookingApprovedAt, originalApprove);
+  assert.equal(reapproved.bookingApprovedBy, 'Sandeep Sharma');
+
+  // preservePermanentBookingTimestamps and mergeLeadUpdates must protect both timestamps against accidental overwrite
+  const pollutedUpdate: Lead = {
+    ...existing,
+    bookingSubmittedAt: laterAttempt,
+    bookingApprovalRequestedAt: laterAttempt,
+    bookedAt: laterAttempt,
+    bookingApprovedAt: laterAttempt,
+    notes: 'Updated agreement clause',
+  };
+
+  const guarded = preservePermanentBookingTimestamps(existing, pollutedUpdate);
+  assert.equal(guarded.bookingSubmittedAt, originalSubmit);
+  assert.equal(guarded.bookingApprovalRequestedAt, originalSubmit);
+  assert.equal(guarded.bookedAt, originalSubmit);
+  assert.equal(guarded.bookingApprovedAt, originalApprove);
+  assert.equal(guarded.notes, 'Updated agreement clause');
+
+  const mergedList = mergeLeadUpdates([existing], [pollutedUpdate]);
+  assert.equal(mergedList[0].bookingSubmittedAt, originalSubmit);
+  assert.equal(mergedList[0].bookingApprovedAt, originalApprove);
+  assert.equal(mergedList[0].notes, 'Updated agreement clause');
 });

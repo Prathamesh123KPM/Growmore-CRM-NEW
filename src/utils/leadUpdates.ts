@@ -1,4 +1,5 @@
 import type { Lead } from '../types';
+import { preservePermanentBookingTimestamps } from './bookingDatesUtils';
 
 /** Merge deltas in O(records + updates), retaining unchanged object/array identity. */
 export function mergeLeadUpdates(previous: Lead[], updates: Lead[], insertMissing = true): Lead[] {
@@ -20,7 +21,7 @@ export function mergeLeadUpdates(previous: Lead[], updates: Lead[], insertMissin
       return Object.is(current, value) || (value !== null && typeof value === 'object' && JSON.stringify(current) === JSON.stringify(value));
     })) return lead;
     changed = true;
-    return { ...lead, ...update };
+    return preservePermanentBookingTimestamps(lead, { ...lead, ...update });
   });
   const added: Lead[] = [];
   if (insertMissing) {
