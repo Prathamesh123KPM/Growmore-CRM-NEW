@@ -116,8 +116,8 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
 
   const effectiveBranch = isBranchRestricted ? userBranch : selectedBranch;
 
-  // Filter out Admins (Super Admin / Director / Sandeep Sharma / Hemlata Sharma) as they are leadership, not operational staff
-  const staffOnly = getStoredStaffList().filter(st => !isAdminStaff(st));
+  // Filter out Admins and inactive accounts so report employee filters stay aligned with active operational staff
+  const staffOnly = getStoredStaffList().filter(st => !isAdminStaff(st) && st.status !== 'Inactive');
 
   if (effectiveBranch === 'All') {
     return staffOnly;
@@ -8652,6 +8652,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Booking Approved Date',
       'Approved By',
       'Turnaround / Accountability',
+      'Brokerage Received (Yes/No)',
+      'Invoice Number',
+      'Invoice Date',
       'Booking Status',
       'Agreement Value',
     ];
@@ -8666,6 +8669,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         timeline.approvedAt ? formatDate(timeline.approvedAt) : (lead.bookingApprovalStatus || 'Pending Approval'),
         lead.bookingApprovedBy || (timeline.approvedAt ? 'Sandeep Sharma' : '—'),
         timeline.turnaroundLabel,
+        getBrokerageReceivedYesNo(lead),
+        lead.invoiceNumber || 'Not Issued',
+        lead.invoiceDate ? formatDateOnly(lead.invoiceDate) : '—',
         lead.bookingApprovalStatus || lead.status || 'Booked',
         val > 0 ? formatINR(val) : '—',
       ];
@@ -9340,13 +9346,15 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   <th className="p-3 border-r border-cyan-100">BOOKING SUBMITTED DATE</th>
                   <th className="p-3 border-r border-cyan-100">BOOKING APPROVED DATE</th>
                   <th className="p-3 border-r border-cyan-100">TURNAROUND / DELAY SIDE</th>
+                  <th className="p-3 border-r border-cyan-100">BROKERAGE RECD</th>
+                  <th className="p-3 border-r border-cyan-100">INVOICE</th>
                   <th className="p-3 text-center">STATUS</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-sans text-slate-800">
                 {filteredReportBookingLeads.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-6 text-center text-slate-400 font-semibold">
+                    <td colSpan={8} className="p-6 text-center text-slate-400 font-semibold">
                       No bookings match the active report filters.
                     </td>
                   </tr>
@@ -9396,6 +9404,26 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                           }`}>
                             {timeline.turnaroundLabel}
                           </span>
+                        </td>
+                        <td className="p-3 border-r border-slate-100 text-center whitespace-nowrap">
+                          {(() => {
+                            const brok = getBrokerageReceivedYesNo(lead);
+                            return (
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${brok === 'Yes' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                {brok}
+                              </span>
+                            );
+                          })()}
+                        </td>
+                        <td className="p-3 border-r border-slate-100 whitespace-nowrap font-mono text-[10.5px]">
+                          {lead.invoiceNumber ? (
+                            <div>
+                              <span className="font-bold text-indigo-800 block">{lead.invoiceNumber}</span>
+                              {lead.invoiceDate && <span className="text-[9.5px] text-slate-500">{formatDateOnly(lead.invoiceDate)}</span>}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="p-3 text-center whitespace-nowrap">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${

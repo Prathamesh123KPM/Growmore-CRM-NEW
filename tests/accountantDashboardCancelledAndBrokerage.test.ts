@@ -287,3 +287,92 @@ test('filterBookingInvoiceRecords filters accurately by Invoice Number, Invoice 
     ['b3']
   );
 });
+
+test('Accountant Employee Filter and Booking Report summary compute per-employee counts cleanly', () => {
+  const staffList: any[] = [
+    { id: 'emp_1', name: 'Sandeep Sharma', role: 'Super Admin', location: 'Head Office', status: 'Active' },
+    { id: 'emp_accounts', name: 'Nandani Jha', role: 'Accountant', location: 'Palghar', status: 'Active' },
+    { id: 'emp_pooja', name: 'Pooja Pandey', role: 'Sales Executive', location: 'Boisar', status: 'Active' },
+    { id: 'emp_shubham', name: 'Shubham Pandey', role: 'Sales Executive', location: 'Palghar', status: 'Active' },
+    { id: 'emp_inactive', name: 'Old Staff', role: 'Sales Executive', location: 'Virar', status: 'Inactive' },
+  ];
+
+  const bookings: any[] = [
+    {
+      id: 'ab_1',
+      name: 'Client A',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      projectInterested: 'Boisar Pride',
+      bookingAgreementValue: '4000000',
+      bookingTokenAmount: '100000',
+      brokerageReceived: 'Yes',
+    },
+    {
+      id: 'ab_2',
+      name: 'Client B',
+      status: 'Booked',
+      bookingApprovalStatus: 'Pending Approval',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      projectInterested: 'Boisar Pride',
+      bookingAgreementValue: '5000000',
+      bookingTokenAmount: '150000',
+      brokerageReceived: 'No',
+    },
+    {
+      id: 'ab_3',
+      name: 'Client C',
+      status: 'Booking Cancelled',
+      bookingApprovalStatus: 'Cancelled',
+      cancellationReason: 'Loan rejected',
+      assignedTo: 'Shubham Pandey',
+      assignedStaffId: 'emp_shubham',
+      projectInterested: 'Palghar Greens',
+      bookingAgreementValue: '6000000',
+      brokerageReceived: 'No',
+    },
+  ];
+
+  const allEmpOptions = utils.buildAccountantEmployeeOptions(bookings, staffList, 'All');
+  assert.equal(allEmpOptions.some((e: any) => e.name === 'Nandani Jha' || e.name === 'Sandeep Sharma' || e.name === 'Old Staff'), false);
+  const poojaOpt = allEmpOptions.find((e: any) => e.name === 'Pooja Pandey');
+  assert.equal(poojaOpt?.bookingsCount, 2);
+
+  const boisarEmpOptions = utils.buildAccountantEmployeeOptions(bookings, staffList, 'Boisar');
+  assert.deepEqual(boisarEmpOptions.map((e: any) => e.name), ['Pooja Pandey']);
+
+  const poojaFiltered = utils.filterAccountantBookingRecords(bookings, staffList, {
+    employee: 'Pooja Pandey',
+    bookingStatus: 'Active',
+  });
+  assert.deepEqual(poojaFiltered.map((b: any) => b.id), ['ab_1', 'ab_2']);
+
+  const poojaBrokerageYes = utils.filterAccountantBookingRecords(bookings, staffList, {
+    employee: 'Pooja Pandey',
+    brokerageReceived: 'Yes',
+  });
+  assert.deepEqual(poojaBrokerageYes.map((b: any) => b.id), ['ab_1']);
+
+  const fullSummary = utils.computeAccountantBookingReportSummary(bookings, staffList);
+  assert.equal(fullSummary.totalRecords, 3);
+  assert.equal(fullSummary.activeCount, 2);
+  assert.equal(fullSummary.cancelledCount, 1);
+  assert.equal(fullSummary.brokerageYesCount, 1);
+  assert.equal(fullSummary.brokerageNoCount, 1);
+  assert.equal(fullSummary.totalAgreementValue, 9000000); // Cancelled ab_3 excluded from active Agreement Value
+
+  const poojaSummary = fullSummary.employeeBreakdown.find((r: any) => r.staffName === 'Pooja Pandey');
+  assert.equal(poojaSummary?.activeBookings, 2);
+  assert.equal(poojaSummary?.cancelledBookings, 0);
+  assert.equal(poojaSummary?.brokerageYesCount, 1);
+  assert.equal(poojaSummary?.brokerageNoCount, 1);
+  assert.equal(poojaSummary?.agreementValue, 9000000);
+
+  const shubhamSummary = fullSummary.employeeBreakdown.find((r: any) => r.staffName === 'Shubham Pandey');
+  assert.equal(shubhamSummary?.activeBookings, 0);
+  assert.equal(shubhamSummary?.cancelledBookings, 1);
+  assert.equal(shubhamSummary?.agreementValue, 0);
+});

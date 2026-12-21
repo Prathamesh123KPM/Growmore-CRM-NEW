@@ -1831,6 +1831,7 @@ export default function App() {
                     <AccountsDashboardPage
                       currentUser={currentUser}
                       leads={leads}
+                      allStaff={staff}
                       onViewChange={changeView}
                       onUpdateLead={handleUpdateLead}
                     />

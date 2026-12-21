@@ -25,7 +25,8 @@ import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue } from '../../utils/formatUtils';
-import { buildBookingApprovalMetadata } from '../../utils/bookingDatesUtils';
+import { exportDataToCSV } from '../../utils/exportUtils';
+import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
   getNewEnquiries24h,
@@ -61,6 +62,11 @@ import {
   applyBookingInvoiceUpdate,
   canEditBrokerageReceivedStatus,
   filterBookingInvoiceRecords,
+  buildAccountantEmployeeOptions,
+  filterAccountantBookingRecords,
+  computeAccountantBookingReportSummary,
+  resolveBookingEmployeeName,
+  resolveAccountantBookingBranch,
   getInvoiceProjectName,
   isAccountantUser
 } from '../../utils/accountantBookingUtils';
@@ -4305,19 +4311,24 @@ export function ExecutiveDashboardPage() {
 export function AccountsDashboardPage({
   currentUser,
   leads = getCloudLeads(),
+  allStaff,
   onViewChange,
   onUpdateLead
 }: {
   currentUser?: Staff;
   leads?: Lead[];
+  allStaff?: Staff[];
   onViewChange?: (view: string, extraParam?: string) => void;
   onUpdateLead?: (updatedLead: Lead) => void;
 }) {
+  const liveStaff = useLiveStaff(allStaff);
   const [searchQuery, setSearchQuery] = useState('');
   const [invoiceNumberFilter, setInvoiceNumberFilter] = useState('');
   const [invoiceDateFilter, setInvoiceDateFilter] = useState('');
   const [projectFilter, setProjectFilter] = useState('All');
   const [branchFilter, setBranchFilter] = useState('All');
+  const [employeeFilter, setEmployeeFilter] = useState('All');
+  const [brokerageFilter, setBrokerageFilter] = useState<'All' | 'Yes' | 'No'>('All');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'All' | 'Active' | 'Cancelled'>('All');
   const [selectedBookingDetails, setSelectedBookingDetails] = useState<Lead | null>(null);
   const [invoiceNumberInput, setInvoiceNumberInput] = useState('');
@@ -4413,21 +4424,80 @@ export function AccountsDashboardPage({
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [bookedUnits]);
 
-  const filteredBookedUnits = useMemo(() => {
-    const statusAndBranchFiltered = bookedUnits.filter(u => {
-      const isCancelled = isCancelledBookingRecord(u);
-      if (bookingStatusFilter === 'Active' && isCancelled) return false;
-      if (bookingStatusFilter === 'Cancelled' && !isCancelled) return false;
-      return branchFilter === 'All' || (u.projectInterested || u.branch || u.city || '').toLowerCase().includes(branchFilter.toLowerCase());
-    });
+  const employeeFilterOptions = useMemo(() => {
+    return buildAccountantEmployeeOptions(bookedUnits, liveStaff, branchFilter);
+  }, [bookedUnits, liveStaff, branchFilter]);
 
-    return filterBookingInvoiceRecords(statusAndBranchFiltered, {
+  const filteredBookedUnits = useMemo(() => {
+    return filterAccountantBookingRecords(bookedUnits, liveStaff, {
+      bookingStatus: bookingStatusFilter,
+      branch: branchFilter,
+      employee: employeeFilter,
+      brokerageReceived: brokerageFilter,
       query: searchQuery,
       invoiceNumber: invoiceNumberFilter,
       invoiceDate: invoiceDateFilter,
       projectName: projectFilter
     });
-  }, [bookedUnits, bookingStatusFilter, branchFilter, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
+  }, [bookedUnits, liveStaff, bookingStatusFilter, branchFilter, employeeFilter, brokerageFilter, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
+
+  const reportSummary = useMemo(() => {
+    return computeAccountantBookingReportSummary(filteredBookedUnits, liveStaff);
+  }, [filteredBookedUnits, liveStaff]);
+
+  const handleExportAccountantBookingReportCSV = () => {
+    const headers = [
+      'Booking ID',
+      'Customer Name',
+      'Project Name',
+      'Unit No',
+      'Closing Employee',
+      'Branch',
+      'Agreement Value',
+      'Token Paid',
+      'Booking Status',
+      'Booking Submitted Date',
+      'Booking Approved Date',
+      'Brokerage Received (Yes/No)',
+      'Invoice Number',
+      'Invoice Date'
+    ];
+    const rows = filteredBookedUnits.map(u => {
+      const isCancelled = isCancelledBookingRecord(u);
+      const val = parseAgreementValue(u.bookingAgreementValue || (u as any).agreementValue || u.bookingValue || u.budget || 0);
+      const subAt = resolveBookingSubmittedAt(u);
+      const appAt = resolveBookingApprovedAt(u);
+      return [
+        formatLeadId(u),
+        u.bookingCustomerName || u.name,
+        getInvoiceProjectName(u) || 'Growmore Project',
+        u.bookingUnitNo || u.unitNumber || '—',
+        resolveBookingEmployeeName(u, liveStaff),
+        resolveAccountantBookingBranch(u, liveStaff),
+        val > 0 ? formatINR(val) : '—',
+        u.bookingTokenAmount || '—',
+        isCancelled ? 'Cancelled' : (u.bookingApprovalStatus || u.status || 'Booked'),
+        subAt ? formatDate(subAt) : (u.createdDate || '—'),
+        appAt ? formatDate(appAt) : (isCancelled ? 'Cancelled' : 'Pending Approval'),
+        getBrokerageReceivedYesNo(u),
+        u.invoiceNumber || 'Not Issued',
+        u.invoiceDate ? formatDateOnly(u.invoiceDate) : '—'
+      ];
+    });
+    const activeFiltersLabel = [
+      employeeFilter !== 'All' ? `Employee: ${employeeFilter}` : '',
+      branchFilter !== 'All' ? `Branch: ${branchFilter}` : '',
+      projectFilter !== 'All' ? `Project: ${projectFilter}` : '',
+      bookingStatusFilter !== 'All' ? `Status: ${bookingStatusFilter}` : '',
+      brokerageFilter !== 'All' ? `Brokerage: ${brokerageFilter}` : ''
+    ].filter(Boolean).join(' | ');
+    exportDataToCSV(
+      'accountant_booking_report',
+      headers,
+      rows,
+      activeFiltersLabel || 'All Accountant Bookings'
+    );
+  };
 
   const hasInvoiceOrLedgerFilters = Boolean(
     searchQuery.trim() ||
@@ -4435,6 +4505,8 @@ export function AccountsDashboardPage({
     invoiceDateFilter.trim() ||
     projectFilter !== 'All' ||
     branchFilter !== 'All' ||
+    employeeFilter !== 'All' ||
+    brokerageFilter !== 'All' ||
     bookingStatusFilter !== 'All'
   );
 
@@ -4782,7 +4854,11 @@ export function AccountsDashboardPage({
 
             <select
               value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
+              onChange={(e) => {
+                setBranchFilter(e.target.value);
+                setEmployeeFilter('All');
+              }}
+              aria-label="Filter Accountant Bookings by Branch"
               className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500"
             >
               <option value="All">All Locations</option>
@@ -4790,6 +4866,31 @@ export function AccountsDashboardPage({
               <option value="Boisar">Boisar</option>
               <option value="Virar">Virar</option>
               <option value="Saphale">Saphale</option>
+            </select>
+
+            <select
+              value={employeeFilter}
+              onChange={(e) => setEmployeeFilter(e.target.value)}
+              aria-label="Filter Accountant Bookings by Employee"
+              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500 max-w-[190px]"
+            >
+              <option value="All">All Employees ({employeeFilterOptions.length})</option>
+              {employeeFilterOptions.map(emp => (
+                <option key={emp.id} value={emp.name}>
+                  {emp.name} ({emp.bookingsCount})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={brokerageFilter}
+              onChange={(e) => setBrokerageFilter(e.target.value as any)}
+              aria-label="Filter Accountant Bookings by Brokerage Received"
+              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500"
+            >
+              <option value="All">Brokerage: All</option>
+              <option value="Yes">Brokerage Received: Yes</option>
+              <option value="No">Brokerage Received: No</option>
             </select>
 
             {hasInvoiceOrLedgerFilters && (
@@ -4801,6 +4902,8 @@ export function AccountsDashboardPage({
                   setInvoiceDateFilter('');
                   setProjectFilter('All');
                   setBranchFilter('All');
+                  setEmployeeFilter('All');
+                  setBrokerageFilter('All');
                   setBookingStatusFilter('All');
                 }}
                 className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"
@@ -4808,6 +4911,16 @@ export function AccountsDashboardPage({
                 <X className="w-3 h-3" /> Clear
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleExportAccountantBookingReportCSV}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              title="Export filtered Accountant Booking Report as CSV"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Booking Report
+            </button>
           </div>
         </div>
 
@@ -4816,8 +4929,9 @@ export function AccountsDashboardPage({
             <thead className="bg-slate-100/70 text-slate-500 uppercase tracking-wider text-[10px] font-black border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3">Customer / Buyer</th>
-                <th className="px-4 py-3">Project & Unit No</th>
-                <th className="px-4 py-3">Invoice No & Date</th>
+                <th className="px-4 py-3">Project &amp; Unit No</th>
+                <th className="px-4 py-3">Booking Dates</th>
+                <th className="px-4 py-3">Invoice No &amp; Date</th>
                 <th className="px-4 py-3">Closing Staff Member</th>
                 <th className="px-4 py-3 text-right">Agreement Value</th>
                 <th className="px-4 py-3 text-right">Token Paid</th>
@@ -4829,7 +4943,7 @@ export function AccountsDashboardPage({
             <tbody className="divide-y divide-slate-100">
               {filteredBookedUnits.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-xs text-slate-500 font-medium">
+                  <td colSpan={10} className="px-4 py-10 text-center text-xs text-slate-500 font-medium">
                     {bookingStatusFilter === 'Cancelled'
                       ? 'No cancelled booking records match your current filters.'
                       : 'No booking records match your current filters.'}
@@ -4842,8 +4956,11 @@ export function AccountsDashboardPage({
                   const token = parseInt(tokenStr, 10) || 0;
                   const isCancelled = isCancelledBookingRecord(unit);
                   const isPendingApprove = unit.bookingApprovalStatus === 'Pending Approval';
-                  const staffName = unit.assignedTo || unit.siteVisitConductedByName || 'Unassigned';
+                  const staffName = resolveBookingEmployeeName(unit, liveStaff);
+                  const staffBranch = resolveAccountantBookingBranch(unit, liveStaff);
                   const brokerageYesNo = getBrokerageReceivedYesNo(unit);
+                  const subAt = resolveBookingSubmittedAt(unit);
+                  const appAt = resolveBookingApprovedAt(unit);
 
                   return (
                     <tr key={unit.id} className={`transition-colors ${isCancelled ? 'bg-rose-50/35 hover:bg-rose-50/60' : 'hover:bg-slate-50'}`}>
@@ -4855,6 +4972,19 @@ export function AccountsDashboardPage({
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-700">{unit.bookingProjectName || unit.projectInterested || 'Growmore Township'}</p>
                         <p className="text-[10px] font-bold text-[#00AFD1]">Unit {unit.bookingUnitNo || unit.unitNumber || '—'}</p>
+                      </td>
+
+                      <td className="px-4 py-3 whitespace-nowrap text-[10.5px]">
+                        <div>
+                          <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Sub:</span>
+                          <span className="font-mono font-semibold text-slate-700">{subAt ? formatDate(subAt) : (unit.createdDate || '—')}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Appr:</span>
+                          <span className={`font-mono font-bold ${appAt ? 'text-emerald-700' : 'text-amber-700'}`}>
+                            {appAt ? formatDate(appAt) : (isCancelled ? 'Cancelled' : 'Pending')}
+                          </span>
+                        </div>
                       </td>
 
                       <td className="px-4 py-3">
@@ -4886,6 +5016,7 @@ export function AccountsDashboardPage({
                           <span className={`w-2 h-2 rounded-full ${isCancelled ? 'bg-rose-500' : 'bg-emerald-500'}`} />
                           {staffName}
                         </span>
+                        <span className="text-[10px] text-slate-400 font-semibold block pl-3.5">{staffBranch}</span>
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">
@@ -4960,6 +5091,89 @@ export function AccountsDashboardPage({
                             {isCancelled ? 'View Cancelled Details' : 'Invoice & Details'}
                           </button>
                         </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Accountant Department Employee Booking Report Summary */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
+          <div>
+            <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-emerald-600" />
+              Accountant Employee Booking &amp; Brokerage Report ({reportSummary.totalRecords} Bookings)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Live staff-wise booking breakdown matching current filters · Click an employee row to filter bookings.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+            <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+              Active: {reportSummary.activeCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-xl bg-rose-50 text-rose-800 border border-rose-200">
+              Cancelled: {reportSummary.cancelledCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-xl bg-teal-50 text-teal-800 border border-teal-200">
+              Brok. Yes: {reportSummary.brokerageYesCount} · No: {reportSummary.brokerageNoCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 font-mono">
+              Agreement: {formatINR(reportSummary.totalAgreementValue)}
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-100/70 text-slate-500 uppercase tracking-wider text-[10px] font-black border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3">Closing Employee</th>
+                <th className="px-4 py-3">Branch</th>
+                <th className="px-4 py-3 text-center">Active Bookings</th>
+                <th className="px-4 py-3 text-center">Cancelled</th>
+                <th className="px-4 py-3 text-center">Brokerage Yes / No</th>
+                <th className="px-4 py-3 text-right">Active Agreement Value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {reportSummary.employeeBreakdown.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400 font-medium">
+                    No employee booking report rows match your current filters.
+                  </td>
+                </tr>
+              ) : (
+                reportSummary.employeeBreakdown.map(row => {
+                  const isSelected = employeeFilter !== 'All' && employeeFilter.toLowerCase() === row.staffName.toLowerCase();
+                  return (
+                    <tr
+                      key={row.staffKey}
+                      onClick={() => setEmployeeFilter(prev => prev.toLowerCase() === row.staffName.toLowerCase() ? 'All' : row.staffName)}
+                      className={`cursor-pointer transition-colors ${isSelected ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`}
+                      title="Click to filter Accountant Ledger by this employee"
+                    >
+                      <td className="px-4 py-3 font-bold text-slate-800">
+                        {row.staffName}
+                        {isSelected && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] uppercase">Filtered</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 font-semibold">{row.branch}</td>
+                      <td className="px-4 py-3 text-center font-mono font-bold text-emerald-700">{row.activeBookings}</td>
+                      <td className="px-4 py-3 text-center font-mono font-bold text-rose-600">{row.cancelledBookings}</td>
+                      <td className="px-4 py-3 text-center font-mono text-[11px]">
+                        <span className="font-bold text-emerald-700">{row.brokerageYesCount} Yes</span>
+                        {' / '}
+                        <span className="font-semibold text-amber-700">{row.brokerageNoCount} No</span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
+                        {formatINR(row.agreementValue)}
                       </td>
                     </tr>
                   );

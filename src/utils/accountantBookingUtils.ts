@@ -1,5 +1,5 @@
 import type { Lead, Staff } from '../types';
-import { formatDate } from './formatUtils';
+import { formatDate, parseRupees } from './formatUtils';
 
 export function isAccountantUser(user?: Staff | null): boolean {
   if (!user) return false;
@@ -254,4 +254,290 @@ export function filterBookingInvoiceRecords(
 
     return true;
   });
+}
+
+export interface AccountantEmployeeOption {
+  id: string;
+  name: string;
+  branch: string;
+  bookingsCount: number;
+}
+
+export interface AccountantBookingFilterOptions {
+  bookingStatus?: 'All' | 'Active' | 'Cancelled';
+  branch?: string;
+  employee?: string;
+  brokerageReceived?: 'All' | 'Yes' | 'No';
+  query?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
+  projectName?: string;
+}
+
+export interface AccountantEmployeeBookingBreakdown {
+  staffKey: string;
+  staffName: string;
+  branch: string;
+  totalBookings: number;
+  activeBookings: number;
+  cancelledBookings: number;
+  brokerageYesCount: number;
+  brokerageNoCount: number;
+  agreementValue: number;
+  tokenPaid: number;
+}
+
+export interface AccountantBookingReportSummary {
+  totalRecords: number;
+  activeCount: number;
+  cancelledCount: number;
+  pendingVerificationCount: number;
+  brokerageYesCount: number;
+  brokerageNoCount: number;
+  totalAgreementValue: number;
+  totalTokenPaid: number;
+  employeeBreakdown: AccountantEmployeeBookingBreakdown[];
+}
+
+function normalizeBranchText(raw?: string | null): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'Unassigned';
+  const lower = clean.toLowerCase();
+  if (lower.includes('boisar')) return 'Boisar';
+  if (lower.includes('palghar')) return 'Palghar';
+  if (lower.includes('virar')) return 'Virar';
+  if (lower.includes('saphale')) return 'Saphale';
+  if (lower.includes('head office') || lower === 'hq' || lower.includes('company hq')) return 'Head Office';
+  return clean;
+}
+
+export function resolveBookingEmployeeName(lead: Partial<Lead>, staffList: Staff[] = []): string {
+  const candidateId = String(lead.assignedStaffId || lead.salesExecutiveStaffId || '').trim();
+  if (candidateId) {
+    const byId = staffList.find(s => s.id === candidateId);
+    if (byId?.name) return byId.name;
+  }
+  const directName = String(
+    lead.bookingApprovalRequestedBy ||
+      lead.assignedTo ||
+      lead.salesExecutiveName ||
+      lead.siteVisitConductedByName ||
+      ''
+  ).trim();
+  if (directName && directName.toLowerCase() !== 'unassigned' && directName.toLowerCase() !== 'staff') {
+    return directName;
+  }
+  return 'Unassigned';
+}
+
+export function resolveAccountantBookingBranch(lead: Partial<Lead>, staffList: Staff[] = []): string {
+  const execName = resolveBookingEmployeeName(lead, staffList).toLowerCase();
+  const matchedStaff = staffList.find(
+    s =>
+      (lead.assignedStaffId && s.id === lead.assignedStaffId) ||
+      (execName !== 'unassigned' && s.name.trim().toLowerCase() === execName)
+  );
+  if (matchedStaff && (matchedStaff.branch || matchedStaff.location)) {
+    return normalizeBranchText(matchedStaff.branch || matchedStaff.location);
+  }
+  const leadLoc = lead.branch || lead.bookingProjectName || lead.projectInterested || lead.city;
+  return normalizeBranchText(leadLoc);
+}
+
+export function matchesAccountantEmployeeFilter(
+  lead: Partial<Lead>,
+  employeeFilter?: string,
+  staffList: Staff[] = []
+): boolean {
+  if (!employeeFilter || employeeFilter === 'All') return true;
+  const target = employeeFilter.trim().toLowerCase();
+  const targetStaff = staffList.find(
+    s => s.id.toLowerCase() === target || s.name.trim().toLowerCase() === target
+  );
+
+  if (lead.assignedStaffId && targetStaff && lead.assignedStaffId === targetStaff.id) return true;
+  if (lead.assignedStaffId && lead.assignedStaffId.toLowerCase() === target) return true;
+  if (lead.salesExecutiveStaffId && targetStaff && lead.salesExecutiveStaffId === targetStaff.id) return true;
+
+  const resolvedName = resolveBookingEmployeeName(lead, staffList).toLowerCase();
+  const candidates = [
+    resolvedName,
+    String(lead.assignedTo || '').trim().toLowerCase(),
+    String(lead.salesExecutiveName || '').trim().toLowerCase(),
+    String(lead.bookingApprovalRequestedBy || '').trim().toLowerCase(),
+    String(lead.siteVisitConductedByName || '').trim().toLowerCase(),
+  ].filter(Boolean);
+
+  if (targetStaff) {
+    const tName = targetStaff.name.trim().toLowerCase();
+    return candidates.some(c => c === tName || c.includes(tName) || tName.includes(c));
+  }
+  return candidates.some(c => c === target || c.includes(target));
+}
+
+export function buildAccountantEmployeeOptions(
+  bookedLeads: Lead[],
+  staffList: Staff[] = [],
+  branchFilter: string = 'All'
+): AccountantEmployeeOption[] {
+  const map = new Map<string, AccountantEmployeeOption>();
+  const targetBranch = normalizeBranchText(branchFilter).toLowerCase();
+
+  for (const st of staffList) {
+    if (!st || !st.name || st.status === 'Inactive') continue;
+    const roleLower = String(st.role || '').toLowerCase();
+    if (roleLower === 'accountant' || roleLower === 'super admin' || roleLower === 'director') continue;
+    const stBranch = normalizeBranchText((st as any).branch || st.location);
+    if (branchFilter !== 'All' && stBranch.toLowerCase() !== targetBranch) continue;
+    map.set(st.name.trim().toLowerCase(), {
+      id: st.id || st.name,
+      name: st.name.trim(),
+      branch: stBranch,
+      bookingsCount: 0,
+    });
+  }
+
+  for (const lead of bookedLeads || []) {
+    const br = resolveAccountantBookingBranch(lead, staffList);
+    if (branchFilter !== 'All' && br.toLowerCase() !== targetBranch) continue;
+    const empName = resolveBookingEmployeeName(lead, staffList);
+    const key = empName.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.bookingsCount += 1;
+    } else {
+      map.set(key, {
+        id: empName,
+        name: empName,
+        branch: br,
+        bookingsCount: 1,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (b.bookingsCount !== a.bookingsCount) return b.bookingsCount - a.bookingsCount;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function filterAccountantBookingRecords(
+  records: Lead[],
+  staffList: Staff[] = [],
+  filters: AccountantBookingFilterOptions = {}
+): Lead[] {
+  const statusAndBranchEmployeeFiltered = (records || []).filter(u => {
+    const isCancelled = isCancelledBookingRecord(u);
+    if (filters.bookingStatus === 'Active' && isCancelled) return false;
+    if (filters.bookingStatus === 'Cancelled' && !isCancelled) return false;
+
+    if (filters.branch && filters.branch !== 'All') {
+      const targetBranch = normalizeBranchText(filters.branch).toLowerCase();
+      const leadBranch = resolveAccountantBookingBranch(u, staffList).toLowerCase();
+      const projText = `${u.projectInterested || ''} ${u.bookingProjectName || ''} ${u.branch || ''} ${u.city || ''}`.toLowerCase();
+      if (leadBranch !== targetBranch && !projText.includes(targetBranch)) {
+        return false;
+      }
+    }
+
+    if (!matchesAccountantEmployeeFilter(u, filters.employee, staffList)) {
+      return false;
+    }
+
+    if (filters.brokerageReceived && filters.brokerageReceived !== 'All') {
+      if (getBrokerageReceivedYesNo(u) !== filters.brokerageReceived) return false;
+    }
+
+    return true;
+  });
+
+  return filterBookingInvoiceRecords(statusAndBranchEmployeeFiltered, {
+    query: filters.query,
+    invoiceNumber: filters.invoiceNumber,
+    invoiceDate: filters.invoiceDate,
+    projectName: filters.projectName,
+  });
+}
+
+export function computeAccountantBookingReportSummary(
+  records: Lead[],
+  staffList: Staff[] = []
+): AccountantBookingReportSummary {
+  let activeCount = 0;
+  let cancelledCount = 0;
+  let pendingVerificationCount = 0;
+  let brokerageYesCount = 0;
+  let brokerageNoCount = 0;
+  let totalAgreementValue = 0;
+  let totalTokenPaid = 0;
+
+  const staffMap = new Map<string, AccountantEmployeeBookingBreakdown>();
+
+  for (const unit of records || []) {
+    const isCancelled = isCancelledBookingRecord(unit);
+    const brokYesNo = getBrokerageReceivedYesNo(unit);
+    const staffName = resolveBookingEmployeeName(unit, staffList);
+    const branch = resolveAccountantBookingBranch(unit, staffList);
+    const rawVal = unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 0;
+    const agreementVal = parseRupees(rawVal) || 0;
+    const tokenVal = parseInt(String(unit.bookingTokenAmount || '0').replace(/[^0-9]/g, ''), 10) || 0;
+
+    if (isCancelled) {
+      cancelledCount += 1;
+    } else {
+      activeCount += 1;
+      totalAgreementValue += agreementVal;
+      totalTokenPaid += tokenVal;
+      if (unit.bookingApprovalStatus === 'Pending Approval' || (!unit.bookingApprovalStatus && unit.status === 'Booked')) {
+        pendingVerificationCount += 1;
+      }
+      if (brokYesNo === 'Yes') brokerageYesCount += 1;
+      else brokerageNoCount += 1;
+    }
+
+    const key = staffName.toLowerCase();
+    if (!staffMap.has(key)) {
+      staffMap.set(key, {
+        staffKey: staffName,
+        staffName,
+        branch,
+        totalBookings: 0,
+        activeBookings: 0,
+        cancelledBookings: 0,
+        brokerageYesCount: 0,
+        brokerageNoCount: 0,
+        agreementValue: 0,
+        tokenPaid: 0,
+      });
+    }
+    const row = staffMap.get(key)!;
+    row.totalBookings += 1;
+    if (isCancelled) {
+      row.cancelledBookings += 1;
+    } else {
+      row.activeBookings += 1;
+      row.agreementValue += agreementVal;
+      row.tokenPaid += tokenVal;
+      if (brokYesNo === 'Yes') row.brokerageYesCount += 1;
+      else row.brokerageNoCount += 1;
+    }
+  }
+
+  const employeeBreakdown = Array.from(staffMap.values()).sort((a, b) => {
+    if (b.activeBookings !== a.activeBookings) return b.activeBookings - a.activeBookings;
+    if (b.totalBookings !== a.totalBookings) return b.totalBookings - a.totalBookings;
+    return a.staffName.localeCompare(b.staffName);
+  });
+
+  return {
+    totalRecords: (records || []).length,
+    activeCount,
+    cancelledCount,
+    pendingVerificationCount,
+    brokerageYesCount,
+    brokerageNoCount,
+    totalAgreementValue,
+    totalTokenPaid,
+    employeeBreakdown,
+  };
 }
