@@ -9,6 +9,14 @@ export function isAccountantUser(user?: Staff | null): boolean {
   return role === 'accountant' || id === 'emp_accounts' || dept === 'accounts';
 }
 
+/**
+ * Only users with the Accountant role may edit Brokerage Received (Yes/No) status.
+ */
+export function canEditBrokerageReceivedStatus(user?: Staff | null): boolean {
+  if (!user) return false;
+  return String(user.role || '').toLowerCase().trim() === 'accountant';
+}
+
 export function isCancelledBookingRecord(lead: Lead | any): boolean {
   if (!lead) return false;
   const status = String(lead.status || '').toLowerCase().trim();
@@ -57,6 +65,11 @@ export function applyBrokerageReceivedUpdate(
   nextValue: 'Yes' | 'No',
   actor?: Staff | null
 ): Lead {
+  // Brokerage Received (Yes/No) permission is strictly restricted to Accountant role only
+  if (!canEditBrokerageReceivedStatus(actor)) {
+    return lead;
+  }
+
   // Cancelled bookings must remain strictly view-only
   if (isCancelledBookingRecord(lead)) {
     return lead;
@@ -132,6 +145,9 @@ export function applyBookingInvoiceUpdate(
   allLeads: Lead[] = [],
   actor?: Staff | null
 ): { lead?: Lead; error?: string } {
+  if (isAccountantUser(actor)) {
+    return { error: 'Accountants can only edit Brokerage Received (Yes/No) status. Other fields are read-only.' };
+  }
   if (isCancelledBookingRecord(lead)) {
     return { error: 'Cancelled bookings are view-only and cannot have invoice records modified.' };
   }

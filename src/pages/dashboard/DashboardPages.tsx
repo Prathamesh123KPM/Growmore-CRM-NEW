@@ -59,6 +59,7 @@ import {
   getBrokerageReceivedYesNo,
   applyBrokerageReceivedUpdate,
   applyBookingInvoiceUpdate,
+  canEditBrokerageReceivedStatus,
   filterBookingInvoiceRecords,
   getInvoiceProjectName,
   isAccountantUser
@@ -4447,6 +4448,10 @@ export function AccountsDashboardPage({
   const handleSaveInvoiceRecord = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBookingDetails || !onUpdateLead) return;
+    if (isAccountantUser(currentUser)) {
+      setInvoiceFormError('Accountants can only edit Brokerage Received (Yes/No) status. Other fields are read-only.');
+      return;
+    }
     const res = applyBookingInvoiceUpdate(
       selectedBookingDetails,
       invoiceNumberInput,
@@ -4470,9 +4475,11 @@ export function AccountsDashboardPage({
   };
 
   const handleToggleBrokerageReceived = (unit: Lead, nextVal: 'Yes' | 'No') => {
+    if (!canEditBrokerageReceivedStatus(currentUser)) return;
     if (isCancelledBookingRecord(unit)) return;
     if (!onUpdateLead) return;
     const updated = applyBrokerageReceivedUpdate(unit, nextVal, currentUser);
+    if (updated === unit) return;
     onUpdateLead(updated);
     if (selectedBookingDetails?.id === unit.id) {
       setSelectedBookingDetails(updated);
@@ -4486,6 +4493,7 @@ export function AccountsDashboardPage({
   };
 
   const isAccountant = isAccountantUser(currentUser);
+  const canEditBrokerageStatus = canEditBrokerageReceivedStatus(currentUser);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200 font-sans pb-10">
@@ -4860,8 +4868,8 @@ export function AccountsDashboardPage({
                               {unit.invoiceDate ? formatDateOnly(unit.invoiceDate) : 'No issue date'}
                             </p>
                           </div>
-                        ) : isCancelled ? (
-                          <span className="text-[10px] text-slate-400 font-medium">—</span>
+                        ) : isCancelled || isAccountant ? (
+                          <span className="text-[10px] text-slate-400 font-medium">Not Issued</span>
                         ) : (
                           <button
                             type="button"
@@ -4889,12 +4897,12 @@ export function AccountsDashboardPage({
                       </td>
 
                       <td className="px-4 py-3 text-center">
-                        {isCancelled ? (
+                        {isCancelled || !canEditBrokerageStatus ? (
                           <span
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 border border-slate-200 font-bold text-[10px]"
-                            title="Cancelled bookings are view-only"
+                            title={isCancelled ? 'Cancelled bookings are view-only' : 'Brokerage Received (Yes/No) can only be edited by Accountant role'}
                           >
-                            {brokerageYesNo} · View Only
+                            {brokerageYesNo} · {isCancelled ? 'View Only' : 'Accountant Only'}
                           </span>
                         ) : (
                           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
@@ -5062,7 +5070,7 @@ export function AccountsDashboardPage({
                     )}
                   </div>
 
-                  {isCancelled ? (
+                  {isCancelled || isAccountant ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white/80 rounded-xl p-3 border border-indigo-100">
                       <div>
                         <span className="text-[10px] font-bold uppercase text-slate-400 block">Invoice Number (View-Only)</span>
@@ -5149,12 +5157,17 @@ export function AccountsDashboardPage({
                     )}
                     {!isCancelled && isAccountant && (
                       <p className="text-[10px] text-slate-500 mt-0.5">
-                        Accountant permissions: Brokerage Received (Yes/No) and Invoice Number / Date can be updated here.
+                        Accountant permissions: Only Brokerage Received (Yes/No) can be edited here. All other booking details, brokerage amount, revenue, and invoices remain view-only.
+                      </p>
+                    )}
+                    {!isCancelled && !canEditBrokerageStatus && (
+                      <p className="text-[10px] text-amber-700 font-semibold mt-0.5">
+                        Brokerage Received (Yes/No) editing is restricted to the Accountant role only.
                       </p>
                     )}
                   </div>
 
-                  {!isCancelled && (
+                  {!isCancelled && canEditBrokerageStatus && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       {(['Yes', 'No'] as const).map(opt => (
                         <button

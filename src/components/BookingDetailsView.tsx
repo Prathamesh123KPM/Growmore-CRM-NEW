@@ -19,6 +19,7 @@ import {
 } from '../utils/bookingDatesUtils';
 import {
   isAccountantUser,
+  canEditBrokerageReceivedStatus,
   isCancelledBookingRecord,
   getBrokerageReceivedYesNo,
   applyBrokerageReceivedUpdate,
@@ -44,6 +45,7 @@ export default function BookingDetailsView({
 }: BookingDetailsViewProps) {
   const isOwnerSandeep = !currentUser || currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || (currentUser.name || '').toLowerCase().includes('sandeep sharma');
   const isAccountant = isAccountantUser(currentUser);
+  const canEditBrokerageStatus = canEditBrokerageReceivedStatus(currentUser);
 
   // Extract all active booked leads plus cancelled booking records for audit tracking
   const bookedLeads = useMemo(() => {
@@ -227,6 +229,24 @@ export default function BookingDetailsView({
       return;
     }
 
+    if (isAccountant) {
+      if (!canEditBrokerageStatus) {
+        setEditingLead(null);
+        return;
+      }
+      const currentBrokerage = getBrokerageReceivedYesNo(editingLead);
+      if (updateBrokerageReceivedYesNo !== currentBrokerage) {
+        const updatedForAccountant = applyBrokerageReceivedUpdate(
+          editingLead,
+          updateBrokerageReceivedYesNo,
+          currentUser
+        );
+        onUpdateLead(updatedForAccountant);
+      }
+      setEditingLead(null);
+      return;
+    }
+
     const cleanInvNo = normalizeInvoiceNumber(updateInvoiceNumber);
     const cleanInvDate = normalizeInvoiceDateValue(updateInvoiceDate);
     if (cleanInvNo) {
@@ -237,43 +257,6 @@ export default function BookingDetailsView({
         );
         return;
       }
-    }
-
-    if (isAccountant) {
-      const currentBrokerage = getBrokerageReceivedYesNo(editingLead);
-      let updatedForAccountant: Lead =
-        updateBrokerageReceivedYesNo !== currentBrokerage
-          ? applyBrokerageReceivedUpdate(editingLead, updateBrokerageReceivedYesNo, currentUser)
-          : { ...editingLead };
-
-      if (cleanInvNo !== normalizeInvoiceNumber(editingLead.invoiceNumber) || cleanInvDate !== normalizeInvoiceDateValue(editingLead.invoiceDate)) {
-        const nowStr = formatDate(new Date());
-        updatedForAccountant = {
-          ...updatedForAccountant,
-          invoiceNumber: cleanInvNo,
-          invoiceDate: cleanInvDate,
-          bookingProjectName: updatedForAccountant.bookingProjectName || getInvoiceProjectName(updatedForAccountant) || updatedForAccountant.projectInterested,
-          brokerageStatus:
-            cleanInvNo && (!updatedForAccountant.brokerageStatus || updatedForAccountant.brokerageStatus === 'Pending')
-              ? 'Invoice Raised'
-              : updatedForAccountant.brokerageStatus,
-          changeLogs: [
-            {
-              id: `log_invoice_${Date.now()}`,
-              timestamp: nowStr,
-              user: currentUser.name,
-              role: currentUser.role,
-              action: 'Invoice Record Updated',
-              details: `Invoice #${cleanInvNo || 'Cleared'} (${cleanInvDate || 'No date'}) linked to ${getInvoiceProjectName(updatedForAccountant) || 'Project'} by ${currentUser.name}.`
-            },
-            ...(updatedForAccountant.changeLogs || [])
-          ]
-        };
-      }
-
-      onUpdateLead(updatedForAccountant);
-      setEditingLead(null);
-      return;
     }
 
     const nowStr = formatDate(new Date());
@@ -288,11 +271,12 @@ export default function BookingDetailsView({
       bankName: updateBankName.trim(),
       loanAmount: updateLoanAmount.trim(),
       brokerageStatus: updateBrokerageStatus,
-      brokerageReceived: updateBrokerageReceivedYesNo,
+      // Brokerage Received (Yes/No) can only be modified by the Accountant role
+      brokerageReceived: editingLead.brokerageReceived,
       brokeragePercent: updateBrokeragePercent.trim(),
       brokerageAmount: updateBrokerageAmount.trim(),
       brokerageReceivedAmount: updateBrokerageReceivedAmount.trim(),
-      brokerageReceivedDate: updateBrokerageReceivedDate.trim(),
+      brokerageReceivedDate: editingLead.brokerageReceivedDate || '',
       invoiceNumber: cleanInvNo,
       invoiceDate: cleanInvDate,
       bookingProjectName: editingLead.bookingProjectName || getInvoiceProjectName(editingLead) || editingLead.projectInterested,
@@ -1340,6 +1324,12 @@ export default function BookingDetailsView({
 
             <form onSubmit={handleSaveMilestones} className="flex-1 overflow-y-auto px-6 space-y-5 text-xs pb-4">
 
+              {isAccountant && (
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-xs">
+                  Accountant Permission Mode: You can only update <strong>Brokerage Received (Yes/No)</strong>. All other booking details, brokerage amount, revenue, loan, agreement, and invoice fields are strictly read-only.
+                </div>
+              )}
+
               {/* STEP 1 SUMMARY */}
               <div className="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-200/80 flex justify-between items-center">
                 <div>
@@ -1384,10 +1374,11 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="text"
+                      disabled={isAccountant}
                       placeholder="e.g. HDFC / SBI / ICICI"
                       value={updateBankName}
                       onChange={(e) => setUpdateBankName(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -1397,10 +1388,11 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="text"
+                      disabled={isAccountant}
                       placeholder="e.g. 35,00,000"
                       value={updateLoanAmount}
                       onChange={(e) => setUpdateLoanAmount(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1435,9 +1427,10 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="date"
+                      disabled={isAccountant}
                       value={updateAgreementDate}
                       onChange={(e) => setUpdateAgreementDate(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -1447,10 +1440,11 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="text"
+                      disabled={isAccountant}
                       placeholder="e.g. REG/2026/9842"
                       value={updateAgreementNumber}
                       onChange={(e) => setUpdateAgreementNumber(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1468,16 +1462,22 @@ export default function BookingDetailsView({
                     </label>
                     <select
                       value={updateBrokerageReceivedYesNo}
+                      disabled={!canEditBrokerageStatus}
                       onChange={(e) => {
+                        if (!canEditBrokerageStatus) return;
                         const val = e.target.value as 'Yes' | 'No';
                         setUpdateBrokerageReceivedYesNo(val);
-                        setUpdateBrokerageStatus(val === 'Yes' ? 'Fully Received' : 'Pending');
                       }}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     >
                       <option value="No">No (Pending)</option>
                       <option value="Yes">Yes (Received)</option>
                     </select>
+                    {!canEditBrokerageStatus && (
+                      <span className="text-[9.5px] font-semibold text-amber-700 block mt-0.5">
+                        Restricted to Accountant role only
+                      </span>
+                    )}
                   </div>
 
                   <div>
@@ -1522,13 +1522,14 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="text"
+                      disabled={isAccountant}
                       placeholder="e.g. INV/2026/001"
                       value={updateInvoiceNumber}
                       onChange={(e) => {
                         setUpdateInvoiceNumber(e.target.value);
                         setInvoiceSaveError(null);
                       }}
-                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-mono font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-mono font-bold text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                   <div>
@@ -1537,12 +1538,13 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="date"
+                      disabled={isAccountant}
                       value={updateInvoiceDate}
                       onChange={(e) => {
                         setUpdateInvoiceDate(e.target.value);
                         setInvoiceSaveError(null);
                       }}
-                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1560,10 +1562,11 @@ export default function BookingDetailsView({
                 </label>
                 <input
                   type="text"
-                  placeholder="Additional notes for change history..."
+                  disabled={isAccountant}
+                  placeholder={isAccountant ? 'Notes locked for Accountant role' : 'Additional notes for change history...'}
                   value={updateNotes}
                   onChange={(e) => setUpdateNotes(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
               </div>
 

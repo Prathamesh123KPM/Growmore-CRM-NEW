@@ -103,8 +103,58 @@ test('Existing Accountant module permissions remain unchanged', () => {
   assert.equal(perms.canAccessEndpoint(accountant, 'POST', '/api/leads/update').allowed, true);
 });
 
-test('applyBookingInvoiceUpdate saves unique invoiceNumber & invoiceDate linked to booking and project', () => {
+test('Only Accountant role can edit Brokerage Received (Yes/No) status', () => {
   const accountant: any = { id: 'emp_accounts', name: 'Nandani Jha', role: 'Accountant' };
+  const superAdmin: any = { id: 'emp_1', name: 'Sandeep Sharma', role: 'Super Admin' };
+  const salesManager: any = { id: 'emp_mgr', name: 'Arvind Sharma', role: 'Sales Manager' };
+  const salesExec: any = { id: 'emp_exec', name: 'Pooja Pandey', role: 'Sales Executive' };
+  const telecaller: any = { id: 'emp_tel', name: 'Khushi Singh', role: 'Telecaller' };
+
+  assert.equal(utils.canEditBrokerageReceivedStatus(accountant), true);
+  assert.equal(utils.canEditBrokerageReceivedStatus(superAdmin), false);
+  assert.equal(utils.canEditBrokerageReceivedStatus(salesManager), false);
+  assert.equal(utils.canEditBrokerageReceivedStatus(salesExec), false);
+  assert.equal(utils.canEditBrokerageReceivedStatus(telecaller), false);
+  assert.equal(utils.canEditBrokerageReceivedStatus(null), false);
+
+  const activeBooking: any = {
+    id: 'l_bk_role_guard',
+    name: 'Rohan Mehta',
+    status: 'Booked',
+    bookingApprovalStatus: 'Approved',
+    bookingValue: '₹55,00,000',
+    bookingRevenue: 150000,
+    brokerageAmount: '150000',
+    agreementStatus: 'Registered',
+    loanStatus: 'Sanctioned',
+    brokerageReceived: 'No',
+    brokerageStatus: 'Pending',
+    changeLogs: [],
+  };
+
+  // Non-Accountants cannot toggle Brokerage Received (Yes/No)
+  for (const actor of [superAdmin, salesManager, salesExec, telecaller, undefined]) {
+    const blocked = utils.applyBrokerageReceivedUpdate(activeBooking, 'Yes', actor);
+    assert.equal(blocked, activeBooking);
+    assert.equal(blocked.brokerageReceived, 'No');
+    assert.equal(blocked.changeLogs.length, 0);
+  }
+
+  // Accountant updates ONLY Brokerage Received (Yes/No), preserving amounts/revenue/booking details
+  const updatedYes = utils.applyBrokerageReceivedUpdate(activeBooking, 'Yes', accountant);
+  assert.equal(updatedYes.brokerageReceived, 'Yes');
+  assert.equal(updatedYes.brokerageStatus, 'Fully Received');
+  assert.equal(updatedYes.bookingValue, '₹55,00,000');
+  assert.equal(updatedYes.bookingRevenue, 150000);
+  assert.equal(updatedYes.brokerageAmount, '150000');
+  assert.equal(updatedYes.agreementStatus, 'Registered');
+  assert.equal(updatedYes.loanStatus, 'Sanctioned');
+  assert.equal(updatedYes.changeLogs?.[0]?.action, 'Brokerage Received Status Updated');
+});
+
+test('applyBookingInvoiceUpdate rejects Accountant edits and saves unique invoiceNumber & invoiceDate for Admin/Staff', () => {
+  const accountant: any = { id: 'emp_accounts', name: 'Nandani Jha', role: 'Accountant' };
+  const admin: any = { id: 'emp_1', name: 'Sandeep Sharma', role: 'Super Admin' };
   const booking1: any = {
     id: 'bk_inv_1',
     name: 'Karan Patil',
@@ -138,28 +188,39 @@ test('applyBookingInvoiceUpdate saves unique invoiceNumber & invoiceDate linked 
     changeLogs: [],
   };
 
+  // Accountant cannot edit invoice fields (read-only for Accountant)
+  const accAttempt = utils.applyBookingInvoiceUpdate(
+    booking1,
+    'INV/2026/002',
+    '2026-12-21',
+    [booking1, booking2],
+    accountant
+  );
+  assert.ok(accAttempt.error);
+  assert.equal(accAttempt.lead, undefined);
+
   // Rejects duplicate invoice number assigned to another booking
   const dupAttempt = utils.applyBookingInvoiceUpdate(
     booking1,
     ' inv/2026/001 ',
     '2026-12-21',
     [booking1, booking2],
-    accountant
+    admin
   );
   assert.ok(dupAttempt.error);
   assert.equal(dupAttempt.lead, undefined);
 
   // Rejects empty invoice number or date
-  const missingDate = utils.applyBookingInvoiceUpdate(booking1, 'INV/2026/002', '', [booking1, booking2], accountant);
+  const missingDate = utils.applyBookingInvoiceUpdate(booking1, 'INV/2026/002', '', [booking1, booking2], admin);
   assert.ok(missingDate.error);
 
-  // Saves valid unique invoice number and issue date
+  // Saves valid unique invoice number and issue date for Admin
   const saved = utils.applyBookingInvoiceUpdate(
     booking1,
     'INV/2026/002',
     '2026-12-21',
     [booking1, booking2],
-    accountant
+    admin
   );
   assert.equal(saved.error, undefined);
   assert.ok(saved.lead);
@@ -175,7 +236,7 @@ test('applyBookingInvoiceUpdate saves unique invoiceNumber & invoiceDate linked 
     'INV/2026/003',
     '2026-12-21',
     [booking1, booking2, cancelledBooking],
-    accountant
+    admin
   );
   assert.ok(cancelAttempt.error);
 });

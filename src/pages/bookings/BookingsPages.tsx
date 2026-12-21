@@ -3079,6 +3079,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         ].filter(Boolean).join(' • ');
 
         const handleSaveInlinePopupRevenue = async () => {
+          if (isAccountant) return;
           const parsed = parseRupees(inlineRevenueEdit);
           const nextRev = parsed > 0 ? parsed : undefined;
           if (ld) {
