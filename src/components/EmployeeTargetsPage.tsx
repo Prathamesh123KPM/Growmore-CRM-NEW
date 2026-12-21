@@ -304,15 +304,20 @@ export function EmployeeTargetsPage({
       staffName: editingStaff.name,
       targetMonth: selectedPeriod,
       salesTarget: numSales,
-      revenueTarget: numSales,
+      revenueTarget: numRev,
       bookingUnitsTarget: numUnits,
       siteVisitsTarget: numVisits,
       callsTargetPerDay: numCalls,
       cashCollectionsTarget: numRev
     };
 
-    const newMap: Record<string, EmployeeTargetConfig> = {
+    const baseMap = {
+      ...getStoredEmployeeTargets(),
       ...targetsMap,
+    };
+
+    const newMap: Record<string, EmployeeTargetConfig> = {
+      ...baseMap,
       [periodKey]: updated,
       ...(nameLower ? { [periodNameKey]: updated } : {})
     };
@@ -351,7 +356,7 @@ export function EmployeeTargetsPage({
 
     const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
     const currentPeriod = `${defaultYear}-${defaultMonthId}`;
-    const newMap = { ...targetsMap };
+    const newMap = { ...getStoredEmployeeTargets(), ...targetsMap };
     fullStaffList
       .filter(s => s.id !== 'emp_1' && !s.name.toLowerCase().includes('sandeep sharma') && !isAccountStaff(s))
       .forEach(s => {
@@ -362,7 +367,7 @@ export function EmployeeTargetsPage({
           staffName: s.name,
           targetMonth: selectedPeriod,
           salesTarget: 15000000,
-          revenueTarget: 15000000,
+          revenueTarget: 4500000,
           bookingUnitsTarget: 4,
           siteVisitsTarget: 15,
           callsTargetPerDay: 40,

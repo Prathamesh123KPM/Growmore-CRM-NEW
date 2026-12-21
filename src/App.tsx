@@ -30,7 +30,7 @@ import { MobileBottomNavBar } from './components/Mobile/MobileBottomNavBar';
 import { debounceSaveLeads, flushLeadsSaveNow, preserveLegacyCrmCache, pruneLegacyStorageKeys, getAdaptiveInterval, loadLeadsFromIdb, saveLeadsToIdb, clearAllStaleLeadsCache, isMobileClient, PRIMARY_LEADS_KEY, getInitialStoredLeads } from './utils/crmStorage';
 import FollowUpReminderToast from './components/FollowUpReminderToast';
 import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
-import { getStoredEmployeeTargets, subscribeToEmployeeTargets } from './services/targetService';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from './services/targetService';
 import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, saveStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue, isAdminStaff, isLeadAssignedToUser } from './leadRouting';
 import { SearchableSelect } from './components/common/SearchableSelect';
 import { isLeadToday, isLeadTodayOrLast24Hours, isLeadWorkedOnOrContacted, isLeadYesterdayOnwards } from './utils/dateUtils';
@@ -278,18 +278,12 @@ export default function App() {
     } catch (e) { }
 
     return baseStaffList.filter(s => s && !isStaffDeleted(s)).map(s => {
-      const keyWithMonth = `${curMonthKey}_${s.id}`;
-      const nameLower = (s.name || '').toLowerCase();
-      const targetCfg = empTargets[keyWithMonth] || empTargets[s.id] || empTargets[`${curMonthKey}_${nameLower}`] || empTargets[nameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[s.id];
-      const salesTarget = targetCfg ? (targetCfg.salesTarget ?? targetCfg.revenueTarget ?? s.salesTarget ?? 15000000) : (s.salesTarget ?? 15000000);
-      const siteVisitsTarget = targetCfg ? (targetCfg.siteVisitsTarget ?? s.siteVisitsCount ?? 15) : (s.siteVisitsCount ?? 15);
-      const targetUnits = targetCfg ? (targetCfg.bookingUnitsTarget ?? s.targetLeads ?? 4) : (s.targetLeads ?? 4);
-
+      const resolvedTarget = resolveEmployeeTarget(s, empTargets, curMonthKey);
       return {
         ...s,
-        salesTarget,
-        siteVisitsCount: siteVisitsTarget,
-        targetLeads: targetUnits,
+        salesTarget: resolvedTarget.salesTarget,
+        siteVisitsCount: resolvedTarget.siteVisitsTarget,
+        targetLeads: resolvedTarget.bookingUnitsTarget,
       };
     });
   });
@@ -302,18 +296,13 @@ export default function App() {
       const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
       setStaff(prevStaff => prevStaff.map(s => {
-        const keyWithMonth = `${curMonthKey}_${s.id}`;
-        const nameLower = (s.name || '').toLowerCase();
-        const targetCfg = updatedTargets[keyWithMonth] || updatedTargets[s.id] || updatedTargets[`${curMonthKey}_${nameLower}`] || updatedTargets[nameLower];
-        if (targetCfg) {
-          return {
-            ...s,
-            salesTarget: targetCfg.salesTarget ?? targetCfg.revenueTarget ?? s.salesTarget,
-            siteVisitsCount: targetCfg.siteVisitsTarget ?? s.siteVisitsCount,
-            targetLeads: targetCfg.bookingUnitsTarget ?? s.targetLeads,
-          };
-        }
-        return s;
+        const resolvedTarget = resolveEmployeeTarget(s, updatedTargets, curMonthKey);
+        return {
+          ...s,
+          salesTarget: resolvedTarget.salesTarget,
+          siteVisitsCount: resolvedTarget.siteVisitsTarget,
+          targetLeads: resolvedTarget.bookingUnitsTarget,
+        };
       }));
     });
   }, []);
@@ -891,15 +880,12 @@ export default function App() {
           ...rawMember,
           branch: rawMember.branch || rawMember.location
         });
-        const keyWithMonth = `${curMonthKey}_${member.id}`;
-        const nameLower = (member.name || '').toLowerCase();
-        const targetCfg = empTargets[keyWithMonth] || empTargets[member.id] || empTargets[nameLower];
-        if (!targetCfg) return member;
+        const resolvedTarget = resolveEmployeeTarget(member, empTargets, curMonthKey);
         return {
           ...member,
-          salesTarget: targetCfg.revenueTarget || targetCfg.salesTarget || member.salesTarget,
-          siteVisitsCount: targetCfg.siteVisitsTarget ?? member.siteVisitsCount,
-          targetLeads: targetCfg.bookingUnitsTarget ?? member.targetLeads,
+          salesTarget: resolvedTarget.salesTarget,
+          siteVisitsCount: resolvedTarget.siteVisitsTarget,
+          targetLeads: resolvedTarget.bookingUnitsTarget,
         };
       });
       setStaff(hydratedCloudStaff);

@@ -1,14 +1,34 @@
 import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from '../components/BranchesView';
-import { 
-  subscribeToFirebaseBranchTargets, 
-  syncBranchTargetsToFirebase,
-  subscribeToFirebaseEmployeeTargets,
-  syncEmployeeTargetsToFirebase
-} from '../firebaseSync';
 import { Staff } from '../types';
 
+function shouldSkipCloudTargetSync(): boolean {
+  return Boolean((globalThis as any).__DISABLE_CLOUD_SYNC__);
+}
+
 export const TARGETS_STORAGE_KEY = 'boss_crm_branch_targets_v3_fixed';
+export const BRANCH_TARGETS_META_KEY = 'boss_crm_branch_targets_meta_v1';
 export const EMPLOYEE_TARGETS_STORAGE_KEY = 'boss_crm_employee_targets_v1';
+export const EMPLOYEE_TARGETS_META_KEY = 'boss_crm_employee_targets_meta_v1';
+
+function readMetaTimestamp(metaKey: string): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 0;
+  try {
+    const raw = window.localStorage.getItem(metaKey);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    const ts = Number(parsed?.updatedAt);
+    return Number.isFinite(ts) ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeMetaTimestamp(metaKey: string, ts: number): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(metaKey, JSON.stringify({ updatedAt: ts }));
+  } catch {}
+}
 
 // BroadcastChannel for instant cross-tab live synchronization on same machine
 let targetBroadcastChannel: BroadcastChannel | null = null;
@@ -117,10 +137,27 @@ export function saveStoredBranchTargets(updatedMap: Record<string, BranchTargetC
     const cleanBranchMap: Record<string, BranchTargetConfig> = {};
     for (const [key, val] of Object.entries(updatedMap)) {
       if (!key.startsWith('emp_') && !key.includes('_') && typeof val === 'object' && val !== null) {
-        cleanBranchMap[key] = val;
+        const sv = Number(val.svTarget ?? 0) || 0;
+        const bk = Number(val.bookingTarget ?? 0) || 0;
+        const sl = Number(val.salesTarget ?? 0) || 0;
+        const rv = Number(val.revenueTarget ?? Math.round(sl * 0.3)) || 0;
+        cleanBranchMap[key] = {
+          ...val,
+          svTarget: sv,
+          bookingTarget: bk,
+          salesTarget: sl,
+          revenueTarget: rv,
+          yearlySvTarget: val.yearlySvTarget !== undefined ? Number(val.yearlySvTarget) || 0 : sv * 12,
+          yearlyBookingTarget: val.yearlyBookingTarget !== undefined ? Number(val.yearlyBookingTarget) || 0 : bk * 12,
+          yearlySalesTarget: val.yearlySalesTarget !== undefined ? Number(val.yearlySalesTarget) || 0 : sl * 12,
+          yearlyRevenueTarget: val.yearlyRevenueTarget !== undefined ? Number(val.yearlyRevenueTarget) || 0 : rv * 12,
+        };
       }
     }
     const merged = { ...DEFAULT_BRANCH_TARGETS, ...cleanBranchMap };
+    const updatedAt = Math.max(Date.now(), readMetaTimestamp(BRANCH_TARGETS_META_KEY) + 1);
+    writeMetaTimestamp(BRANCH_TARGETS_META_KEY, updatedAt);
+
     const str = JSON.stringify(merged);
     localStorage.setItem(TARGETS_STORAGE_KEY, str);
     localStorage.setItem('boss_crm_branch_targets_v2', str);
@@ -128,17 +165,21 @@ export function saveStoredBranchTargets(updatedMap: Record<string, BranchTargetC
 
     // 1. Broadcast to other tabs on same machine
     if (targetBroadcastChannel) {
-      targetBroadcastChannel.postMessage({ type: 'TARGETS_UPDATED', data: merged });
+      targetBroadcastChannel.postMessage({ type: 'TARGETS_UPDATED', data: merged, updatedAt });
     }
 
     // 2. Dispatch local custom event
     window.dispatchEvent(new CustomEvent('branch_targets_updated', { detail: merged }));
     window.dispatchEvent(new Event('storage'));
 
-    // 3. Sync to Firebase Cloud Firestore for ALL user IDs, laptops, phones & remote devices
-    syncBranchTargetsToFirebase(merged).catch((err) => {
-      console.warn('Firebase branch targets sync warning:', err);
-    });
+    // 3. Sync to Firebase Cloud Firestore, Supabase & local server
+    if (!shouldSkipCloudTargetSync()) {
+      import('../firebaseSync')
+        .then(({ syncBranchTargetsToFirebase }) => syncBranchTargetsToFirebase(merged, updatedAt))
+        .catch((err) => {
+          console.warn('Firebase branch targets sync warning:', err);
+        });
+    }
   } catch (err) { }
 }
 
@@ -160,7 +201,16 @@ export function subscribeToBranchTargets(callback: (targets: Record<string, Bran
 
   const handleBroadcast = (msg: MessageEvent) => {
     if (msg.data?.type === 'TARGETS_UPDATED' && msg.data?.data) {
-      callback({ ...DEFAULT_BRANCH_TARGETS, ...msg.data.data });
+      const localTs = readMetaTimestamp(BRANCH_TARGETS_META_KEY);
+      const msgTs = Number(msg.data?.updatedAt) || Date.now();
+      if (msgTs >= localTs) {
+        writeMetaTimestamp(BRANCH_TARGETS_META_KEY, msgTs);
+        const merged = { ...DEFAULT_BRANCH_TARGETS, ...msg.data.data };
+        try {
+          localStorage.setItem(TARGETS_STORAGE_KEY, JSON.stringify(merged));
+        } catch {}
+        callback(merged);
+      }
     }
   };
 
@@ -170,17 +220,46 @@ export function subscribeToBranchTargets(callback: (targets: Record<string, Bran
     targetBroadcastChannel.addEventListener('message', handleBroadcast);
   }
 
-  const unsubscribeFirebase = subscribeToFirebaseBranchTargets((fbTargets) => {
-    if (fbTargets && typeof fbTargets === 'object') {
-      const merged = { ...DEFAULT_BRANCH_TARGETS, ...fbTargets };
-      try {
-        localStorage.setItem(TARGETS_STORAGE_KEY, JSON.stringify(merged));
-      } catch (e) { }
-      callback(merged);
-    }
-  });
+  let unsubscribed = false;
+  let unsubscribeFirebase: (() => void) | null = null;
+  if (!shouldSkipCloudTargetSync()) {
+    import('../firebaseSync').then(({ subscribeToFirebaseBranchTargets, syncBranchTargetsToFirebase }) => {
+      if (unsubscribed) return;
+      unsubscribeFirebase = subscribeToFirebaseBranchTargets((fbTargets, cloudUpdatedAt = 0) => {
+        if (fbTargets && typeof fbTargets === 'object') {
+          const localTs = readMetaTimestamp(BRANCH_TARGETS_META_KEY);
+          const localTargets = getStoredBranchTargets();
+
+          // If local storage has a strictly newer saved change than the incoming cloud snapshot, keep local and re-push to heal cloud
+          if (localTs > 0 && cloudUpdatedAt < localTs) {
+            syncBranchTargetsToFirebase(localTargets, localTs).catch(() => {});
+            return;
+          }
+
+          const nextTs = cloudUpdatedAt > 0 ? cloudUpdatedAt : Math.max(localTs, Date.now());
+          writeMetaTimestamp(BRANCH_TARGETS_META_KEY, nextTs);
+
+          const cleanCloudMap: Record<string, BranchTargetConfig> = {};
+          for (const [key, val] of Object.entries(fbTargets)) {
+            if (!key.startsWith('emp_') && !key.includes('_') && typeof val === 'object' && val !== null) {
+              cleanCloudMap[key] = val as BranchTargetConfig;
+            }
+          }
+          const merged = { ...DEFAULT_BRANCH_TARGETS, ...cleanCloudMap };
+          try {
+            const str = JSON.stringify(merged);
+            localStorage.setItem(TARGETS_STORAGE_KEY, str);
+            localStorage.setItem('boss_crm_branch_targets_v2', str);
+            localStorage.setItem('growmore_branch_targets_v1', str);
+          } catch (e) { }
+          callback(merged);
+        }
+      });
+    }).catch(() => {});
+  }
 
   return () => {
+    unsubscribed = true;
     window.removeEventListener('storage', handleUpdate);
     window.removeEventListener('branch_targets_updated', handleCustomEvent);
     if (targetBroadcastChannel) {
@@ -217,20 +296,28 @@ export function saveStoredEmployeeTargets(updatedMap: Record<string, any>): void
   if (typeof window === 'undefined') return;
   try {
     lastLocalEmployeeTargetSaveAt = Date.now();
+    const updatedAt = Math.max(lastLocalEmployeeTargetSaveAt, readMetaTimestamp(EMPLOYEE_TARGETS_META_KEY) + 1);
+    writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, updatedAt);
+
     const str = JSON.stringify(updatedMap);
     localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, str);
+    localStorage.setItem('boss_crm_employee_targets_map_v1', str);
 
     if (targetBroadcastChannel) {
-      targetBroadcastChannel.postMessage({ type: 'EMPLOYEE_TARGETS_UPDATED', data: updatedMap });
+      targetBroadcastChannel.postMessage({ type: 'EMPLOYEE_TARGETS_UPDATED', data: updatedMap, updatedAt });
     }
 
     window.dispatchEvent(new CustomEvent('employee_targets_updated', { detail: updatedMap }));
     window.dispatchEvent(new Event('storage'));
 
-    // Sync to Firebase Cloud Firestore for all user accounts and devices
-    syncEmployeeTargetsToFirebase(updatedMap).catch((err) => {
-      console.warn('Firebase employee targets sync warning:', err);
-    });
+    // Sync to Firebase Cloud Firestore, Supabase & local server
+    if (!shouldSkipCloudTargetSync()) {
+      import('../firebaseSync')
+        .then(({ syncEmployeeTargetsToFirebase }) => syncEmployeeTargetsToFirebase(updatedMap, updatedAt))
+        .catch((err) => {
+          console.warn('Firebase employee targets sync warning:', err);
+        });
+    }
   } catch (err) {}
 }
 
@@ -252,7 +339,15 @@ export function subscribeToEmployeeTargets(callback: (targets: Record<string, an
 
   const handleBroadcast = (msg: MessageEvent) => {
     if (msg.data?.type === 'EMPLOYEE_TARGETS_UPDATED' && msg.data?.data) {
-      callback(msg.data.data);
+      const localTs = readMetaTimestamp(EMPLOYEE_TARGETS_META_KEY);
+      const msgTs = Number(msg.data?.updatedAt) || Date.now();
+      if (msgTs >= localTs) {
+        writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, msgTs);
+        try {
+          localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, JSON.stringify(msg.data.data));
+        } catch {}
+        callback(msg.data.data);
+      }
     }
   };
 
@@ -262,21 +357,46 @@ export function subscribeToEmployeeTargets(callback: (targets: Record<string, an
     targetBroadcastChannel.addEventListener('message', handleBroadcast);
   }
 
-  const unsubscribeFirebase = subscribeToFirebaseEmployeeTargets((fbTargets) => {
-    if (fbTargets && typeof fbTargets === 'object') {
-      const localTargets = getStoredEmployeeTargets();
-      // Prevent an in-flight/stale cloud snapshot right after a local save from reverting edited targets
-      const merged = (Date.now() - lastLocalEmployeeTargetSaveAt < 5000)
-        ? { ...fbTargets, ...localTargets }
-        : { ...localTargets, ...fbTargets };
-      try {
-        localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, JSON.stringify(merged));
-      } catch (e) {}
-      callback(merged);
-    }
-  });
+  let unsubscribed = false;
+  let unsubscribeFirebase: (() => void) | null = null;
+  if (!shouldSkipCloudTargetSync()) {
+    import('../firebaseSync').then(({ subscribeToFirebaseEmployeeTargets, syncEmployeeTargetsToFirebase }) => {
+      if (unsubscribed) return;
+      unsubscribeFirebase = subscribeToFirebaseEmployeeTargets((fbTargets, cloudUpdatedAt = 0) => {
+        if (fbTargets && typeof fbTargets === 'object') {
+          const localTargets = getStoredEmployeeTargets();
+          const localTs = readMetaTimestamp(EMPLOYEE_TARGETS_META_KEY);
+          const hasRecentSave = Date.now() - lastLocalEmployeeTargetSaveAt < 5000;
+
+          // Never overwrite strictly newer local edits (persists across reloads via EMPLOYEE_TARGETS_META_KEY)
+          if (hasRecentSave || (localTs > 0 && cloudUpdatedAt < localTs && Object.keys(localTargets).length > 0)) {
+            const mergedNewerLocal = { ...fbTargets, ...localTargets };
+            const pushTs = Math.max(localTs, Date.now());
+            writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, pushTs);
+            try {
+              localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, JSON.stringify(mergedNewerLocal));
+            } catch {}
+            syncEmployeeTargetsToFirebase(mergedNewerLocal, pushTs).catch(() => {});
+            callback(mergedNewerLocal);
+            return;
+          }
+
+          const nextTs = cloudUpdatedAt > 0 ? cloudUpdatedAt : Math.max(localTs, Date.now());
+          writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, nextTs);
+          const merged = { ...localTargets, ...fbTargets };
+          try {
+            const str = JSON.stringify(merged);
+            localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, str);
+            localStorage.setItem('boss_crm_employee_targets_map_v1', str);
+          } catch (e) { }
+          callback(merged);
+        }
+      });
+    }).catch(() => {});
+  }
 
   return () => {
+    unsubscribed = true;
     window.removeEventListener('storage', handleUpdate);
     window.removeEventListener('employee_targets_updated', handleCustomEvent);
     if (targetBroadcastChannel) {
@@ -370,29 +490,55 @@ export function resolveEmployeeTarget(
   }
 
   const staffKey = staff.id;
-  const nameKey = (staff.name || '').toLowerCase();
-  const periodStaffKey = periodKey ? `${periodKey}_${staffKey}` : '';
-  const periodNameKey = periodKey ? `${periodKey}_${nameKey}` : '';
+  const nameKey = (staff.name || '').trim().toLowerCase();
+  const activePeriodKey = periodKey || (() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  })();
+  const periodStaffKey = `${activePeriodKey}_${staffKey}`;
+  const periodNameKey = nameKey ? `${activePeriodKey}_${nameKey}` : '';
 
-  const tObj = 
-    (periodStaffKey && targetsMap[periodStaffKey]) ||
-    targetsMap[staffKey] ||
-    (periodNameKey && targetsMap[periodNameKey]) ||
-    targetsMap[nameKey] ||
+  const safeMap = targetsMap && typeof targetsMap === 'object' ? targetsMap : {};
+  const tObj =
+    safeMap[periodStaffKey] ||
+    safeMap[staffKey] ||
+    (periodNameKey ? safeMap[periodNameKey] : undefined) ||
+    (nameKey ? safeMap[nameKey] : undefined) ||
     null;
 
   const def = DEFAULT_EMPLOYEE_TARGETS[staffKey] || {};
 
-  const sl = Number(tObj?.salesTarget ?? tObj?.revenueTarget ?? staff.salesTarget ?? def.revenueTarget ?? 15000000) || 0;
-  const rv = Number(tObj?.cashCollectionsTarget ?? tObj?.revenueTarget ?? Math.round(sl * 0.3)) || 0;
-  const bu = Number(tObj?.bookingUnitsTarget ?? staff.targetLeads ?? def.bookingUnitsTarget ?? 4) || 0;
-  const sv = Number(tObj?.siteVisitsTarget ?? staff.siteVisitsCount ?? def.siteVisitsTarget ?? 15) || 0;
-  const calls = Number(tObj?.callsTargetPerDay ?? def.callsTargetPerDay ?? 40) || 0;
+  const rawSales = tObj?.salesTarget ?? tObj?.revenueTarget ?? staff.salesTarget ?? def.salesTarget ?? def.revenueTarget ?? 15000000;
+  const sl = Number.isFinite(Number(rawSales)) ? Number(rawSales) : 15000000;
+
+  let rawCollection: unknown;
+  if (tObj?.cashCollectionsTarget !== undefined && tObj?.cashCollectionsTarget !== null) {
+    rawCollection = tObj.cashCollectionsTarget;
+  } else if (
+    tObj?.revenueTarget !== undefined &&
+    tObj?.revenueTarget !== null &&
+    tObj?.salesTarget !== undefined &&
+    Number(tObj.revenueTarget) !== Number(tObj.salesTarget)
+  ) {
+    rawCollection = tObj.revenueTarget;
+  } else {
+    rawCollection = Math.round(sl * 0.3);
+  }
+  const rv = Number.isFinite(Number(rawCollection)) ? Number(rawCollection) : Math.round(sl * 0.3);
+
+  const rawBu = tObj?.bookingUnitsTarget ?? staff.targetLeads ?? def.bookingUnitsTarget ?? 4;
+  const bu = Number.isFinite(Number(rawBu)) ? Number(rawBu) : 4;
+
+  const rawSv = tObj?.siteVisitsTarget ?? staff.siteVisitsCount ?? def.siteVisitsTarget ?? 15;
+  const sv = Number.isFinite(Number(rawSv)) ? Number(rawSv) : 15;
+
+  const rawCalls = tObj?.callsTargetPerDay ?? def.callsTargetPerDay ?? 40;
+  const calls = Number.isFinite(Number(rawCalls)) ? Number(rawCalls) : 40;
 
   return {
     staffId: staff.id,
     staffName: staff.name,
-    targetMonth: periodKey || '',
+    targetMonth: activePeriodKey,
     salesTarget: sl,
     revenueTarget: rv,
     bookingUnitsTarget: bu,

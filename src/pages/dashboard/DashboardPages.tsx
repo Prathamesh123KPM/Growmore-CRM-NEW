@@ -19,7 +19,7 @@ import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictur
 import { getCombinedSiteVisits } from '../../services/siteVisitsService';
 import { isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, getStoredRoutingRules, isLeadNewEnquiry, isLeadArrivedLast24Hours, isBookedLead, isBookingCompleted, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted, isRevisitCompleted, getUserScopedLeads, getLeadBranch, getLeadAssignedName, isNeetuOrNitu, isActualBranchHead, STAFF_BRANCH_MAP, isLeadAssignedToUser, parseAgreementValue } from '../../leadRouting';
 import { DEFAULT_BRANCH_TARGETS, BranchTargetConfig } from '../../components/BranchesView';
-import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets, getStoredEmployeeTargets, saveStoredEmployeeTargets, subscribeToEmployeeTargets } from '../../services/targetService';
+import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets, getStoredEmployeeTargets, saveStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
 import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
@@ -257,8 +257,9 @@ export function DashboardPage({
     const svM = Number(targetEditSv) || 0;
     const bkM = Number(targetEditBooking) || 0;
 
+    const latestBranchMap = getStoredBranchTargets();
     const updated = {
-      ...branchTargetsMap,
+      ...latestBranchMap,
       [targetEditBranch]: {
         svTarget: svM,
         bookingTarget: bkM,
@@ -1382,20 +1383,17 @@ export function DashboardPage({
 
     const now = new Date();
     const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const keyWithMonth = `${curMonthKey}_${activeUser.id}`;
-    const userNameLower = (activeUser.name || '').trim().toLowerCase();
-    const targetCfg = (
-      employeeTargetsMap[keyWithMonth] ||
+    const resolvedEmpTarget = resolveEmployeeTarget(activeUser, employeeTargetsMap, curMonthKey);
+    const hasExplicitEmpEntry = Boolean(
+      employeeTargetsMap[`${curMonthKey}_${activeUser.id}`] ||
       employeeTargetsMap[activeUser.id] ||
-      employeeTargetsMap[userNameLower] ||
-      employeeTargetsMap[`${curMonthKey}_${userNameLower}`]
+      employeeTargetsMap[(activeUser.name || '').trim().toLowerCase()] ||
+      employeeTargetsMap[`${curMonthKey}_${(activeUser.name || '').trim().toLowerCase()}`]
     );
 
-    let targetNum = isHead ? bData.targetInRupees : 30000000;
-    if (targetCfg && (targetCfg.revenueTarget || targetCfg.salesTarget)) {
-      targetNum = Number(targetCfg.revenueTarget || targetCfg.salesTarget);
-    } else if (activeUser?.salesTarget) {
-      targetNum = activeUser.salesTarget;
+    let targetNum = isHead ? bData.targetInRupees : (activeUser?.salesTarget ?? 30000000);
+    if (hasExplicitEmpEntry) {
+      targetNum = resolvedEmpTarget.salesTarget;
     }
 
     const achievedDisp = formatINRCompact(achievedNum);
@@ -1489,17 +1487,17 @@ export function DashboardPage({
 
             const defaultBranchTarget = bCfg || DEFAULT_BRANCH_TARGETS[effectiveBranch] || DEFAULT_BRANCH_TARGETS['Boisar'];
             let targetSv = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget || DEFAULT_BRANCH_TARGETS[k]?.svTarget || 50), 0)
-              : (defaultBranchTarget?.svTarget || 50);
+              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget ?? DEFAULT_BRANCH_TARGETS[k]?.svTarget ?? 50), 0)
+              : (defaultBranchTarget?.svTarget ?? 50);
             let targetBk = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget || DEFAULT_BRANCH_TARGETS[k]?.bookingTarget || 10), 0)
-              : (defaultBranchTarget?.bookingTarget || 10);
+              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget ?? DEFAULT_BRANCH_TARGETS[k]?.bookingTarget ?? 10), 0)
+              : (defaultBranchTarget?.bookingTarget ?? 10);
             let targetSalesVal = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget || DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000), 0)
-              : (defaultBranchTarget?.salesTarget || 50000000);
+              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget ?? DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000), 0)
+              : (defaultBranchTarget?.salesTarget ?? 50000000);
             let targetRevVal = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget || 0), 0)
-              : (defaultBranchTarget?.revenueTarget || 0);
+              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget ?? DEFAULT_BRANCH_TARGETS[k]?.revenueTarget ?? 0), 0)
+              : (defaultBranchTarget?.revenueTarget ?? 0);
 
             const isUserBranchHead = isBranchHead ||
               currentUser?.role === 'Branch Head' ||
@@ -1508,76 +1506,36 @@ export function DashboardPage({
 
             const now = new Date();
             const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-            const keyWithMonth = currentUser ? `${curMonthKey}_${currentUser.id}` : '';
-            const userNameLower = (currentUser?.name || '').trim().toLowerCase();
-
-            // Look up explicit employee target config if defined
-            const explicitEmpCfg = currentUser ? (
-              employeeTargetsMap[keyWithMonth] ||
-              employeeTargetsMap[currentUser.id] ||
-              employeeTargetsMap[userNameLower] ||
-              employeeTargetsMap[`${curMonthKey}_${userNameLower}`] ||
-              Object.values(employeeTargetsMap).find((item: any) =>
-                item && (
-                  item.staffId === currentUser.id ||
-                  (item.staffName && item.staffName.trim().toLowerCase() === userNameLower) ||
-                  (item.staffName && userNameLower.includes(item.staffName.trim().toLowerCase()))
-                )
-              )
-            ) : null;
 
             if (isUserBranchHead) {
               // Branch Heads (Palghar, Boisar, Virar, Saphale) see their Branch Target in the header pills,
               // and their separate Personal Target + All Branches Total Target in the breakdown strip below.
-              targetSv = bCfg?.svTarget || 55;
-              targetBk = bCfg?.bookingTarget || 10;
-              targetSalesVal = bCfg?.salesTarget || 50000000;
-              targetRevVal = bCfg?.revenueTarget || Math.round((bCfg?.salesTarget || 50000000) * 0.3);
+              targetSv = bCfg?.svTarget ?? 55;
+              targetBk = bCfg?.bookingTarget ?? 10;
+              targetSalesVal = bCfg?.salesTarget ?? 50000000;
+              targetRevVal = bCfg?.revenueTarget ?? Math.round(targetSalesVal * 0.3);
             } else if (!isAdmin && currentUser) {
-              const isAccountRole = currentUser.role === 'Accountant' ||
-                currentUser.id === 'emp_accounts' ||
-                (currentUser.department || '').toLowerCase().includes('account') ||
-                (currentUser.department || '').toLowerCase().includes('finance') ||
-                (currentUser.name || '').toLowerCase().includes('nandani jha');
-
-              if (isAccountRole) {
-                targetSv = 0;
-                targetBk = 0;
-                targetSalesVal = 0;
-                targetRevVal = 0;
-              } else {
-                const empCfg = explicitEmpCfg ||
-                  (DEFAULT_EMPLOYEE_TARGETS as any)[currentUser.id] ||
-                  (DEFAULT_EMPLOYEE_TARGETS as any)[userNameLower];
-
-                if (empCfg) {
-                  targetSv = Number(empCfg.siteVisitsTarget) || 15;
-                  targetBk = Number(empCfg.bookingUnitsTarget) || 4;
-                  targetSalesVal = Number(empCfg.revenueTarget || empCfg.salesTarget) || 15000000;
-                  targetRevVal = Number(empCfg.cashCollectionsTarget) || Math.round(targetSalesVal * 0.3);
-                } else {
-                  targetSv = Number(currentUser.siteVisitsCount) || 15;
-                  targetBk = Number(currentUser.targetLeads) || 4;
-                  targetSalesVal = Number(currentUser.salesTarget) || 15000000;
-                  targetRevVal = Math.round(targetSalesVal * 0.3);
-                }
-              }
+              const resolvedEmpTarget = resolveEmployeeTarget(currentUser, employeeTargetsMap, curMonthKey);
+              targetSv = resolvedEmpTarget.siteVisitsTarget;
+              targetBk = resolvedEmpTarget.bookingUnitsTarget;
+              targetSalesVal = resolvedEmpTarget.salesTarget;
+              targetRevVal = resolvedEmpTarget.cashCollectionsTarget ?? resolvedEmpTarget.revenueTarget;
             } else {
               targetSv = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget || DEFAULT_BRANCH_TARGETS[k]?.svTarget || 50), 0)
-                : (bCfg?.svTarget || branchTargetsMap[effectiveBranch]?.svTarget || DEFAULT_BRANCH_TARGETS[effectiveBranch]?.svTarget || 50);
+                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget ?? DEFAULT_BRANCH_TARGETS[k]?.svTarget ?? 50), 0)
+                : (bCfg?.svTarget ?? branchTargetsMap[effectiveBranch]?.svTarget ?? DEFAULT_BRANCH_TARGETS[effectiveBranch]?.svTarget ?? 50);
 
               targetBk = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget || DEFAULT_BRANCH_TARGETS[k]?.bookingTarget || 10), 0)
-                : (bCfg?.bookingTarget || 10);
+                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget ?? DEFAULT_BRANCH_TARGETS[k]?.bookingTarget ?? 10), 0)
+                : (bCfg?.bookingTarget ?? 10);
 
               targetSalesVal = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget || DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000), 0)
-                : (bCfg?.salesTarget || 50000000);
+                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget ?? DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000), 0)
+                : (bCfg?.salesTarget ?? 50000000);
 
               targetRevVal = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget || 0), 0)
-                : (bCfg?.revenueTarget || 0);
+                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget ?? DEFAULT_BRANCH_TARGETS[k]?.revenueTarget ?? 0), 0)
+                : (bCfg?.revenueTarget ?? 0);
             }
 
             const revCollected = effectiveLeads.filter(isBookingConfirmed).reduce((acc, l) => acc + getBookingRevenue(l), 0);
@@ -1690,31 +1648,20 @@ export function DashboardPage({
         {/* Branch Head Separate Personal Target + Total of All Branch Targets Strip */}
         {!isAdmin && (isBranchHead || currentUser?.role === 'Branch Head' || currentUser?.designation?.toLowerCase().includes('branch head') || ['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(currentUser?.id || '')) && (() => {
           const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
-          const allBranchesSv = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget || DEFAULT_BRANCH_TARGETS[k]?.svTarget || 50), 0);
-          const allBranchesBk = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget || DEFAULT_BRANCH_TARGETS[k]?.bookingTarget || 10), 0);
-          const allBranchesSales = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget || DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000), 0);
-          const allBranchesRev = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget || DEFAULT_BRANCH_TARGETS[k]?.revenueTarget || Math.round((DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000) * 0.3)), 0);
+          const allBranchesSv = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget ?? DEFAULT_BRANCH_TARGETS[k]?.svTarget ?? 50), 0);
+          const allBranchesBk = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget ?? DEFAULT_BRANCH_TARGETS[k]?.bookingTarget ?? 10), 0);
+          const allBranchesSales = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget ?? DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000), 0);
+          const allBranchesRev = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget ?? DEFAULT_BRANCH_TARGETS[k]?.revenueTarget ?? Math.round((DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000) * 0.3)), 0);
 
           const now = new Date();
           const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-          const keyWithMonth = currentUser ? `${curMonthKey}_${currentUser.id}` : '';
           const userNameLower = (currentUser?.name || '').trim().toLowerCase();
-          const personalCfg = (currentUser && (
-            employeeTargetsMap[keyWithMonth] ||
-            employeeTargetsMap[currentUser.id] ||
-            employeeTargetsMap[userNameLower] ||
-            employeeTargetsMap[`${curMonthKey}_${userNameLower}`] ||
-            Object.values(employeeTargetsMap).find((item: any) =>
-              item && (item.staffId === currentUser.id || (item.staffName && item.staffName.trim().toLowerCase() === userNameLower))
-            ) ||
-            (DEFAULT_EMPLOYEE_TARGETS as any)[currentUser.id] ||
-            (DEFAULT_EMPLOYEE_TARGETS as any)[userNameLower]
-          )) || {};
+          const resolvedPersonal = currentUser ? resolveEmployeeTarget(currentUser, employeeTargetsMap, curMonthKey) : null;
 
-          const personalSvTarget = Number(personalCfg.siteVisitsTarget) || 15;
-          const personalBkTarget = Number(personalCfg.bookingUnitsTarget) || 4;
-          const personalSalesTarget = Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000;
-          const personalRevTarget = Number(personalCfg.cashCollectionsTarget) || Math.round(personalSalesTarget * 0.3);
+          const personalSvTarget = resolvedPersonal?.siteVisitsTarget ?? 15;
+          const personalBkTarget = resolvedPersonal?.bookingUnitsTarget ?? 4;
+          const personalSalesTarget = resolvedPersonal?.salesTarget ?? 15000000;
+          const personalRevTarget = resolvedPersonal?.cashCollectionsTarget ?? resolvedPersonal?.revenueTarget ?? Math.round(personalSalesTarget * 0.3);
 
           const myOwnLeads = effectiveLeads.filter(l => {
             const aId = (l.assignedStaffId || '').trim();

@@ -10,7 +10,7 @@ import { exportDataToCSV } from '../../utils/exportUtils';
 import { openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
 import { updateStoredStaff } from '../../data';
-import { getStoredEmployeeTargets } from '../../services/targetService';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
 import { DEFAULT_EMPLOYEE_TARGETS, isAccountStaff } from '../../components/EmployeeTargetsPage';
 import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
@@ -98,12 +98,15 @@ export function EmployeeProfilePage({
   }, [staffLeads, searchLeadQuery, leadStageFilter]);
 
   // Dynamic Performance calculations based on real staff bookings and admin assigned targets
-  const empTargetsMap = getStoredEmployeeTargets();
+  const [empTargetsMap, setEmpTargetsMap] = useState<Record<string, any>>(() => getStoredEmployeeTargets());
+  React.useEffect(() => {
+    return subscribeToEmployeeTargets((updated) => setEmpTargetsMap(updated));
+  }, []);
+
   const now = new Date();
   const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const keyWithMonth = `${curMonthKey}_${employee.id}`;
   const sNameLower = (employee.name || '').toLowerCase();
-  const targetCfg = empTargetsMap[keyWithMonth] || empTargetsMap[employee.id] || empTargetsMap[sNameLower] || (DEFAULT_EMPLOYEE_TARGETS as any)[employee.id];
+  const resolvedEmpTarget = resolveEmployeeTarget(employee, empTargetsMap, curMonthKey);
 
   const isAccount = isAccountStaff(employee);
   const isMDOrManagement =
@@ -112,7 +115,7 @@ export function EmployeeProfilePage({
     (employee.designation || '').toLowerCase().includes('md') ||
     employee.role === 'Super Admin';
   const hasNoIndividualTarget = isAccount || isMDOrManagement;
-  const targetSales = hasNoIndividualTarget ? 0 : (targetCfg?.revenueTarget || targetCfg?.salesTarget || employee.salesTarget || 20000000);
+  const targetSales = hasNoIndividualTarget ? 0 : resolvedEmpTarget.salesTarget;
   
   const bookedStaffLeads = staffLeads.filter(l => {
     const st = (l.status || '').toLowerCase();
@@ -127,7 +130,7 @@ export function EmployeeProfilePage({
 
   const salesPct = hasNoIndividualTarget ? 0 : (targetSales > 0 ? Math.round((achievedSales / targetSales) * 100) : 0);
 
-  const targetLeadsCount = hasNoIndividualTarget ? 0 : (targetCfg?.bookingUnitsTarget || employee.targetLeads || 4);
+  const targetLeadsCount = hasNoIndividualTarget ? 0 : resolvedEmpTarget.bookingUnitsTarget;
   const completedLeadsCount = bookedStaffLeads.length || (hasNoIndividualTarget ? 0 : (employee.completedLeads || 0));
   const leadPct = hasNoIndividualTarget ? 0 : (targetLeadsCount > 0 ? Math.round((completedLeadsCount / targetLeadsCount) * 100) : 0);
 

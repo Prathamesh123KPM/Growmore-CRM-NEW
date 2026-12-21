@@ -2656,7 +2656,7 @@ function parseCompactINRToRupees(val: string | number): number {
   const num = parseFloat(s);
   if (!Number.isFinite(num)) return 0;
   if (s.includes('cr')) return Math.round(num * 10000000);
-  if (s.includes('lac') || s.includes('lakh')) return Math.round(num * 100000);
+  if (s.includes('lac') || s.includes('lakh') || /[\d.]l$/.test(s)) return Math.round(num * 100000);
   if (s.includes('k')) return Math.round(num * 1000);
   return Math.round(num);
 }
@@ -3068,13 +3068,19 @@ function SettingsOverviewHub({ onNavigate, leads = [], allStaff = [] }: { onNavi
                     onClick={() => {
                       const targetMeta = SETTINGS_BRANCH_META.find(m => m.id === selectedBranchId);
                       if (targetMeta) {
-                        const existingCfg = storedTargets[targetMeta.branchKey] || { svTarget: 45, bookingTarget: 9, salesTarget: 40000000, revenueTarget: 12000000 };
+                        const latestTargets = getStoredBranchTargets();
+                        const existingCfg = latestTargets[targetMeta.branchKey] || storedTargets[targetMeta.branchKey] || { svTarget: 45, bookingTarget: 9, salesTarget: 40000000, revenueTarget: 12000000 };
+                        const parsedRev = parseCompactINRToRupees(editBaseRev);
+                        const nextRev = editBaseRev.trim() !== '' ? parsedRev : (existingCfg.revenueTarget ?? 0);
+                        const nextUnits = Number.isFinite(editBaseUnits) ? editBaseUnits : (existingCfg.bookingTarget ?? 0);
                         const nextTargets = {
-                          ...storedTargets,
+                          ...latestTargets,
                           [targetMeta.branchKey]: {
                             ...existingCfg,
-                            bookingTarget: editBaseUnits,
-                            revenueTarget: parseCompactINRToRupees(editBaseRev) || existingCfg.revenueTarget || 0
+                            bookingTarget: nextUnits,
+                            yearlyBookingTarget: nextUnits * 12,
+                            revenueTarget: nextRev,
+                            yearlyRevenueTarget: nextRev * 12
                           }
                         };
                         saveStoredBranchTargets(nextTargets);

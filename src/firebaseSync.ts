@@ -812,16 +812,41 @@ export function subscribeToFirebaseCampaignAssignments(
   };
 }
 
-export async function syncBranchTargetsToFirebase(branchTargets: Record<string, any>) {
+function parseSyncUpdatedAt(val: any): number {
+  if (!val || typeof val !== 'object') return 0;
+  if (typeof val.updatedAt === 'number' && Number.isFinite(val.updatedAt)) return val.updatedAt;
+  if (val.updated_at) {
+    const parsed = Date.parse(String(val.updated_at));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function isLocalhostRuntime(): boolean {
+  return typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+}
+
+export async function syncBranchTargetsToFirebase(branchTargets: Record<string, any>, updatedAtMs?: number) {
+  const ts = typeof updatedAtMs === 'number' && Number.isFinite(updatedAtMs) ? updatedAtMs : Date.now();
+  const isoTs = new Date(ts).toISOString();
   try {
-    await setDoc(doc(db, 'crm_settings', 'branch_targets'), { data: branchTargets, updated_at: new Date().toISOString() });
-  } catch {}
+    await setDoc(doc(db, 'crm_settings', 'branch_targets'), { data: branchTargets, updated_at: isoTs, updatedAt: ts });
+  } catch (err) {
+    console.warn('Firestore branch targets sync notice:', err);
+  }
+  if (isLocalhostRuntime()) {
+    fetch('/api/targets/branch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: branchTargets, updatedAt: ts })
+    }).catch(() => {});
+  }
   if (isSupabaseQuotaBlocked()) return;
   try {
     const { error } = await supabase.from('crm_settings').upsert({
       id: 'branch_targets',
       data: branchTargets,
-      updated_at: new Date().toISOString()
+      updated_at: isoTs
     });
     if (error) console.warn('Supabase branch targets sync notice:', error.message);
   } catch (err) {
@@ -830,13 +855,34 @@ export async function syncBranchTargetsToFirebase(branchTargets: Record<string, 
 }
 
 export function subscribeToFirebaseBranchTargets(
-  onTargetsUpdated: (targets: Record<string, any>) => void
+  onTargetsUpdated: (targets: Record<string, any>, updatedAt?: number) => void
 ): () => void {
+  let latestEmittedTs = -1;
+  const emitIfFresher = (targets: Record<string, any>, ts: number) => {
+    if (!targets || typeof targets !== 'object' || Object.keys(targets).length === 0) return;
+    if (ts < latestEmittedTs) return;
+    latestEmittedTs = ts;
+    onTargetsUpdated(targets, ts);
+  };
+
+  if (isLocalhostRuntime()) {
+    fetch('/api/targets')
+      .then(res => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.branchTargets && Object.keys(json.branchTargets).length > 0) {
+          emitIfFresher(json.branchTargets, Number(json.branchUpdatedAt) || 0);
+        }
+      })
+      .catch(() => {});
+  }
+
   let unsubFirestore: (() => void) | null = null;
   try {
     unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'branch_targets'), (snap) => {
       const val = snap.data();
-      if (val?.data && typeof val.data === 'object') onTargetsUpdated(val.data);
+      if (val?.data && typeof val.data === 'object') {
+        emitIfFresher(val.data, parseSyncUpdatedAt(val));
+      }
     }, () => {});
   } catch {}
 
@@ -844,9 +890,9 @@ export function subscribeToFirebaseBranchTargets(
   if (!isSupabaseQuotaBlocked()) {
     const fetchTargets = async () => {
       try {
-        const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'branch_targets').maybeSingle();
+        const { data, error } = await supabase.from('crm_settings').select('data, updated_at').eq('id', 'branch_targets').maybeSingle();
         if (!error && data?.data) {
-          onTargetsUpdated(data.data);
+          emitIfFresher(data.data, parseSyncUpdatedAt(data));
         }
       } catch (err) {
         console.warn('Branch targets fetch notice:', err);
@@ -861,7 +907,9 @@ export function subscribeToFirebaseBranchTargets(
         { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.branch_targets' },
         (payload) => {
           const newData = payload.new as any;
-          if (newData?.data) onTargetsUpdated(newData.data);
+          if (newData?.data) {
+            emitIfFresher(newData.data, parseSyncUpdatedAt(newData));
+          }
         }
       )
       .subscribe();
@@ -873,16 +921,27 @@ export function subscribeToFirebaseBranchTargets(
   };
 }
 
-export async function syncEmployeeTargetsToFirebase(employeeTargets: Record<string, any>) {
+export async function syncEmployeeTargetsToFirebase(employeeTargets: Record<string, any>, updatedAtMs?: number) {
+  const ts = typeof updatedAtMs === 'number' && Number.isFinite(updatedAtMs) ? updatedAtMs : Date.now();
+  const isoTs = new Date(ts).toISOString();
   try {
-    await setDoc(doc(db, 'crm_settings', 'employee_targets'), { data: employeeTargets, updated_at: new Date().toISOString() });
-  } catch {}
+    await setDoc(doc(db, 'crm_settings', 'employee_targets'), { data: employeeTargets, updated_at: isoTs, updatedAt: ts });
+  } catch (err) {
+    console.warn('Firestore employee targets sync notice:', err);
+  }
+  if (isLocalhostRuntime()) {
+    fetch('/api/targets/employee', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: employeeTargets, updatedAt: ts })
+    }).catch(() => {});
+  }
   if (isSupabaseQuotaBlocked()) return;
   try {
     const { error } = await supabase.from('crm_settings').upsert({
       id: 'employee_targets',
       data: employeeTargets,
-      updated_at: new Date().toISOString()
+      updated_at: isoTs
     });
     if (error) console.warn('Supabase employee targets sync notice:', error.message);
   } catch (err) {
@@ -891,13 +950,34 @@ export async function syncEmployeeTargetsToFirebase(employeeTargets: Record<stri
 }
 
 export function subscribeToFirebaseEmployeeTargets(
-  onTargetsUpdated: (targets: Record<string, any>) => void
+  onTargetsUpdated: (targets: Record<string, any>, updatedAt?: number) => void
 ): () => void {
+  let latestEmittedTs = -1;
+  const emitIfFresher = (targets: Record<string, any>, ts: number) => {
+    if (!targets || typeof targets !== 'object' || Object.keys(targets).length === 0) return;
+    if (ts < latestEmittedTs) return;
+    latestEmittedTs = ts;
+    onTargetsUpdated(targets, ts);
+  };
+
+  if (isLocalhostRuntime()) {
+    fetch('/api/targets')
+      .then(res => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.employeeTargets && Object.keys(json.employeeTargets).length > 0) {
+          emitIfFresher(json.employeeTargets, Number(json.employeeUpdatedAt) || 0);
+        }
+      })
+      .catch(() => {});
+  }
+
   let unsubFirestore: (() => void) | null = null;
   try {
     unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'employee_targets'), (snap) => {
       const val = snap.data();
-      if (val?.data && typeof val.data === 'object') onTargetsUpdated(val.data);
+      if (val?.data && typeof val.data === 'object') {
+        emitIfFresher(val.data, parseSyncUpdatedAt(val));
+      }
     }, () => {});
   } catch {}
 
@@ -905,9 +985,9 @@ export function subscribeToFirebaseEmployeeTargets(
   if (!isSupabaseQuotaBlocked()) {
     const fetchTargets = async () => {
       try {
-        const { data, error } = await supabase.from('crm_settings').select('data').eq('id', 'employee_targets').maybeSingle();
+        const { data, error } = await supabase.from('crm_settings').select('data, updated_at').eq('id', 'employee_targets').maybeSingle();
         if (!error && data?.data) {
-          onTargetsUpdated(data.data);
+          emitIfFresher(data.data, parseSyncUpdatedAt(data));
         }
       } catch (err) {
         console.warn('Employee targets fetch notice:', err);
@@ -922,7 +1002,9 @@ export function subscribeToFirebaseEmployeeTargets(
         { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.employee_targets' },
         (payload) => {
           const newData = payload.new as any;
-          if (newData?.data) onTargetsUpdated(newData.data);
+          if (newData?.data) {
+            emitIfFresher(newData.data, parseSyncUpdatedAt(newData));
+          }
         }
       )
       .subscribe();

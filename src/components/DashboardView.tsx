@@ -545,18 +545,18 @@ export default function DashboardView({
     if (isBranchHead) {
       const bKey = (currentUser?.location || currentUser?.branch || 'Boisar');
       const bTarget = branchTargetsMap[bKey]?.salesTarget;
-      if (bTarget) return bTarget;
+      if (bTarget !== undefined) return bTarget;
     }
-    return currentUser?.salesTarget || 20000000;
+    return currentUser?.salesTarget ?? 20000000;
   }, [currentUser, isBranchHead, branchTargetsMap]);
 
   const userRevenueTarget = useMemo(() => {
     if (isBranchHead) {
       const bKey = (currentUser?.location || currentUser?.branch || 'Boisar');
       const bRevenue = branchTargetsMap[bKey]?.revenueTarget;
-      if (bRevenue) return bRevenue;
+      if (bRevenue !== undefined) return bRevenue;
     }
-    return (currentUser as any)?.revenueTarget || Math.round(userSalesTarget * 0.1);
+    return (currentUser as any)?.revenueTarget ?? Math.round(userSalesTarget * 0.3);
   }, [currentUser, isBranchHead, branchTargetsMap, userSalesTarget]);
 
   const staffWhatsappLogsFeed = useMemo(() => {

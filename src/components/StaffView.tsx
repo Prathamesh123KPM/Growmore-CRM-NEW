@@ -261,16 +261,17 @@ export default function StaffView({
     const now = new Date();
     const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const existingMap = getStoredEmployeeTargets();
+    const revCollection = Math.round(salesTargetNum * 0.3);
     const targetCfg: EmployeeTargetConfig = {
       staffId: member.id,
       staffName: member.name,
       targetMonth: curMonthKey,
       salesTarget: salesTargetNum,
-      revenueTarget: salesTargetNum,
+      revenueTarget: revCollection,
       bookingUnitsTarget: bookingsTargetNum,
       siteVisitsTarget: siteVisitTargetNum,
       callsTargetPerDay: 40,
-      cashCollectionsTarget: Math.round(salesTargetNum * 0.3)
+      cashCollectionsTarget: revCollection
     };
     const nextMap = {
       ...existingMap,

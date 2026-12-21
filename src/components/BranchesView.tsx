@@ -162,17 +162,17 @@ export default function BranchesView({
   const [targetInputMode, setTargetInputMode] = useState<'monthly' | 'yearly'>('yearly');
   const [targetEditUnit, setTargetEditUnit] = useState<'lakhs' | 'cr'>('lakhs');
   
-  // Monthly Inputs (in Cr for sales & revenue)
+  // Monthly Inputs (in Lakhs by default matching targetEditUnit = 'lakhs')
   const [targetEditSv, setTargetEditSv] = useState<string | number>(60);
   const [targetEditBooking, setTargetEditBooking] = useState<string | number>(12);
-  const [targetEditSalesCr, setTargetEditSalesCr] = useState<string | number>(5); // 5 Cr
-  const [targetEditRevenueCr, setTargetEditRevenueCr] = useState<string | number>(1.5); // 1.5 Cr
+  const [targetEditSalesCr, setTargetEditSalesCr] = useState<string | number>(500);
+  const [targetEditRevenueCr, setTargetEditRevenueCr] = useState<string | number>(150);
 
-  // Yearly Inputs (in Cr for sales & revenue)
+  // Yearly Inputs (in Lakhs by default matching targetEditUnit = 'lakhs')
   const [targetEditYearlySv, setTargetEditYearlySv] = useState<string | number>(720);
   const [targetEditYearlyBooking, setTargetEditYearlyBooking] = useState<string | number>(144);
-  const [targetEditYearlySalesCr, setTargetEditYearlySalesCr] = useState<string | number>(60); // 60 Cr
-  const [targetEditYearlyRevenueCr, setTargetEditYearlyRevenueCr] = useState<string | number>(18); // 18 Cr
+  const [targetEditYearlySalesCr, setTargetEditYearlySalesCr] = useState<string | number>(6000);
+  const [targetEditYearlyRevenueCr, setTargetEditYearlyRevenueCr] = useState<string | number>(1800);
 
   // Form states for branch create/edit
   const [addForm, setAddForm] = useState({
@@ -204,15 +204,15 @@ export default function BranchesView({
 
   // Helper to scale target goals according to selected horizon period
   const getScaledTargets = React.useCallback((cfg: BranchTargetConfig) => {
-    const ySv = cfg.yearlySvTarget || (cfg.svTarget * 12);
-    const yBk = cfg.yearlyBookingTarget || (cfg.bookingTarget * 12);
-    const ySl = cfg.yearlySalesTarget || (cfg.salesTarget * 12);
-    const yRv = cfg.yearlyRevenueTarget || ((cfg.revenueTarget || 0) * 12);
+    const mSv = cfg.svTarget ?? 0;
+    const mBk = cfg.bookingTarget ?? 0;
+    const mSl = cfg.salesTarget ?? 0;
+    const mRv = cfg.revenueTarget ?? 0;
 
-    const mSv = cfg.svTarget || Math.round(ySv / 12);
-    const mBk = cfg.bookingTarget || Math.round(yBk / 12);
-    const mSl = cfg.salesTarget || Math.round(ySl / 12);
-    const mRv = cfg.revenueTarget || Math.round(yRv / 12);
+    const ySv = cfg.yearlySvTarget ?? (mSv * 12);
+    const yBk = cfg.yearlyBookingTarget ?? (mBk * 12);
+    const ySl = cfg.yearlySalesTarget ?? (mSl * 12);
+    const yRv = cfg.yearlyRevenueTarget ?? (mRv * 12);
 
     if (targetPeriodFilter === 'Yearly') {
       return { 
@@ -371,8 +371,9 @@ export default function BranchesView({
       rvY = rvM * 12;
     }
 
+    const latestBranchMap = getStoredBranchTargets();
     const updatedMap = {
-      ...branchTargetsMap,
+      ...latestBranchMap,
       [targetEditBranchName]: {
         svTarget: svM,
         bookingTarget: bkM,
@@ -905,7 +906,9 @@ export default function BranchesView({
           const metrics = branchMetrics[bName] || { svConducted: 0, bookingsClosed: 0, bookingsPendingApproval: 0, salesAchieved: 0, revenueCollected: 0, assignedLeadsCount: 0 };
 
           // Calculate sum of employees' targets for this branch (stored separately)
-          const bEmpSum = calculateBranchEmployeeTargetSum(bName, allStaff, employeeTargetsMap);
+          const now = new Date();
+          const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+          const bEmpSum = calculateBranchEmployeeTargetSum(bName, allStaff, employeeTargetsMap, curMonthKey);
           const mult = targetPeriodFilter === 'Yearly' ? 12 : targetPeriodFilter === '6 Months' ? 6 : targetPeriodFilter === 'Quarterly' ? 3 : 1;
           const scaledEmpSum = {
             ...bEmpSum,
@@ -1041,14 +1044,19 @@ export default function BranchesView({
                       <button
                         type="button"
                         onClick={() => {
+                          const latestBranchMap = getStoredBranchTargets();
                           const updated = {
-                            ...branchTargetsMap,
+                            ...latestBranchMap,
                             [bName]: {
                               ...targetCfg,
                               salesTarget: bEmpSum.totalSalesTarget,
                               revenueTarget: bEmpSum.totalRevenueTarget,
                               bookingTarget: bEmpSum.totalBookingUnitsTarget,
-                              svTarget: bEmpSum.totalSiteVisitsTarget
+                              svTarget: bEmpSum.totalSiteVisitsTarget,
+                              yearlySalesTarget: bEmpSum.totalSalesTarget * 12,
+                              yearlyRevenueTarget: bEmpSum.totalRevenueTarget * 12,
+                              yearlyBookingTarget: bEmpSum.totalBookingUnitsTarget * 12,
+                              yearlySvTarget: bEmpSum.totalSiteVisitsTarget * 12
                             }
                           };
                           saveStoredBranchTargets(updated);
@@ -1198,14 +1206,19 @@ export default function BranchesView({
                       <button
                         type="button"
                         onClick={() => {
+                          const latestBranchMap = getStoredBranchTargets();
                           const updated = {
-                            ...branchTargetsMap,
+                            ...latestBranchMap,
                             [bName]: {
                               ...targetCfg,
                               salesTarget: bEmpSum.totalSalesTarget,
                               revenueTarget: bEmpSum.totalRevenueTarget,
                               bookingTarget: bEmpSum.totalBookingUnitsTarget,
-                              svTarget: bEmpSum.totalSiteVisitsTarget
+                              svTarget: bEmpSum.totalSiteVisitsTarget,
+                              yearlySalesTarget: bEmpSum.totalSalesTarget * 12,
+                              yearlyRevenueTarget: bEmpSum.totalRevenueTarget * 12,
+                              yearlyBookingTarget: bEmpSum.totalBookingUnitsTarget * 12,
+                              yearlySvTarget: bEmpSum.totalSiteVisitsTarget * 12
                             }
                           };
                           saveStoredBranchTargets(updated);
@@ -1372,24 +1385,25 @@ export default function BranchesView({
                     setTargetEditBranchName(b);
                     const cfg = branchTargetsMap[b] || DEFAULT_BRANCH_TARGETS[b];
                     if (cfg) {
-                      setTargetEditSv(cfg.svTarget);
-                      setTargetEditBooking(cfg.bookingTarget);
+                      setTargetEditSv(cfg.svTarget ?? 0);
+                      setTargetEditBooking(cfg.bookingTarget ?? 0);
                       
-                      const ySl = cfg.yearlySalesTarget || (cfg.salesTarget * 12);
-                      const yRv = cfg.yearlyRevenueTarget || ((cfg.revenueTarget || 0) * 12);
-                      const mSl = cfg.salesTarget || Math.round(ySl / 12);
-                      const mRv = cfg.revenueTarget || Math.round(yRv / 12);
+                      const mSl = cfg.salesTarget ?? 0;
+                      const mRv = cfg.revenueTarget ?? 0;
+                      const ySl = cfg.yearlySalesTarget ?? (mSl * 12);
+                      const yRv = cfg.yearlyRevenueTarget ?? (mRv * 12);
 
-                      const mSlCr = Number((mSl / 10000000).toFixed(2));
-                      const mRvCr = Number((mRv / 10000000).toFixed(2));
-                      const ySlCr = Number((ySl / 10000000).toFixed(2));
-                      const yRvCr = Number((yRv / 10000000).toFixed(2));
+                      const div = targetEditUnit === 'lakhs' ? 100000 : 10000000;
+                      const mSlCr = Number((mSl / div).toFixed(2));
+                      const mRvCr = Number((mRv / div).toFixed(2));
+                      const ySlCr = Number((ySl / div).toFixed(2));
+                      const yRvCr = Number((yRv / div).toFixed(2));
 
                       setTargetEditSalesCr(mSlCr);
                       setTargetEditRevenueCr(mRvCr);
 
-                      const ySv = cfg.yearlySvTarget || (cfg.svTarget * 12);
-                      const yBk = cfg.yearlyBookingTarget || (cfg.bookingTarget * 12);
+                      const ySv = cfg.yearlySvTarget ?? ((cfg.svTarget ?? 0) * 12);
+                      const yBk = cfg.yearlyBookingTarget ?? ((cfg.bookingTarget ?? 0) * 12);
 
                       setTargetEditYearlySv(ySv);
                       setTargetEditYearlyBooking(yBk);

@@ -669,6 +669,43 @@ function writeLeadsToFile(leads: any[]) {
 }
 
 const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
+const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
+
+interface PersistedTargetsState {
+  branchTargets: Record<string, any>;
+  branchUpdatedAt: number;
+  employeeTargets: Record<string, any>;
+  employeeUpdatedAt: number;
+}
+
+function readTargetsFromFile(): PersistedTargetsState {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(TARGETS_DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TARGETS_DATA_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return {
+          branchTargets: parsed.branchTargets && typeof parsed.branchTargets === 'object' ? parsed.branchTargets : {},
+          branchUpdatedAt: Number(parsed.branchUpdatedAt) || 0,
+          employeeTargets: parsed.employeeTargets && typeof parsed.employeeTargets === 'object' ? parsed.employeeTargets : {},
+          employeeUpdatedAt: Number(parsed.employeeUpdatedAt) || 0,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading targets.json:', err);
+  }
+  return { branchTargets: {}, branchUpdatedAt: 0, employeeTargets: {}, employeeUpdatedAt: 0 };
+}
+
+function writeTargetsToFile(state: PersistedTargetsState): void {
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(TARGETS_DATA_FILE, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing targets.json:', err);
+  }
+}
 
 function readDeletedLeadIdsFromFile(): Set<string> {
   try {
@@ -1716,6 +1753,58 @@ app.post('/api/leads/sync', (req, res) => {
     return res.status(400).json({ error: 'Array of leads is required' });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to sync leads', message: err.message });
+  }
+});
+
+// ── PERSISTENT BRANCH & EMPLOYEE TARGETS API ──
+app.get('/api/targets', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(readTargetsFromFile());
+});
+
+app.post('/api/targets/branch', (req, res) => {
+  try {
+    const { targets, updatedAt } = req.body || {};
+    if (!targets || typeof targets !== 'object' || Array.isArray(targets)) {
+      return res.status(400).json({ error: 'Invalid branch targets payload' });
+    }
+    const current = readTargetsFromFile();
+    const incomingTs = Number(updatedAt) || Date.now();
+    if (incomingTs >= current.branchUpdatedAt) {
+      const nextState: PersistedTargetsState = {
+        ...current,
+        branchTargets: targets,
+        branchUpdatedAt: incomingTs,
+      };
+      writeTargetsToFile(nextState);
+      return res.json({ success: true, branchTargets: nextState.branchTargets, branchUpdatedAt: nextState.branchUpdatedAt });
+    }
+    return res.json({ success: true, staleIgnored: true, branchTargets: current.branchTargets, branchUpdatedAt: current.branchUpdatedAt });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save branch targets', message: err.message });
+  }
+});
+
+app.post('/api/targets/employee', (req, res) => {
+  try {
+    const { targets, updatedAt } = req.body || {};
+    if (!targets || typeof targets !== 'object' || Array.isArray(targets)) {
+      return res.status(400).json({ error: 'Invalid employee targets payload' });
+    }
+    const current = readTargetsFromFile();
+    const incomingTs = Number(updatedAt) || Date.now();
+    if (incomingTs >= current.employeeUpdatedAt) {
+      const nextState: PersistedTargetsState = {
+        ...current,
+        employeeTargets: targets,
+        employeeUpdatedAt: incomingTs,
+      };
+      writeTargetsToFile(nextState);
+      return res.json({ success: true, employeeTargets: nextState.employeeTargets, employeeUpdatedAt: nextState.employeeUpdatedAt });
+    }
+    return res.json({ success: true, staleIgnored: true, employeeTargets: current.employeeTargets, employeeUpdatedAt: current.employeeUpdatedAt });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save employee targets', message: err.message });
   }
 });
 
