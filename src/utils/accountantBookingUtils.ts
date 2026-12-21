@@ -261,6 +261,19 @@ export interface AccountantEmployeeOption {
   name: string;
   branch: string;
   bookingsCount: number;
+  cancelledCount?: number;
+}
+
+export interface AccountantDashboardStats {
+  totalAgreementValue: number;
+  totalCommissionRevenue: number;
+  /** Alias preserved for UI cards displaying total agreement value of active bookings. */
+  totalRevenue: number;
+  totalCollected: number;
+  pendingBalance: number;
+  bookedUnitsCount: number;
+  cancelledUnitsCount: number;
+  pendingApprovalsCount: number;
 }
 
 export interface AccountantBookingFilterOptions {
@@ -504,17 +517,23 @@ export function buildAccountantEmployeeOptions(
   for (const lead of bookedLeads || []) {
     const br = resolveAccountantBookingBranch(lead, staffList);
     if (branchFilter !== 'All' && br.toLowerCase() !== targetBranch) continue;
+    const isCancelled = isCancelledBookingRecord(lead);
     const empName = resolveBookingEmployeeName(lead, staffList);
     const key = empName.toLowerCase();
     const existing = map.get(key);
     if (existing) {
-      existing.bookingsCount += 1;
+      if (isCancelled) {
+        existing.cancelledCount = (existing.cancelledCount || 0) + 1;
+      } else {
+        existing.bookingsCount += 1;
+      }
     } else {
       map.set(key, {
         id: empName,
         name: empName,
         branch: br,
-        bookingsCount: 1,
+        bookingsCount: isCancelled ? 0 : 1,
+        cancelledCount: isCancelled ? 1 : 0,
       });
     }
   }
@@ -589,9 +608,18 @@ export function computeAccountantBookingReportSummary(
     const brokYesNo = getBrokerageReceivedYesNo(unit);
     const staffName = resolveBookingEmployeeName(unit, staffList);
     const branch = resolveAccountantBookingBranch(unit, staffList);
-    const rawVal = unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 0;
+    const rawVal = unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0;
     const agreementVal = parseRupees(rawVal) || 0;
-    const tokenVal = parseInt(String(unit.bookingTokenAmount || '0').replace(/[^0-9]/g, ''), 10) || 0;
+    const rawCollected =
+      (unit as any).bookingAmountReceived ??
+      (unit as any).amountReceived ??
+      unit.bookingTokenAmount ??
+      (unit as any).tokenAmount ??
+      0;
+    const tokenVal =
+      rawCollected !== undefined && rawCollected !== null && rawCollected !== ''
+        ? Math.max(0, parseRupees(rawCollected) || 0)
+        : 0;
 
     if (isCancelled) {
       cancelledCount += 1;
@@ -650,6 +678,76 @@ export function computeAccountantBookingReportSummary(
     totalAgreementValue,
     totalTokenPaid,
     employeeBreakdown,
+  };
+}
+
+/**
+ * Computes Accountant Dashboard KPI stats using actual booking data only.
+ * Cancelled and rejected bookings are excluded from all financial and successful unit totals
+ * while remaining tracked separately in `cancelledUnitsCount`.
+ */
+export function computeAccountantDashboardStats(records: Lead[] = []): AccountantDashboardStats {
+  let totalAgreementValue = 0;
+  let totalCommissionRevenue = 0;
+  let totalCollected = 0;
+  let bookedUnitsCount = 0;
+  let cancelledUnitsCount = 0;
+  let pendingApprovalsCount = 0;
+
+  for (const unit of records || []) {
+    if (!unit) continue;
+    const appStatus = String(unit.bookingApprovalStatus || '').toLowerCase().trim();
+    if (isCancelledBookingRecord(unit)) {
+      cancelledUnitsCount += 1;
+      continue;
+    }
+    if (appStatus === 'rejected') {
+      continue;
+    }
+
+    bookedUnitsCount += 1;
+
+    const rawAgreement =
+      unit.bookingAgreementValue ??
+      (unit as any).agreementValue ??
+      unit.bookingValue ??
+      unit.budget ??
+      0;
+    const agreementVal = Math.max(0, parseRupees(rawAgreement) || 0);
+    const commissionRevenue = Math.max(0, getBookingRevenue(unit) || 0);
+
+    const rawCollected =
+      (unit as any).bookingAmountReceived ??
+      (unit as any).amountReceived ??
+      unit.bookingTokenAmount ??
+      (unit as any).tokenAmount ??
+      0;
+    const collectedVal =
+      rawCollected !== undefined && rawCollected !== null && rawCollected !== ''
+        ? Math.max(0, parseRupees(rawCollected) || 0)
+        : 0;
+
+    totalAgreementValue += agreementVal;
+    totalCommissionRevenue += commissionRevenue;
+    totalCollected += collectedVal;
+
+    if (
+      unit.bookingApprovalStatus === 'Pending Approval' ||
+      (!unit.bookingApprovalStatus && String(unit.status || '').toLowerCase().trim() === 'booked')
+    ) {
+      pendingApprovalsCount += 1;
+    }
+  }
+
+  return {
+    totalAgreementValue,
+    totalCommissionRevenue,
+    totalRevenue: totalAgreementValue,
+    totalCollected,
+    pendingBalance: Math.max(totalAgreementValue - totalCollected, 0),
+    bookedUnitsCount,
+    cancelledUnitsCount,
+    pendingApprovalsCount,
   };
 }
 

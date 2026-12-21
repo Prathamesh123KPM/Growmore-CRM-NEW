@@ -66,6 +66,7 @@ import {
   buildAccountantEmployeeOptions,
   filterAccountantBookingRecords,
   computeAccountantBookingReportSummary,
+  computeAccountantDashboardStats,
   computeSelectedEmployeeAccountantOverview,
   resolveBookingEmployeeName,
   resolveAccountantBookingBranch,
@@ -344,17 +345,17 @@ export function DashboardPage({
       return d.getMonth() === curMonth && d.getFullYear() === curYear;
     });
 
-    // Calculate gross sales achieved
+    // Calculate gross sales achieved from actual active confirmed bookings (no synthetic defaults)
     let achievedInRupees = 0;
     monthlyBookedLeads.forEach(l => {
-      achievedInRupees += parseAgreementValue(l.bookingValue || l.budget || 4500000);
+      achievedInRupees += parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
     });
 
     // If no current month bookings exist in sample data, include all active booked deals for branch
     if (achievedInRupees === 0) {
       const allBooked = branchLeads.filter(isBookingCompleted);
       allBooked.forEach(l => {
-        achievedInRupees += parseAgreementValue(l.bookingValue || l.budget || 4500000);
+        achievedInRupees += parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
       });
     }
 
@@ -1399,7 +1400,7 @@ export function DashboardPage({
     });
 
     const userCalculatedAchieved = userBookedLeads.reduce((acc, l) => {
-      return acc + parseAgreementValue(l.bookingValue || l.budget || 4500000);
+      return acc + (parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
     }, 0);
 
     const achievedNum = userCalculatedAchieved > 0
@@ -3302,10 +3303,10 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
   const unqualifiedCount = filteredLeads.filter(l => l.status === 'Unqualified').length;
   const lostCount = filteredLeads.filter(l => l.status === 'Lost').length;
 
-  // Total Agreement Value from completed booked leads in filteredLeads
+  // Total Agreement Value from completed active booked leads in filteredLeads (no synthetic fallbacks)
   const totalAgreementValue = useMemo(() => {
     return filteredLeads.filter(isBookingCompleted).reduce((acc, l) => {
-      const val = parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget || 4500000);
+      const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
       return acc + val;
     }, 0);
   }, [filteredLeads]);
@@ -4399,67 +4400,54 @@ export function AccountsDashboardPage({
   }, [scopedUnitsBeforeStatusTab, activeBookedUnits, cancelledBookedUnits, bookingStatusFilter]);
 
   // Financial Statistics Computation dynamically updated by selected Employee, Date, Branch & Ledger filters
+  // Uses actual booking data only and excludes cancelled bookings from successful totals while tracking them separately.
   const stats = useMemo(() => {
-    let totalRevenue = 0;
-    let totalCollected = 0;
-    let pendingApprovalsCount = 0;
-
-    const displayedActive = filteredBookedUnits.filter(u => !isCancelledBookingRecord(u));
-    const displayedCancelled = filteredBookedUnits.filter(isCancelledBookingRecord);
-
-    displayedActive.forEach(unit => {
-      const valNum = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000);
-      const val = valNum > 0 ? valNum : 4500000;
-      totalRevenue += val;
-
-      const tokenVal = parseInt(String(unit.bookingTokenAmount || '100000').replace(/[^0-9]/g, ''), 10) || 100000;
-      totalCollected += tokenVal + Math.round(val * 0.4);
-
-      if (unit.bookingApprovalStatus === 'Pending Approval' || (!unit.bookingApprovalStatus && unit.status === 'Booked')) {
-        pendingApprovalsCount++;
-      }
-    });
-
-    const pendingBalance = Math.max(totalRevenue - totalCollected, 0);
-
-    return {
-      totalRevenue,
-      totalCollected,
-      pendingBalance,
-      bookedUnitsCount: displayedActive.length,
-      cancelledUnitsCount: displayedCancelled.length,
-      pendingApprovalsCount
-    };
+    return computeAccountantDashboardStats(filteredBookedUnits);
   }, [filteredBookedUnits]);
 
-  // Dynamic Branch Sales & Money Performance dynamically updated by selected Employee & Date filters
+  // Dynamic Branch Sales & Collection Performance using live branch targets & actual active collections (no cancelled bookings)
   const branchPerformance = useMemo(() => {
+    const liveBranchTargets = getStoredBranchTargets();
     const branches = [
-      { branch: 'Palghar HO', target: 50000000, key: 'palghar' },
-      { branch: 'Boisar', target: 50000000, key: 'boisar' },
-      { branch: 'Virar', target: 50000000, key: 'virar' },
-      { branch: 'Saphale', target: 45000000, key: 'saphale' },
+      { branch: 'Palghar HO', target: liveBranchTargets['Palghar']?.salesTarget ?? DEFAULT_BRANCH_TARGETS['Palghar']?.salesTarget ?? 50000000, key: 'palghar' },
+      { branch: 'Boisar', target: liveBranchTargets['Boisar']?.salesTarget ?? DEFAULT_BRANCH_TARGETS['Boisar']?.salesTarget ?? 45000000, key: 'boisar' },
+      { branch: 'Virar', target: liveBranchTargets['Virar']?.salesTarget ?? DEFAULT_BRANCH_TARGETS['Virar']?.salesTarget ?? 50000000, key: 'virar' },
+      { branch: 'Saphale', target: liveBranchTargets['Saphale']?.salesTarget ?? DEFAULT_BRANCH_TARGETS['Saphale']?.salesTarget ?? 45000000, key: 'saphale' },
     ];
 
-    const displayedActive = filteredBookedUnits.filter(u => !isCancelledBookingRecord(u));
+    const displayedActive = filteredBookedUnits.filter(
+      u => !isCancelledBookingRecord(u) && String(u.bookingApprovalStatus || '').toLowerCase().trim() !== 'rejected'
+    );
 
     return branches.map(b => {
+      let bAgreement = 0;
       let bCollected = 0;
 
       displayedActive.forEach(unit => {
         const proj = (unit.projectInterested || unit.city || unit.branch || resolveAccountantBookingBranch(unit, liveStaff) || '').toLowerCase();
         if (proj.includes(b.key)) {
-          const val = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000) || 4500000;
-          const token = parseInt(String(unit.bookingTokenAmount || '100000').replace(/[^0-9]/g, ''), 10) || 100000;
-          bCollected += token + Math.round(val * 0.4);
+          const val = parseAgreementValue(unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0) || 0;
+          const rawCollected =
+            (unit as any).bookingAmountReceived ??
+            (unit as any).amountReceived ??
+            unit.bookingTokenAmount ??
+            (unit as any).tokenAmount ??
+            0;
+          const collected =
+            rawCollected !== undefined && rawCollected !== null && rawCollected !== ''
+              ? Math.max(0, parseAgreementValue(rawCollected) || 0)
+              : 0;
+          bAgreement += val;
+          bCollected += collected;
         }
       });
 
-      const pct = b.target > 0 ? Math.round((bCollected / b.target) * 100) : 0;
+      const pct = b.target > 0 ? Math.round((bAgreement / b.target) * 100) : 0;
       return {
         branch: b.branch,
         targetStr: `₹${(b.target / 10000000).toFixed(2)} Cr`,
-        collectedStr: `₹${(bCollected / 10000000).toFixed(2)} Cr`,
+        collectedStr: formatINRCompact(bCollected),
+        achievedStr: formatINRCompact(bAgreement),
         pct
       };
     });
@@ -4699,15 +4687,17 @@ export function AccountsDashboardPage({
       {/* 6 Executive Financial KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-emerald-500 transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Total Revenue</span>
-          <p className="text-xl font-black text-slate-800 font-mono truncate">{formatRupees(stats.totalRevenue)}</p>
-          <span className="text-[10px] text-emerald-600 font-bold block">Active Gross Sales</span>
+          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Active Agreement Value</span>
+          <p className="text-xl font-black text-slate-800 font-mono truncate">{formatRupees(stats.totalAgreementValue)}</p>
+          <span className="text-[10px] text-emerald-600 font-bold block truncate">
+            Rev: {formatRupees(stats.totalCommissionRevenue)} (Excl. Canc.)
+          </span>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-emerald-500 transition-all">
           <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Collections Received</span>
           <p className="text-xl font-black text-emerald-600 font-mono truncate">{formatRupees(stats.totalCollected)}</p>
-          <span className="text-[10px] text-slate-400 font-bold block">Token & Installments</span>
+          <span className="text-[10px] text-slate-400 font-bold block">Actual Token &amp; Received</span>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-amber-500 transition-all">
@@ -4826,7 +4816,7 @@ export function AccountsDashboardPage({
               </div>
               <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
                 <span>Target: {b.targetStr}</span>
-                <span className="font-bold text-slate-700">Recd: {b.collectedStr}</span>
+                <span className="font-bold text-slate-700">Sales: {b.achievedStr} · Recd: {b.collectedStr}</span>
               </div>
             </div>
           ))}
@@ -4961,7 +4951,7 @@ export function AccountsDashboardPage({
               <option value="All">All Employees ({employeeFilterOptions.length})</option>
               {employeeFilterOptions.map(emp => (
                 <option key={emp.id} value={emp.name}>
-                  {emp.name} ({emp.bookingsCount})
+                  {emp.name} ({emp.bookingsCount}{emp.cancelledCount ? ` · ${emp.cancelledCount} Canc` : ''})
                 </option>
               ))}
             </select>
@@ -5075,9 +5065,14 @@ export function AccountsDashboardPage({
                 </tr>
               ) : (
                 filteredBookedUnits.map((unit) => {
-                  const val = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000) || 4500000;
-                  const tokenStr = String(unit.bookingTokenAmount || '0').replace(/[^0-9]/g, '');
-                  const token = parseInt(tokenStr, 10) || 0;
+                  const val = parseAgreementValue(unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0) || 0;
+                  const rawReceived =
+                    (unit as any).bookingAmountReceived ??
+                    (unit as any).amountReceived ??
+                    unit.bookingTokenAmount ??
+                    (unit as any).tokenAmount ??
+                    0;
+                  const token = Math.max(0, parseAgreementValue(rawReceived) || 0);
                   const isCancelled = isCancelledBookingRecord(unit);
                   const isPendingApprove = unit.bookingApprovalStatus === 'Pending Approval';
                   const staffName = resolveBookingEmployeeName(unit, liveStaff);
@@ -5144,7 +5139,7 @@ export function AccountsDashboardPage({
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">
-                        {formatINR(val)}
+                        {val > 0 ? formatINR(val) : '—'}
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">
@@ -5231,7 +5226,7 @@ export function AccountsDashboardPage({
           <div>
             <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-emerald-600" />
-              Accountant Employee Booking &amp; Brokerage Report ({reportSummary.totalRecords} Bookings)
+              Accountant Employee Booking &amp; Brokerage Report ({reportSummary.activeCount} Active Bookings)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Live staff-wise booking breakdown matching current filters · Click an employee row to filter bookings.

@@ -558,3 +558,60 @@ test('Employee + Date filters automatically recalculate all Accountant figures, 
   assert.equal(overviewAll.totalAgreementValue, 12000000); // 50L + 70L = 1.2 Cr
   assert.equal(overviewAll.achievementPercentage, 120); // 1.2Cr / 1Cr = 120%
 });
+
+test('computeAccountantDashboardStats uses actual booking data without synthetic fallbacks and excludes cancelled bookings from totals', () => {
+  const bookings: any[] = [
+    {
+      id: 'act_1',
+      name: 'Actual Buyer 1',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      bookingAgreementValue: '3200000',
+      bookingRevenue: 64000,
+      bookingTokenAmount: '200000',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+    },
+    {
+      id: 'act_2_empty_amounts',
+      name: 'Actual Buyer 2 (No Value Entered Yet)',
+      status: 'Booked',
+      bookingApprovalStatus: 'Pending Approval',
+      // Intentionally omit bookingAgreementValue & bookingTokenAmount -> must contribute 0, NOT 45L / 1L
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+    },
+    {
+      id: 'canc_1',
+      name: 'Cancelled Buyer',
+      status: 'Booking Cancelled',
+      bookingApprovalStatus: 'Cancelled',
+      cancellationReason: 'Loan declined',
+      bookingAgreementValue: '9500000',
+      bookingRevenue: 190000,
+      bookingTokenAmount: '500000',
+      assignedTo: 'Shubham Pandey',
+      assignedStaffId: 'emp_shubham',
+    },
+  ];
+
+  const stats = utils.computeAccountantDashboardStats(bookings);
+  assert.equal(stats.bookedUnitsCount, 2); // Cancelled excluded
+  assert.equal(stats.cancelledUnitsCount, 1); // Cancelled tracked separately
+  assert.equal(stats.totalAgreementValue, 3200000); // Exact actual data, no fake 45L fallback
+  assert.equal(stats.totalCommissionRevenue, 64000); // Cancelled 190k excluded
+  assert.equal(stats.totalCollected, 200000); // Exact token received, no fake 1L + 40% fallback
+  assert.equal(stats.pendingBalance, 3000000); // 32L - 2L
+  assert.equal(stats.pendingApprovalsCount, 1);
+
+  const staffList: any[] = [
+    { id: 'emp_pooja', name: 'Pooja Pandey', role: 'Sales Executive', location: 'Boisar', status: 'Active' },
+    { id: 'emp_shubham', name: 'Shubham Pandey', role: 'Branch Head', location: 'Palghar', status: 'Active' },
+  ];
+  const empOptions = utils.buildAccountantEmployeeOptions(bookings, staffList, 'All');
+  const poojaOpt = empOptions.find((e: any) => e.name === 'Pooja Pandey');
+  const shubhamOpt = empOptions.find((e: any) => e.name === 'Shubham Pandey');
+  assert.equal(poojaOpt?.bookingsCount, 2);
+  assert.equal(shubhamOpt?.bookingsCount, 0); // Cancelled booking not counted in Shubham's successful count
+  assert.equal(shubhamOpt?.cancelledCount, 1); // Separately visible
+});

@@ -17,6 +17,7 @@ import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '.
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
 import { formatINR, formatINRCompact, formatDateOnly } from '../../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages } from '../../services/pipelineStagesService';
+import { isCancelledBookingRecord } from '../../utils/accountantBookingUtils';
 
 interface EmployeeProfilePageProps {
   staffId?: string;
@@ -119,15 +120,17 @@ export function EmployeeProfilePage({
   const targetSales = hasNoIndividualTarget ? 0 : resolvedEmpTarget.salesTarget;
   
   const bookedStaffLeads = staffLeads.filter(l => {
-    const st = (l.status || '').toLowerCase();
+    const appStatus = String(l.bookingApprovalStatus || '').toLowerCase().trim();
+    if (isCancelledBookingRecord(l) || appStatus === 'rejected') return false;
+    const st = (l.status || '').toLowerCase().trim();
     return st === 'booked' || st === 'deal closed' || st === 'won' || l.bookingApprovalStatus === 'Approved';
   });
 
   const actualBookedTotal = bookedStaffLeads.reduce((acc, l) => {
-    return acc + (parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget) || 4500000);
+    return acc + (parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
   }, 0);
 
-  const achievedSales = actualBookedTotal > 0 ? actualBookedTotal : (hasNoIndividualTarget ? 0 : (employee.salesAchieved || (bookedStaffLeads.length * 4500000)));
+  const achievedSales = actualBookedTotal;
 
   const salesPct = hasNoIndividualTarget ? 0 : (targetSales > 0 ? Math.round((achievedSales / targetSales) * 100) : 0);
 

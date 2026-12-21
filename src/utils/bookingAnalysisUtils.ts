@@ -212,6 +212,7 @@ export function extractBookingFinancialNumbers(lead: Partial<Lead>): BookingFina
 export interface BookingAnalysisBranchSummary {
   branch: string;
   totalBookings: number;
+  activeBookings: number;
   confirmedCount: number;
   tentativeCount: number;
   cancelledCount: number;
@@ -264,6 +265,7 @@ export function computeBookingAnalysisMetrics(
       branchMap[branch] = {
         branch,
         totalBookings: 0,
+        activeBookings: 0,
         confirmedCount: 0,
         tentativeCount: 0,
         cancelledCount: 0,
@@ -280,9 +282,11 @@ export function computeBookingAnalysisMetrics(
     if (status === 'Confirmed') {
       confirmedCount += 1;
       bEntry.confirmedCount += 1;
+      bEntry.activeBookings += 1;
     } else if (status === 'Tentative') {
       tentativeCount += 1;
       bEntry.tentativeCount += 1;
+      bEntry.activeBookings += 1;
     } else {
       cancelledCount += 1;
       bEntry.cancelledCount += 1;

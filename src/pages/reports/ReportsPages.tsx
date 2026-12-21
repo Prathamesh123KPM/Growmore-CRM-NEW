@@ -8429,7 +8429,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         const confirmedCount = matched.filter(m => m.status === 'Confirmed').length;
         const tentativeCount = matched.filter(m => m.status === 'Tentative').length;
         const cancelledCount = matched.filter(m => m.status === 'Cancelled').length;
-        const staffTotal = matched.length;
+        const staffActiveTotal = confirmedCount + tentativeCount;
+        const staffTotal = staffActiveTotal + cancelledCount;
 
         let agreementTotal = 0;
         let revenueTotal = 0;
@@ -8461,6 +8462,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           roleType: (st.role === 'Sales Executive' || st.role === 'Sales Manager' || st.role === 'Branch Head') ? 'Sales Staff' : 'Support / Presales',
           branch: resolveStaffBranchLabel(st),
           staffTotal,
+          staffActiveTotal,
+          cancelledCount,
           agreementTotal,
           revenueTotal,
           receivedTotal,
@@ -8468,11 +8471,11 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         };
       })
       .filter(s => s.staffTotal > 0)
-      .sort((a, b) => b.staffTotal - a.staffTotal);
+      .sort((a, b) => b.staffActiveTotal - a.staffActiveTotal || b.staffTotal - a.staffTotal);
   }, [filteredAnalysisEntries, scopedStaffList, selectedBranchFilter, selectedEmployeeFilter]);
 
   const grandTotalBookings = React.useMemo(() => {
-    return analysisMetrics.totalBookings;
+    return analysisMetrics.activeBookingsCount;
   }, [analysisMetrics]);
 
   // Aggregate statuses across all filtered bookings for Donut Chart
@@ -8483,13 +8486,14 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       Cancelled: { name: 'Cancelled', count: analysisMetrics.cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' },
     };
 
+    const totalForChart = analysisMetrics.totalBookings;
     return (['Confirmed', 'Tentative', 'Cancelled'] as const)
       .filter(k => counts[k].count > 0)
       .map(k => ({
         ...counts[k],
-        pct: grandTotalBookings > 0 ? Number(((counts[k].count / grandTotalBookings) * 100).toFixed(2)) : 0
+        pct: totalForChart > 0 ? Number(((counts[k].count / totalForChart) * 100).toFixed(2)) : 0
       }));
-  }, [analysisMetrics, grandTotalBookings]);
+  }, [analysisMetrics]);
 
   // Dynamic Branch Team Aggregation driven by filtered booking metrics
   const branchTeamAggregates = React.useMemo(() => {
@@ -8726,8 +8730,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Designation',
       'Confirmed Bookings',
       'Tentative Bookings',
+      'Successful Bookings (Active Total)',
       'Cancelled Bookings',
-      'Total Bookings',
       'Agreement Value',
       'Revenue',
       'Amount Received'
@@ -8741,8 +8745,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         st.designation,
         sMap['Confirmed'] || 0,
         sMap['Tentative'] || 0,
-        sMap['Cancelled'] || 0,
-        st.staffTotal,
+        st.staffActiveTotal,
+        st.cancelledCount,
         formatINR(st.agreementTotal),
         formatINR(st.revenueTotal),
         formatINR(st.receivedTotal)
@@ -9015,17 +9019,20 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Bookings</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Successful Bookings</span>
             <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold truncate max-w-[105px]">
               {selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}
             </span>
           </div>
-          <p className="text-xl font-black text-slate-900 font-mono">{analysisMetrics.totalBookings}</p>
-          <p className="text-[10.5px] font-semibold text-slate-500">
-            <span className="text-teal-700 font-bold">{analysisMetrics.confirmedCount} Conf</span> ·{' '}
-            <span className="text-emerald-700 font-bold">{analysisMetrics.tentativeCount} Tent</span> ·{' '}
-            <span className="text-rose-600 font-bold">{analysisMetrics.cancelledCount} Canc</span>
-          </p>
+          <p className="text-xl font-black text-slate-900 font-mono">{analysisMetrics.activeBookingsCount}</p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-slate-500">
+            <span className="text-teal-700 font-bold">{analysisMetrics.confirmedCount} Conf</span>
+            <span>·</span>
+            <span className="text-emerald-700 font-bold">{analysisMetrics.tentativeCount} Tent</span>
+            <span className="ml-auto px-1.5 py-0.2 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">
+              {analysisMetrics.cancelledCount} Canc
+            </span>
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
@@ -9118,8 +9125,15 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           </div>
 
           {/* Total Tag */}
-          <div className="px-3.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono">
-            Total Bookings ({activeTab} Dimension) - {grandTotalBookings}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="px-3.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono">
+              Successful Bookings ({activeTab} Dimension) - {grandTotalBookings}
+            </div>
+            {analysisMetrics.cancelledCount > 0 && (
+              <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold font-mono">
+                Cancelled (Excluded) - {analysisMetrics.cancelledCount}
+              </div>
+            )}
           </div>
         </div>
 
@@ -9140,9 +9154,16 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                 activeBookingStaff.map((staff) => (
                   <div key={staff.id || staff.name} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-                      <ClickableStaffName name={staff.name} designation={staff.designation} count={staff.staffTotal} />
-                      <span className="text-[11px] text-slate-600 font-semibold">
-                        📍 {staff.branch} &bull; Total Bookings: <strong className="text-slate-900 font-mono font-bold">{staff.staffTotal}</strong>
+                      <ClickableStaffName name={staff.name} designation={staff.designation} count={staff.staffActiveTotal} />
+                      <span className="text-[11px] text-slate-600 font-semibold flex items-center gap-1.5">
+                        <span>
+                          📍 {staff.branch} &bull; Successful: <strong className="text-slate-900 font-mono font-bold">{staff.staffActiveTotal}</strong>
+                        </span>
+                        {staff.cancelledCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
+                            Cancelled: {staff.cancelledCount}
+                          </span>
+                        )}
                       </span>
                     </div>
 
@@ -9196,9 +9217,16 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                         {team.staffMembers.filter(st => st.staffTotal > 0).length} Active Contributors · Agreement: <strong className="font-mono text-slate-800">{formatINR(team.agreementValue)}</strong> · Revenue: <strong className="font-mono text-indigo-700">{formatINR(team.revenue)}</strong>
                       </p>
                     </div>
-                    <span className="px-3 py-1 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-lg font-mono">
-                      {team.totalBookings} Branch Bookings
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-3 py-1 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-lg font-mono">
+                        {team.activeBookings} Active Bookings
+                      </span>
+                      {team.cancelledCount > 0 && (
+                        <span className="px-2.5 py-1 bg-rose-100 text-rose-800 font-bold text-xs rounded-lg font-mono border border-rose-200">
+                          {team.cancelledCount} Cancelled
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="pl-3 space-y-2">
@@ -9206,7 +9234,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                       <div key={st.id} className="flex justify-between items-center text-xs">
                         <ClickableStaffName name={st.name} designation={st.designation} />
                         <span className="font-mono font-bold text-slate-800">
-                          {st.staffTotal} Bookings · {formatINRCompact(st.agreementTotal)}
+                          {st.staffActiveTotal} Bookings · {formatINRCompact(st.agreementTotal)}
+                          {st.cancelledCount > 0 && (
+                            <span className="ml-1.5 text-rose-600">({st.cancelledCount} Canc)</span>
+                          )}
                         </span>
                       </div>
                     ))}
@@ -9909,11 +9940,12 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       });
 
       const achievedSales = staffBookedLeads.reduce((acc, l) => {
-        const val = parseAgreementValue(l.budget || l.agreementValue || l.propertyValue || 4500000);
+        const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || (l as any).propertyValue || 0) || 0;
         return acc + val;
       }, 0);
 
-      const targetSales = Math.max(achievedSales, 5000000);
+      const resolvedTarget = resolveEmployeeTarget(st, getStoredEmployeeTargets());
+      const targetSales = resolvedTarget.salesTarget || st.salesTarget || 0;
       const collectedAmount = staffBookedLeads.reduce((acc, l) => {
         return acc + (getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || (l as any).tokenAmount || 0));
       }, 0);
@@ -9976,7 +10008,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       const pName = l.projectInterested || l.project || 'General Project Site';
       if (!projMap[pName]) projMap[pName] = { count: 0, value: 0, collected: 0 };
       projMap[pName].count += 1;
-      const val = parseAgreementValue(l.budget || l.agreementValue || l.propertyValue || 4500000);
+      const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || (l as any).propertyValue || 0) || 0;
       projMap[pName].value += val;
       const rev = getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || (l as any).tokenAmount || 0);
       projMap[pName].collected += rev;

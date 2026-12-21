@@ -135,9 +135,12 @@ test('Branch Filter combines properly with Employee and Date filters and exclude
   });
   const saphaleMetrics = computeBookingAnalysisMetrics(saphaleCancelled);
   assert.equal(saphaleMetrics.totalBookings, 1);
+  assert.equal(saphaleMetrics.activeBookingsCount, 0);
   assert.equal(saphaleMetrics.cancelledCount, 1);
   assert.equal(saphaleMetrics.totalAgreementValue, 0);
   assert.equal(saphaleMetrics.totalRevenue, 0);
+  assert.equal(saphaleMetrics.branchSummaries[0]?.activeBookings, 0);
+  assert.equal(saphaleMetrics.branchSummaries[0]?.cancelledCount, 1);
 });
 
 test('buildBookingBranchOptions returns branches with accurate staff counts excluding admins', () => {

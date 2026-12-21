@@ -1019,7 +1019,7 @@ export function getBookingsWonMetric(leads: any[], options?: MetricScopeOptions)
   const pending = combinedItems.filter(isLeadBookingPending);
 
   const salesValue = confirmed.reduce((acc, l) => {
-    return acc + (parseRupees(l.bookingValue || l.budget || 4500000) || 0);
+    return acc + (parseRupees(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
   }, 0);
 
   const revenueValue = confirmed.reduce((acc, l) => {
@@ -1141,17 +1141,26 @@ export function getAchievedBookings(
   const isCancelled = (item: any) => {
     const appStatus = String(item.approvalStatus || item.bookingApprovalStatus || '').toUpperCase().trim();
     const st = String(item.status || item.stage || '').toUpperCase().trim();
-    return appStatus === 'CANCELLED' || appStatus === 'REJECTED' || st.includes('CANCEL') || st.includes('REJECT');
+    const bookSt = String(item.bookingStatus || '').toUpperCase().trim();
+    return (
+      appStatus === 'CANCELLED' ||
+      appStatus === 'REJECTED' ||
+      st.includes('CANCEL') ||
+      st.includes('REJECT') ||
+      bookSt.includes('CANCEL') ||
+      Boolean(item.cancelledAt) ||
+      Boolean(item.cancellationReason)
+    );
   };
 
   const achieved = filtered.filter(b => isConfirmed(b) && !isCancelled(b));
   const pending = filtered.filter(b => !isConfirmed(b) && !isCancelled(b) && isPending(b));
   const cancelled = filtered.filter(isCancelled);
 
-  const achievedSales = achieved.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 4500000) || 0), 0);
+  const achievedSales = achieved.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 0) || 0), 0);
   const achievedRevenue = achieved.reduce((acc, b) => acc + getBookingRevenue(b), 0);
 
-  const pendingSales = pending.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 4500000) || 0), 0);
+  const pendingSales = pending.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 0) || 0), 0);
   const pendingRevenue = pending.reduce((acc, b) => acc + getBookingRevenue(b), 0);
 
   return {
@@ -1169,7 +1178,7 @@ export function getAchievedBookings(
     pendingRevenue,
     cancelledBookings: cancelled,
     cancelledCount: cancelled.length,
-    totalBookings: filtered.length
+    totalBookings: achieved.length + pending.length
   };
 }
 
