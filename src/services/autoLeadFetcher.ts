@@ -14,6 +14,8 @@ import { formatUtcToAsiaKolkata, sanitizeLeadInsertTimestamps } from '../utils/m
 import { deduplicateIncomingLead } from '../utils/leadDedupeAndMergeUtils';
 import { getProjectLocation } from '../projectsData';
 import { getCanonicalProjectForForm } from './formProjectMappingService';
+import { CANONICAL_BOOKING_STAFF_DIRECTORY } from '../utils/bookingAccessUtils';
+import { filterLeadsForNotificationRecipient } from '../utils/leadNotificationRouting';
 
 const CURRENT_TAB_ID = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `tab_${Date.now()}_${Math.random()}`;
 const LEADER_CLAIM_KEY = 'crm_autofetch_leader_claim';
@@ -126,8 +128,21 @@ class AutoLeadFetcherService {
   }
 
   private notifyNewLeads(newLeads: Lead[]): void {
+    let scopedLeads = newLeads;
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const uid = localStorage.getItem('boss_crm_user_id');
+      if (uid) {
+        const activeUser = CANONICAL_BOOKING_STAFF_DIRECTORY.find(s => s.id === uid) || null;
+        if (activeUser) {
+          scopedLeads = filterLeadsForNotificationRecipient(newLeads, activeUser as any, [], {
+            allowUnassignedForAdmin: true,
+          });
+        }
+      }
+    }
+    if (scopedLeads.length === 0) return;
     this.newLeadsListeners.forEach((l) => {
-      try { l(newLeads); } catch (e) {}
+      try { l(scopedLeads); } catch (e) {}
     });
   }
 

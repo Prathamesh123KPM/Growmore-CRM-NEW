@@ -1336,8 +1336,8 @@ export default function App() {
           )}
         </div>
       )}
-      {/* Global Bottom-Left Follow-up Reminder Pop-up Toast */}
-      <FollowUpReminderToast leads={leads} />
+      {/* Global Bottom-Left Follow-up Reminder Pop-up Toast (Scoped to Authorized Lead Owner / Branch Head) */}
+      <FollowUpReminderToast leads={leads} currentUser={currentUser} allStaff={staff} />
 
       {/* Global Cloud Sync Status Banner */}
       {cloudSyncToast && (

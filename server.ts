@@ -53,6 +53,7 @@ import {
   scopeBookingRecordsForUser,
   validateBookingBranchQueryAccess
 } from './src/utils/bookingAccessUtils';
+import { filterSSEEventForRecipient } from './src/utils/leadNotificationRouting';
 import {
   extractUserFromRequest,
   canAccessView,
@@ -781,13 +782,20 @@ let cachedServerLeads: any[] = (() => {
 })();
 
 // ── REAL-TIME SERVER-SENT EVENTS (SSE) SYNCHRONIZATION POOL ──
-const sseClients = new Set<express.Response>();
+interface SseClientSession {
+  res: express.Response;
+  user: any | null;
+}
+
+const sseClients = new Set<SseClientSession>();
 
 export function broadcastSSE(data: { type: string; [key: string]: any }) {
-  const payload = `data: ${JSON.stringify(data)}\n\n`;
   for (const client of sseClients) {
+    if (!client.user) continue;
+    const targetedEvent = filterSSEEventForRecipient(client.user, data, RAW_STAFF_LIST);
+    if (!targetedEvent) continue;
     try {
-      client.write(payload);
+      client.res.write(`data: ${JSON.stringify(targetedEvent)}\n\n`);
     } catch {
       sseClients.delete(client);
     }
@@ -799,26 +807,38 @@ setInterval(() => {
   const heartbeat = `: heartbeat\n\n`;
   for (const client of sseClients) {
     try {
-      client.write(heartbeat);
+      client.res.write(heartbeat);
     } catch {
       sseClients.delete(client);
     }
   }
 }, 20000);
 
-// SSE stream endpoint for instant multi-device synchronization
+// SSE stream endpoint for instant multi-device synchronization (scoped strictly per authenticated user & role)
 app.get('/api/events', (req, res) => {
+  const user = extractUserFromRequest(req);
+  res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
+  if (!user) {
+    return res.status(403).json({
+      error: 'Access Restricted',
+      message: 'Authentication required to subscribe to real-time CRM lead events.',
+      code: 403,
+      allowed: false
+    });
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
-  res.write(`data: ${JSON.stringify({ type: 'CONNECTED', timestamp: new Date().toISOString() })}\n\n`);
-  sseClients.add(res);
+  const clientSession: SseClientSession = { res, user };
+  res.write(`data: ${JSON.stringify({ type: 'CONNECTED', userId: user.id, role: user.role, timestamp: new Date().toISOString() })}\n\n`);
+  sseClients.add(clientSession);
 
   req.on('close', () => {
-    sseClients.delete(res);
+    sseClients.delete(clientSession);
   });
 });
 
@@ -1906,6 +1926,7 @@ app.delete('/api/leads/:id', (req, res) => {
       broadcastSSE({
         type: 'LEAD_DELETED',
         id: leadId,
+        lead: matched,
         timestamp: new Date().toISOString()
       });
     }

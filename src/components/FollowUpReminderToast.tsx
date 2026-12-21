@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Clock, Phone, MessageSquare, X, Bell } from 'lucide-react';
-import { Lead } from '../types';
+import { Lead, Staff } from '../types';
 import { openWhatsAppSelection } from '../utils/whatsappUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { isMobileClient } from '../utils/crmStorage';
@@ -9,6 +9,11 @@ import {
   isLeadEligibleForFollowUpNotification,
   shouldTriggerScheduledReminder,
 } from '../utils/followUpNotificationUtils';
+import {
+  isFollowUpReminderAuthorizedForUser,
+  isNotificationRecipientAuthorized,
+} from '../utils/leadNotificationRouting';
+import { CANONICAL_BOOKING_STAFF_DIRECTORY } from '../utils/bookingAccessUtils';
 
 export interface FollowUpReminderData {
   id?: string;
@@ -29,6 +34,8 @@ export interface FollowUpReminderData {
 
 interface FollowUpReminderToastProps {
   leads?: Lead[];
+  currentUser?: Staff | null;
+  allStaff?: Staff[];
 }
 
 // Ultra-robust date parser for formats like "28 Jul 2026, 1:05 pm", "28/07/2026 13:05", "2026-07-28 13:05"
@@ -81,18 +88,50 @@ function parseDateStringToTs(dateStr: string): number | null {
   return null;
 }
 
-export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderToastProps) {
+export default function FollowUpReminderToast({
+  leads = [],
+  currentUser,
+  allStaff = [],
+}: FollowUpReminderToastProps) {
   const [activeReminder, setActiveReminder] = useState<FollowUpReminderData | null>(null);
 
+  const activeUser = useMemo(() => {
+    if (currentUser) return currentUser;
+    if (typeof window !== 'undefined') {
+      const uid = localStorage.getItem('boss_crm_user_id');
+      if (uid) {
+        return (
+          allStaff.find(s => s.id === uid) ||
+          (CANONICAL_BOOKING_STAFF_DIRECTORY.find(s => s.id === uid) as any) ||
+          null
+        );
+      }
+    }
+    return null;
+  }, [currentUser, allStaff]);
+
+  const notifiedStorageKey = activeUser?.id
+    ? `boss_crm_notified_reminders_v3_${activeUser.id}`
+    : 'boss_crm_notified_reminders_v3';
+
   const leadsWithFollowUps = useMemo(
-    () => (leads || []).filter(l => Boolean(l.nextFollowUpDate) || (Array.isArray(l.followUpHistory) && l.followUpHistory.length > 0)),
-    [leads]
+    () =>
+      (leads || []).filter(
+        l =>
+          (Boolean(l.nextFollowUpDate) || (Array.isArray(l.followUpHistory) && l.followUpHistory.length > 0)) &&
+          isNotificationRecipientAuthorized(activeUser, l, allStaff, { allowUnassignedForAdmin: false })
+      ),
+    [leads, activeUser, allStaff]
   );
 
-  // Direct trigger listener & auto-dismiss if active reminder is completed/stopped
+  // Direct trigger listener & auto-dismiss if active reminder is completed/stopped or unauthorized for current user
   useEffect(() => {
     const handleTriggerReminder = (e: CustomEvent<FollowUpReminderData>) => {
-      if (e.detail && shouldTriggerScheduledReminder(e.detail, leads)) {
+      if (
+        e.detail &&
+        shouldTriggerScheduledReminder(e.detail, leads) &&
+        isFollowUpReminderAuthorizedForUser(e.detail, activeUser, leads, allStaff)
+      ) {
         setActiveReminder(e.detail);
       }
     };
@@ -101,28 +140,34 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     return () => {
       window.removeEventListener('TRIGGER_FOLLOWUP_REMINDER' as any, handleTriggerReminder);
     };
-  }, [leads]);
+  }, [leads, activeUser, allStaff]);
 
   useEffect(() => {
-    if (activeReminder && !shouldTriggerScheduledReminder(activeReminder, leads)) {
+    if (
+      activeReminder &&
+      (!shouldTriggerScheduledReminder(activeReminder, leads) ||
+        !isFollowUpReminderAuthorizedForUser(activeReminder, activeUser, leads, allStaff))
+    ) {
       setActiveReminder(null);
     }
-  }, [activeReminder, leads]);
+  }, [activeReminder, leads, activeUser, allStaff]);
 
-  // Periodic scanner against leads with scheduled follow-ups and localStorage
+  // Periodic scanner against authorized leads with scheduled follow-ups and localStorage
   useEffect(() => {
+    if (!activeUser) return;
+
     const checkScheduledTimings = () => {
       const now = Date.now();
       let notifiedArray: string[] = [];
       try {
-        const stored = localStorage.getItem('boss_crm_notified_reminders_v3');
+        const stored = localStorage.getItem(notifiedStorageKey);
         if (stored) notifiedArray = JSON.parse(stored);
       } catch (err) {
         notifiedArray = [];
       }
       const notifiedIds = new Set<string>(notifiedArray);
 
-      // Source 1: Check pre-filtered leads with genuinely pending follow-ups
+      // Source 1: Check pre-filtered authorized leads with genuinely pending follow-ups
       if (leadsWithFollowUps.length > 0) {
         for (const lead of leadsWithFollowUps) {
           const pendingHistory = getPendingFollowUpHistoryForNotification(lead);
@@ -148,7 +193,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
                   projectName: lead.projectInterested
                 });
                 notifiedIds.add(itemKey);
-                localStorage.setItem('boss_crm_notified_reminders_v3', JSON.stringify(Array.from(notifiedIds)));
+                localStorage.setItem(notifiedStorageKey, JSON.stringify(Array.from(notifiedIds)));
                 return;
               }
             }
@@ -176,7 +221,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
                   projectName: lead.projectInterested
                 });
                 notifiedIds.add(itemKey);
-                localStorage.setItem('boss_crm_notified_reminders_v3', JSON.stringify(Array.from(notifiedIds)));
+                localStorage.setItem(notifiedStorageKey, JSON.stringify(Array.from(notifiedIds)));
                 return;
               }
             }
@@ -184,7 +229,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
         }
       }
 
-      // Source 2: Check boss_crm_scheduled_reminders, cross-checked against live leads DB state
+      // Source 2: Check boss_crm_scheduled_reminders, scoped strictly to authorized recipient
       try {
         const savedRemindersStr = localStorage.getItem('boss_crm_scheduled_reminders');
         if (savedRemindersStr) {
@@ -203,6 +248,10 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
               }
               continue;
             }
+            // Skip reminders that belong to another employee / branch without suppressing their reminder state
+            if (!isFollowUpReminderAuthorizedForUser(item, activeUser, leads, allStaff)) {
+              continue;
+            }
             if (notifiedIds.has(itemKey)) continue;
 
             const targetTs = item.targetTimestamp || parseDateStringToTs(item.scheduledTime);
@@ -218,7 +267,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
 
           if (updated) {
             localStorage.setItem('boss_crm_scheduled_reminders', JSON.stringify(reminders));
-            localStorage.setItem('boss_crm_notified_reminders_v3', JSON.stringify(Array.from(notifiedIds)));
+            localStorage.setItem(notifiedStorageKey, JSON.stringify(Array.from(notifiedIds)));
           }
         }
       } catch (e) {}
@@ -232,7 +281,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     checkScheduledTimings();
 
     return () => clearInterval(interval);
-  }, [leads, leadsWithFollowUps]);
+  }, [leads, leadsWithFollowUps, activeUser, allStaff, notifiedStorageKey]);
 
   if (!activeReminder) return null;
 
