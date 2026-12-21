@@ -123,8 +123,7 @@ export function EmployeeProfilePage({
   const bookedStaffLeads = staffLeads.filter(l => {
     const appStatus = String(l.bookingApprovalStatus || '').toLowerCase().trim();
     if (isCancelledBookingRecord(l) || appStatus === 'rejected') return false;
-    const st = (l.status || '').toLowerCase().trim();
-    return st === 'booked' || st === 'deal closed' || st === 'won' || l.bookingApprovalStatus === 'Approved';
+    return isBookingConfirmed(l);
   });
 
   const actualBookedTotal = bookedStaffLeads.reduce((acc, l) => {

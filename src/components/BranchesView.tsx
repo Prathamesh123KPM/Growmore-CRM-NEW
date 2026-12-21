@@ -37,13 +37,17 @@ import {
   saveStoredEmployeeTargets,
   subscribeToEmployeeTargets,
   calculateBranchEmployeeTargetSum,
-  getBranchTargetComparison
+  getBranchTargetComparison,
+  resolveEmployeeTarget,
+  syncBranchTargetsFromEmployeeTargets
 } from '../services/targetService';
 import { updateStoredStaff } from '../data';
 import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted, isActualBranchHead } from '../leadRouting';
 import { isLeadSiteVisitConducted } from '../services/crmMetricsService';
 import { formatINR, formatINRCompact, getBookingRevenue } from '../utils/formatUtils';
 import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
+import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
+import { doesLeadBookingMatchStaff } from '../utils/targetAuditUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { DEFAULT_EMPLOYEE_TARGETS } from './EmployeeTargetsPage';
 
@@ -304,14 +308,13 @@ export default function BranchesView({
         map[bName].svConducted += 1;
       }
 
-      // Check Booking Closed (Only confirmed bookings)
-      if (isBookingConfirmed(l)) {
+      // Check Booking Closed (Only confirmed non-cancelled bookings; revenue uses Agreement Value)
+      if (isBookingConfirmed(l) && !isCancelledBookingRecord(l)) {
         map[bName].bookingsClosed += 1;
         const dealVal = resolveOfficialAgreementValue(l);
         map[bName].salesAchieved += dealVal;
-        const revVal = getBookingRevenue(l);
-        map[bName].revenueCollected += revVal;
-      } else if (isBookingPendingApproval(l)) {
+        map[bName].revenueCollected += dealVal;
+      } else if (isBookingPendingApproval(l) && !isCancelledBookingRecord(l)) {
         map[bName].bookingsPendingApproval += 1;
       }
     });
@@ -788,35 +791,19 @@ export default function BranchesView({
         const mult = targetPeriodFilter === 'Yearly' ? 12 : targetPeriodFilter === '6 Months' ? 6 : targetPeriodFilter === 'Quarterly' ? 3 : 1;
         const now = new Date();
         const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const userNameLower = (currentUser.name || '').trim().toLowerCase();
-        const personalCfg = (
-          employeeTargetsMap[`${curMonthKey}_${currentUser.id}`] ||
-          employeeTargetsMap[currentUser.id] ||
-          employeeTargetsMap[userNameLower] ||
-          employeeTargetsMap[`${curMonthKey}_${userNameLower}`] ||
-          Object.values(employeeTargetsMap).find((item: any) =>
-            item && (item.staffId === currentUser.id || (item.staffName && item.staffName.trim().toLowerCase() === userNameLower))
-          ) ||
-          (DEFAULT_EMPLOYEE_TARGETS as any)[currentUser.id] ||
-          (DEFAULT_EMPLOYEE_TARGETS as any)[userNameLower] ||
-          {}
-        );
+        const personalCfg = resolveEmployeeTarget(currentUser, employeeTargetsMap, curMonthKey);
 
-        const pSv = (Number(personalCfg.siteVisitsTarget) || 15) * mult;
-        const pBk = (Number(personalCfg.bookingUnitsTarget) || 4) * mult;
-        const pSales = (Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000) * mult;
-        const pRev = (Number(personalCfg.cashCollectionsTarget) || Math.round((Number(personalCfg.revenueTarget || personalCfg.salesTarget) || 15000000) * 0.3)) * mult;
+        const pSv = (Number(personalCfg.siteVisitsTarget) || 0) * mult;
+        const pBk = (Number(personalCfg.bookingUnitsTarget) || 0) * mult;
+        const pSales = (Number(personalCfg.salesTarget ?? personalCfg.revenueTarget) || 0) * mult;
+        const pRev = (Number(personalCfg.cashCollectionsTarget) || Math.round((Number(personalCfg.salesTarget ?? personalCfg.revenueTarget) || 0) * 0.3)) * mult;
 
-        const myOwnLeads = leads.filter(l => {
-          const aId = (l.assignedStaffId || '').trim();
-          const aName = (l.assignedTo || '').trim().toLowerCase();
-          return aId === currentUser.id || (userNameLower && aName.includes(userNameLower));
-        });
+        const myOwnLeads = leads.filter(l => doesLeadBookingMatchStaff(l, currentUser));
         const mySvDone = myOwnLeads.filter(l => (isLeadSiteVisitConducted(l) || isSiteVisitCompleted(l)) && !isBookedLead(l)).length;
-        const myConfirmed = myOwnLeads.filter(isBookingConfirmed);
+        const myConfirmed = myOwnLeads.filter(l => isBookingConfirmed(l) && !isCancelledBookingRecord(l));
         const myBkDone = myConfirmed.length;
         const mySalesDone = myConfirmed.reduce((sum, l) => sum + resolveOfficialAgreementValue(l), 0);
-        const myRevDone = myConfirmed.reduce((sum, l) => sum + getBookingRevenue(l), 0);
+        const myRevDone = mySalesDone;
 
         return (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -1261,6 +1248,14 @@ export default function BranchesView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {branchStaff.map((m) => {
                       const isHead = (m.name || '').toLowerCase().includes((branch.headName || '').toLowerCase()) || (m.role || '').toLowerCase().includes('head') || (m.role || '').toLowerCase().includes('manager');
+                      const now = new Date();
+                      const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                      const mMult = targetPeriodFilter === 'Yearly' ? 12 : targetPeriodFilter === '6 Months' ? 6 : targetPeriodFilter === 'Quarterly' ? 3 : 1;
+                      const mTarget = resolveEmployeeTarget(m, employeeTargetsMap, curMonthKey);
+                      const mSalesTarget = (Number(mTarget.salesTarget ?? mTarget.revenueTarget) || 0) * mMult;
+                      const mConfirmed = (leads || []).filter(l => doesLeadBookingMatchStaff(l, m) && isBookingConfirmed(l) && !isCancelledBookingRecord(l));
+                      const mAchieved = mConfirmed.reduce((sum, l) => sum + resolveOfficialAgreementValue(l), 0);
+                      const mIsAccountant = (m.role || '').toLowerCase().includes('accountant');
                       return (
                         <div 
                           key={m.id} 
@@ -1289,6 +1284,11 @@ export default function BranchesView({
                                   {m.department ? `${m.department} Team` : ((m.role || '').toLowerCase().includes('telecaller') ? 'Telecalling Team' : 'Sales Team')}
                                 </span> • {m.designation || m.role || 'Sales Executive'}
                               </p>
+                              {!mIsAccountant && (
+                                <p className="text-[10px] text-slate-600 font-bold truncate mt-0.5 tabular-nums">
+                                  Target: <span className="text-slate-900 font-black">{formatINRCompact(mSalesTarget)}</span> • Achieved: <span className="text-emerald-700 font-black">{formatINRCompact(mAchieved)}</span>
+                                </p>
+                              )}
                             </div>
                           </div>
 
@@ -1321,6 +1321,8 @@ export default function BranchesView({
                                   const updated = { ...m, location: targetBranch };
                                   if (onUpdateStaff) onUpdateStaff(updated);
                                   updateStoredStaff(updated);
+                                  const nextStaff = allStaff.map(s => s.id === updated.id ? updated : s);
+                                  syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), nextStaff);
                                   setStaffActionToast(`Transferred ${m.name} to ${targetBranch} Branch!`);
                                   setTimeout(() => setStaffActionToast(''), 3500);
                                 }}

@@ -5,7 +5,15 @@ import { isBookingConfirmed } from '../leadRouting';
 import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getStoredRoles } from './SettingsView';
 import { createInitialsAvatar, updateStoredStaff } from '../data';
-import { getStoredEmployeeTargets, saveStoredEmployeeTargets, EmployeeTargetConfig } from '../services/targetService';
+import {
+  getStoredEmployeeTargets,
+  saveStoredEmployeeTargets,
+  subscribeToEmployeeTargets,
+  resolveEmployeeTarget,
+  EmployeeTargetConfig,
+} from '../services/targetService';
+import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
+import { doesLeadBookingMatchStaff } from '../utils/targetAuditUtils';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { 
   Users, 
@@ -72,6 +80,13 @@ export default function StaffView({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [viewingStaffModal, setViewingStaffModal] = useState<Staff | null>(null);
+  const [employeeTargetsMap, setEmployeeTargetsMap] = useState<Record<string, any>>(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    return subscribeToEmployeeTargets((updated) => {
+      setEmployeeTargetsMap(updated || {});
+    });
+  }, []);
 
   const combinedSiteVisits = useMemo(() => {
     try {
@@ -760,25 +775,24 @@ export default function StaffView({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredStaff.map((staff) => {
             const staffBooked = leads.filter(l => {
-              const st = (l.status || '').toLowerCase();
-              const isBooked = st === 'booked' || st === 'deal closed' || st === 'won' || l.bookingApprovalStatus === 'Approved';
-              if (!isBooked) return false;
-              const sNameLower = staff.name.toLowerCase();
-              return (l.assignedStaffId && l.assignedStaffId === staff.id) ||
-                     (l.assignedTo && l.assignedTo.toLowerCase() === sNameLower) ||
-                     (l.salesExecutiveStaffId && l.salesExecutiveStaffId === staff.id) ||
-                     (l.salesExecutiveName && l.salesExecutiveName.toLowerCase() === sNameLower);
+              if (!isBookingConfirmed(l) || isCancelledBookingRecord(l)) return false;
+              const appSt = String(l.bookingApprovalStatus || '').toLowerCase().trim();
+              if (appSt === 'rejected') return false;
+              return doesLeadBookingMatchStaff(l, staff);
             });
 
             const staffRealAchieved = staffBooked.reduce((acc, l) => {
               return acc + resolveOfficialAgreementValue(l);
             }, 0);
 
-            const displayAchieved = staffRealAchieved > 0 ? staffRealAchieved : (staff.salesAchieved || 0);
-            const staffSalesTarget = staff.salesTarget || 0;
+            const now = new Date();
+            const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const resolvedTarget = resolveEmployeeTarget(staff, employeeTargetsMap, curMonthKey);
+            const displayAchieved = staffRealAchieved;
+            const staffSalesTarget = resolvedTarget.salesTarget ?? staff.salesTarget ?? 0;
 
-            const salesPct = staffSalesTarget > 0 
-              ? Math.round((displayAchieved / staffSalesTarget) * 100) 
+            const salesPct = staffSalesTarget > 0
+              ? Math.round((displayAchieved / staffSalesTarget) * 100)
               : 0;
 
             return (

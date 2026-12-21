@@ -2,6 +2,7 @@ import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from '../components/Branch
 import { Staff } from '../types';
 import { getStoredStaffList, updateStoredStaff } from '../data';
 import { isStaffDeleted } from '../utils/deletedRecords';
+import { STAFF_BRANCH_MAP } from '../leadRouting';
 
 function shouldSkipCloudTargetSync(): boolean {
   return Boolean((globalThis as any).__DISABLE_CLOUD_SYNC__);
@@ -65,6 +66,52 @@ export function isAccountStaff(staff: Staff | { role?: string; department?: stri
     id === 'emp_accounts' ||
     name.includes('nandani jha')
   );
+}
+
+/**
+ * Pure helper to strip Accounts/Finance records from an employee targets map without mutating storage.
+ */
+export function sanitizeEmployeeTargetsMap<T extends Record<string, any>>(rawMap: T | null | undefined): Record<string, any> {
+  if (!rawMap || typeof rawMap !== 'object') return {};
+  const cleaned: Record<string, any> = {};
+  for (const [key, val] of Object.entries(rawMap)) {
+    const kLower = key.toLowerCase();
+    const valName = String((val as any)?.staffName || '').toLowerCase();
+    const valId = String((val as any)?.staffId || '').toLowerCase();
+    if (
+      kLower.includes('emp_accounts') ||
+      kLower.includes('emp_20') ||
+      kLower.includes('nandani jha') ||
+      valId === 'emp_accounts' ||
+      valId === 'emp_20' ||
+      valName.includes('nandani jha')
+    ) {
+      continue;
+    }
+    cleaned[key] = val;
+  }
+  return cleaned;
+}
+
+export function mergeEmployeeTargetsPreservingNewer(
+  baseMap: Record<string, any>,
+  incomingMap: Record<string, any>
+): Record<string, any> {
+  const merged: Record<string, any> = { ...(baseMap || {}) };
+  for (const [key, val] of Object.entries(incomingMap || {})) {
+    if (!val || typeof val !== 'object') continue;
+    const existing = merged[key];
+    const existingTs = Number(existing?.updatedAt) || 0;
+    const incomingTs = Number((val as any).updatedAt) || 0;
+    if (
+      !existing ||
+      (incomingTs > 0 && incomingTs >= existingTs) ||
+      (existingTs === 0 && incomingTs === 0)
+    ) {
+      merged[key] = val;
+    }
+  }
+  return merged;
 }
 
 export interface EmployeeTargetConfig {
@@ -232,9 +279,15 @@ export function subscribeToBranchTargets(callback: (targets: Record<string, Bran
           const localTs = readMetaTimestamp(BRANCH_TARGETS_META_KEY);
           const localTargets = getStoredBranchTargets();
 
-          // If local storage has a strictly newer saved change than the incoming cloud snapshot, keep local and re-push to heal cloud
-          if (localTs > 0 && cloudUpdatedAt < localTs) {
-            syncBranchTargetsToFirebase(localTargets, localTs).catch(() => {});
+          // Never overwrite strictly newer local edits or drop local data when cloud snapshot has no timestamp
+          if (
+            Object.keys(localTargets).length > 0 &&
+            localTs > 0 &&
+            (cloudUpdatedAt === 0 || cloudUpdatedAt < localTs)
+          ) {
+            if (cloudUpdatedAt > 0 && cloudUpdatedAt < localTs) {
+              syncBranchTargetsToFirebase(localTargets, localTs).catch(() => {});
+            }
             return;
           }
 
@@ -370,26 +423,36 @@ export function saveStoredEmployeeTargets(
     const updatedAt = Math.max(lastLocalEmployeeTargetSaveAt, readMetaTimestamp(EMPLOYEE_TARGETS_META_KEY) + 1);
     writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, updatedAt);
 
-    const str = JSON.stringify(updatedMap);
+    const stampedMap: Record<string, any> = {};
+    for (const [k, v] of Object.entries(updatedMap || {})) {
+      if (v && typeof v === 'object') {
+        stampedMap[k] = {
+          ...v,
+          updatedAt: Number((v as any).updatedAt) || updatedAt,
+        };
+      }
+    }
+
+    const str = JSON.stringify(stampedMap);
     localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, str);
     localStorage.setItem('boss_crm_employee_targets_map_v1', str);
 
     if (targetBroadcastChannel) {
-      targetBroadcastChannel.postMessage({ type: 'EMPLOYEE_TARGETS_UPDATED', data: updatedMap, updatedAt });
+      targetBroadcastChannel.postMessage({ type: 'EMPLOYEE_TARGETS_UPDATED', data: stampedMap, updatedAt });
     }
 
-    window.dispatchEvent(new CustomEvent('employee_targets_updated', { detail: updatedMap }));
+    window.dispatchEvent(new CustomEvent('employee_targets_updated', { detail: stampedMap }));
     window.dispatchEvent(new Event('storage'));
 
     // Auto-recalculate branch total targets from active employees' assigned targets
     if (!options?.skipBranchSync) {
-      syncBranchTargetsFromEmployeeTargets(updatedMap, options?.staffList, options?.periodKey);
+      syncBranchTargetsFromEmployeeTargets(stampedMap, options?.staffList, options?.periodKey);
     }
 
     // Sync to Firebase Cloud Firestore, Supabase & local server
     if (!shouldSkipCloudTargetSync()) {
       import('../firebaseSync')
-        .then(({ syncEmployeeTargetsToFirebase }) => syncEmployeeTargetsToFirebase(updatedMap, updatedAt))
+        .then(({ syncEmployeeTargetsToFirebase }) => syncEmployeeTargetsToFirebase(stampedMap, updatedAt))
         .catch((err) => {
           console.warn('Firebase employee targets sync warning:', err);
         });
@@ -494,22 +557,27 @@ export function subscribeToEmployeeTargets(callback: (targets: Record<string, an
           const localTs = readMetaTimestamp(EMPLOYEE_TARGETS_META_KEY);
           const hasRecentSave = Date.now() - lastLocalEmployeeTargetSaveAt < 5000;
 
-          // Never overwrite strictly newer local edits (persists across reloads via EMPLOYEE_TARGETS_META_KEY)
-          if (hasRecentSave || (localTs > 0 && cloudUpdatedAt < localTs && Object.keys(localTargets).length > 0)) {
-            const mergedNewerLocal = { ...fbTargets, ...localTargets };
+          // Never overwrite strictly newer local edits or timestamp-less snapshots (persists across reloads via EMPLOYEE_TARGETS_META_KEY)
+          if (
+            hasRecentSave ||
+            (Object.keys(localTargets).length > 0 && localTs > 0 && (cloudUpdatedAt === 0 || cloudUpdatedAt < localTs))
+          ) {
+            const mergedNewerLocal = mergeEmployeeTargetsPreservingNewer(fbTargets, localTargets);
             const pushTs = Math.max(localTs, Date.now());
             writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, pushTs);
             try {
               localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, JSON.stringify(mergedNewerLocal));
             } catch {}
-            syncEmployeeTargetsToFirebase(mergedNewerLocal, pushTs).catch(() => {});
+            if (cloudUpdatedAt > 0 && cloudUpdatedAt < localTs) {
+              syncEmployeeTargetsToFirebase(mergedNewerLocal, pushTs).catch(() => {});
+            }
             callback(mergedNewerLocal);
             return;
           }
 
           const nextTs = cloudUpdatedAt > 0 ? cloudUpdatedAt : Math.max(localTs, Date.now());
           writeMetaTimestamp(EMPLOYEE_TARGETS_META_KEY, nextTs);
-          const merged = { ...localTargets, ...fbTargets };
+          const merged = mergeEmployeeTargetsPreservingNewer(localTargets, fbTargets);
           try {
             const str = JSON.stringify(merged);
             localStorage.setItem(EMPLOYEE_TARGETS_STORAGE_KEY, str);
@@ -568,7 +636,7 @@ export interface BranchTargetComparison {
  * Filter all ACTIVE non-director staff members assigned to a specific branch location.
  */
 export function getBranchStaff(branchName: string, staffList: Staff[]): Staff[] {
-  const bLower = (branchName || '').trim().toLowerCase();
+  const bLower = (branchName || '').trim().toLowerCase().replace(/\s*\(ho\)|\s*branch/gi, '').trim();
   return (staffList || []).filter(s => {
     if (!s || isStaffDeleted(s)) return false;
     if (s.status && String(s.status).trim().toLowerCase() !== 'active') return false;
@@ -576,7 +644,8 @@ export function getBranchStaff(branchName: string, staffList: Staff[]): Staff[] 
     const nameLower = (s.name || '').toLowerCase();
     const roleLower = (s.role || '').toLowerCase();
     const desigLower = (s.designation || '').toLowerCase();
-    const locLower = (s.location || s.branch || '').toLowerCase();
+    const mappedBranch = (STAFF_BRANCH_MAP[s.id] || '').toLowerCase();
+    const locLower = (s.location || s.branch || mappedBranch || '').toLowerCase();
 
     // Exclude Top Management / Directors & Accounts staff with 0 quotas
     if (
@@ -591,6 +660,7 @@ export function getBranchStaff(branchName: string, staffList: Staff[]): Staff[] 
     }
 
     if (locLower === bLower || locLower.includes(bLower)) return true;
+    if (mappedBranch && (mappedBranch === bLower || mappedBranch.includes(bLower))) return true;
     if (desigLower.includes(bLower)) return true;
     return false;
   });
@@ -666,7 +736,8 @@ export function scaleBranchTargetForPeriod(
 export function resolveEmployeeTarget(
   staff: Staff,
   targetsMap: Record<string, any>,
-  periodKey?: string
+  periodKey?: string,
+  options?: { skipCarryForward?: boolean }
 ): EmployeeTargetConfig {
   if (isAccountStaff(staff)) {
     return {
@@ -691,9 +762,18 @@ export function resolveEmployeeTarget(
   const safeMap = targetsMap && typeof targetsMap === 'object' ? targetsMap : {};
 
   // Check for an explicit override saved specifically for this period (month, Q1..Q4, or Annual)
+  // Always prioritize employee ID lookup over name lookup so name aliases/old placeholders never shadow ID assignments.
+  const explicitByScan = Object.values(safeMap).find((item: any) => {
+    if (!item || typeof item !== 'object') return false;
+    if (String(item.targetMonth || '').trim() !== activePeriodKey) return false;
+    if (item.staffId && item.staffId === staffKey) return true;
+    return Boolean(nameKey && item.staffName && String(item.staffName).trim().toLowerCase() === nameKey);
+  });
+
   const explicitPeriodObj =
     safeMap[periodStaffKey] ||
     (periodNameKey ? safeMap[periodNameKey] : undefined) ||
+    explicitByScan ||
     null;
 
   // For multi-month periods (Q1-Q4 or Annual), roll up across each constituent month unless overridden explicitly
@@ -707,7 +787,7 @@ export function resolveEmployeeTarget(
     let sumCalls = 0;
 
     for (const mKey of aggregateMonths) {
-      const mTarget = resolveEmployeeTarget(staff, safeMap, mKey);
+      const mTarget = resolveEmployeeTarget(staff, safeMap, mKey, { skipCarryForward: true });
       sumSales += mTarget.salesTarget || 0;
       sumRevenue += mTarget.revenueTarget || 0;
       sumCash += mTarget.cashCollectionsTarget || 0;
@@ -730,11 +810,45 @@ export function resolveEmployeeTarget(
     };
   }
 
-  const tObj =
-    explicitPeriodObj ||
-    safeMap[staffKey] ||
-    (nameKey ? safeMap[nameKey] : undefined) ||
-    null;
+  // If no explicit entry exists for activePeriodKey, prefer the latest explicitly assigned month record (<= activePeriodKey)
+  // before falling back to unscoped ID/name entries or defaults, so assigned targets never silently revert to old 0/5Cr defaults.
+  let latestCarryForwardObj: any = null;
+  if (!options?.skipCarryForward && !explicitPeriodObj && /^\d{4}-\d{2}$/.test(activePeriodKey)) {
+    let bestMonth = '';
+    let bestUpdatedAt = -1;
+    for (const [k, v] of Object.entries(safeMap)) {
+      if (!v || typeof v !== 'object') continue;
+      const mMatch = k.match(/^(\d{4}-\d{2})_(.+)$/);
+      const entryMonth = mMatch ? mMatch[1] : (typeof (v as any).targetMonth === 'string' && /^\d{4}-\d{2}$/.test((v as any).targetMonth) ? (v as any).targetMonth : '');
+      if (!entryMonth || entryMonth > activePeriodKey) continue;
+      const suffix = mMatch ? mMatch[2] : '';
+      const isSameStaff =
+        suffix === staffKey ||
+        (v as any).staffId === staffKey ||
+        (nameKey && (suffix.toLowerCase() === nameKey || String((v as any).staffName || '').trim().toLowerCase() === nameKey));
+      if (!isSameStaff) continue;
+      const ts = Number((v as any).updatedAt) || 0;
+      if (entryMonth > bestMonth || (entryMonth === bestMonth && (suffix === staffKey || ts > bestUpdatedAt))) {
+        bestMonth = entryMonth;
+        bestUpdatedAt = ts;
+        latestCarryForwardObj = v;
+      }
+    }
+  }
+
+  const unscopedIdObj = safeMap[staffKey];
+  const unscopedNameObj = nameKey ? safeMap[nameKey] : undefined;
+  let fallbackUnscoped = unscopedIdObj || unscopedNameObj || null;
+  if (
+    latestCarryForwardObj &&
+    (!fallbackUnscoped ||
+      (String(latestCarryForwardObj.targetMonth || '') > String(fallbackUnscoped.targetMonth || '') &&
+        Number(latestCarryForwardObj.updatedAt || 0) >= Number(fallbackUnscoped.updatedAt || 0)))
+  ) {
+    fallbackUnscoped = latestCarryForwardObj;
+  }
+
+  const tObj = explicitPeriodObj || fallbackUnscoped || null;
 
   if (tObj?.removed === true) {
     return {

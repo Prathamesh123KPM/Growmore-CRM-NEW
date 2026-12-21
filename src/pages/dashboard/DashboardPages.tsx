@@ -20,8 +20,9 @@ import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictur
 import { getCombinedSiteVisits } from '../../services/siteVisitsService';
 import { isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, getStoredRoutingRules, isLeadNewEnquiry, isLeadArrivedLast24Hours, isBookedLead, isBookingCompleted, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted, isRevisitCompleted, getUserScopedLeads, getLeadBranch, getLeadAssignedName, isNeetuOrNitu, isActualBranchHead, STAFF_BRANCH_MAP, isLeadAssignedToUser, parseAgreementValue } from '../../leadRouting';
 import { DEFAULT_BRANCH_TARGETS, BranchTargetConfig } from '../../components/BranchesView';
-import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets, getStoredEmployeeTargets, saveStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
+import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets, getStoredEmployeeTargets, saveStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget, calculateBranchEmployeeTargetSum } from '../../services/targetService';
 import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
+import { doesLeadBookingMatchStaff } from '../../utils/targetAuditUtils';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
@@ -321,14 +322,24 @@ export function DashboardPage({
     const now = new Date();
     const curMonth = now.getMonth();
     const curYear = now.getFullYear();
+    const curMonthKey = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
 
-    // 1. Get branch target from branchTargetsMap or defaults
-    const cfg = branchTargetsMap[bKey] || DEFAULT_BRANCH_TARGETS[bKey];
-    let targetInRupees = cfg ? cfg.salesTarget : 50000000;
+    const resolveLiveBranchSalesTarget = (branchName: string): number => {
+      const explicitCfg = branchTargetsMap[branchName];
+      if (explicitCfg && Number.isFinite(Number(explicitCfg.salesTarget))) {
+        return Number(explicitCfg.salesTarget);
+      }
+      const empSum = calculateBranchEmployeeTargetSum(branchName, liveStaff, employeeTargetsMap, curMonthKey);
+      if (empSum.totalSalesTarget > 0) return empSum.totalSalesTarget;
+      return DEFAULT_BRANCH_TARGETS[branchName]?.salesTarget ?? 45000000;
+    };
+
+    // 1. Get branch target from live branchTargetsMap / sum of active branch employees
+    let targetInRupees = resolveLiveBranchSalesTarget(bKey);
 
     if (bKey === 'Head Office') {
       const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
-      targetInRupees = branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget || DEFAULT_BRANCH_TARGETS[k]?.salesTarget || 50000000), 0);
+      targetInRupees = branchesList.reduce((acc, k) => acc + resolveLiveBranchSalesTarget(k), 0);
     }
 
     // 2. Filter leads belonging to this branch (excluding Sandeep Sharma owner)
@@ -344,26 +355,26 @@ export function DashboardPage({
       return leadBranch.toLowerCase() === bKey.toLowerCase();
     });
 
-    // 3. Filter current month booked leads (confirmed bookings only)
+    // 3. Filter current month booked leads (confirmed non-cancelled bookings only)
     const monthlyBookedLeads = branchLeads.filter(l => {
-      if (!isBookingConfirmed(l)) return false;
+      if (!isBookingConfirmed(l) || isCancelledBookingRecord(l)) return false;
 
-      const dateStr = l.bookedAt || l.createdDate;
+      const dateStr = l.bookedAt || (l as any).bookingSubmittedAt || l.createdDate;
       if (!dateStr) return true;
       const d = new Date(dateStr);
       if (isNaN(d.getTime())) return true;
       return d.getMonth() === curMonth && d.getFullYear() === curYear;
     });
 
-    // Calculate gross sales achieved from actual active confirmed bookings strictly using Agreement Value (no synthetic defaults)
+    // Calculate gross sales / revenue achieved strictly using Agreement Value on confirmed bookings (no synthetic defaults)
     let achievedInRupees = 0;
     monthlyBookedLeads.forEach(l => {
       achievedInRupees += resolveOfficialAgreementValue(l);
     });
 
-    // If no current month bookings exist in sample data, include all active booked deals for branch
+    // If no current month bookings exist, include all active confirmed non-cancelled deals for branch
     if (achievedInRupees === 0) {
-      const allBooked = branchLeads.filter(isBookingCompleted);
+      const allBooked = branchLeads.filter(l => isBookingConfirmed(l) && !isCancelledBookingRecord(l));
       allBooked.forEach(l => {
         achievedInRupees += resolveOfficialAgreementValue(l);
       });
@@ -521,7 +532,7 @@ export function DashboardPage({
         badgeColor: 'border-[#00AFD1]/40 text-[#00AFD1] bg-[#00AFD1]/10 dark:border-cyan-400/50 dark:text-cyan-300 dark:bg-cyan-950/70'
       }
     };
-  }, [effectiveLeads]);
+  }, [effectiveLeads, branchTargetsMap, employeeTargetsMap, liveStaff]);
 
   const isAdmin = !currentUser || currentUser.role === 'Super Admin' || currentUser.role === 'Director';
   const isBranchHead = isActualBranchHead(currentUser) || currentUser?.designation?.toLowerCase().includes('branch head') || currentUser?.role === 'Sales Manager' || currentUser?.role === 'Branch Head';
@@ -1415,43 +1426,26 @@ export function DashboardPage({
 
     const isHead = activeUser.designation?.toLowerCase().includes('branch head') || activeUser.name.toLowerCase() === bData.headName.toLowerCase();
 
-    // Real-time dynamic calculation of booked deals for this specific logged-in user / branch (confirmed only)
+    // Real-time dynamic calculation of booked deals for this specific logged-in user / branch (confirmed non-cancelled only)
     const userBookedLeads = effectiveLeads.filter(l => {
-      const isBooked = isBookingConfirmed(l);
-      if (!isBooked) return false;
-      const uNameLower = activeUser.name.toLowerCase();
+      if (!isBookingConfirmed(l) || isCancelledBookingRecord(l)) return false;
       if (isHead) {
-        const leadBranch = getLeadBranch(l);
+        const leadBranch = getLeadBranch(l, liveStaff);
         return leadBranch.toLowerCase() === branchKey.toLowerCase();
       }
-      return (l.assignedStaffId && l.assignedStaffId === activeUser.id) ||
-        (l.assignedTo && l.assignedTo.toLowerCase() === uNameLower) ||
-        (l.salesExecutiveStaffId && l.salesExecutiveStaffId === activeUser.id) ||
-        (l.salesExecutiveName && l.salesExecutiveName.toLowerCase() === uNameLower);
+      return doesLeadBookingMatchStaff(l, activeUser);
     });
 
-    const userCalculatedAchieved = userBookedLeads.reduce((acc, l) => {
+    const achievedNum = userBookedLeads.reduce((acc, l) => {
       return acc + resolveOfficialAgreementValue(l);
     }, 0);
-
-    const achievedNum = userCalculatedAchieved > 0
-      ? userCalculatedAchieved
-      : (activeUser.salesAchieved || (isHead ? bData.achievedInRupees : 0));
 
     const now = new Date();
     const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const resolvedEmpTarget = resolveEmployeeTarget(activeUser, employeeTargetsMap, curMonthKey);
-    const hasExplicitEmpEntry = Boolean(
-      employeeTargetsMap[`${curMonthKey}_${activeUser.id}`] ||
-      employeeTargetsMap[activeUser.id] ||
-      employeeTargetsMap[(activeUser.name || '').trim().toLowerCase()] ||
-      employeeTargetsMap[`${curMonthKey}_${(activeUser.name || '').trim().toLowerCase()}`]
-    );
 
-    let targetNum = isHead ? bData.targetInRupees : (activeUser?.salesTarget ?? 30000000);
-    if (hasExplicitEmpEntry) {
-      targetNum = resolvedEmpTarget.salesTarget;
-    }
+    // Branch Heads display their Branch Total Target; individual staff strictly display their own resolved target
+    const targetNum = isHead ? bData.targetInRupees : resolvedEmpTarget.salesTarget;
 
     const achievedDisp = formatINRCompact(achievedNum);
     const targetDisp = formatINRCompact(targetNum);
@@ -1539,21 +1533,38 @@ export function DashboardPage({
           {/* Right: Performance Target Badges (Matching 4 Target Matrix Cards) */}
           {(() => {
             const isHq = effectiveBranch === 'Head Office';
-            const bCfg = branchTargetsMap[effectiveBranch] || DEFAULT_BRANCH_TARGETS[effectiveBranch];
+            const now = new Date();
+            const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
             const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
 
-            const defaultBranchTarget = bCfg || DEFAULT_BRANCH_TARGETS[effectiveBranch] || DEFAULT_BRANCH_TARGETS['Boisar'];
+            const getEffectiveBranchCfg = (bName: string) => {
+              const explicit = branchTargetsMap[bName];
+              if (explicit) return explicit;
+              const sum = calculateBranchEmployeeTargetSum(bName, liveStaff, employeeTargetsMap, curMonthKey);
+              if (sum.totalSalesTarget > 0 || sum.totalBookingUnitsTarget > 0 || sum.totalSiteVisitsTarget > 0) {
+                return {
+                  svTarget: sum.totalSiteVisitsTarget,
+                  bookingTarget: sum.totalBookingUnitsTarget,
+                  salesTarget: sum.totalSalesTarget,
+                  revenueTarget: sum.totalRevenueTarget,
+                };
+              }
+              return DEFAULT_BRANCH_TARGETS[bName];
+            };
+
+            const bCfg = isHq ? undefined : getEffectiveBranchCfg(effectiveBranch);
+            const defaultBranchTarget = bCfg || DEFAULT_BRANCH_TARGETS['Boisar'];
             let targetSv = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget ?? DEFAULT_BRANCH_TARGETS[k]?.svTarget ?? 50), 0)
+              ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.svTarget ?? 50), 0)
               : (defaultBranchTarget?.svTarget ?? 50);
             let targetBk = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget ?? DEFAULT_BRANCH_TARGETS[k]?.bookingTarget ?? 10), 0)
+              ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.bookingTarget ?? 10), 0)
               : (defaultBranchTarget?.bookingTarget ?? 10);
             let targetSalesVal = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget ?? DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000), 0)
-              : (defaultBranchTarget?.salesTarget ?? 50000000);
+              ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.salesTarget ?? 45000000), 0)
+              : (defaultBranchTarget?.salesTarget ?? 45000000);
             let targetRevVal = isHq
-              ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget ?? DEFAULT_BRANCH_TARGETS[k]?.revenueTarget ?? 0), 0)
+              ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.revenueTarget ?? 0), 0)
               : (defaultBranchTarget?.revenueTarget ?? 0);
 
             const isUserBranchHead = isBranchHead ||
@@ -1561,15 +1572,10 @@ export function DashboardPage({
               currentUser?.designation?.toLowerCase().includes('branch head') ||
               ['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(currentUser?.id || '');
 
-            const now = new Date();
-            const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-
             if (isUserBranchHead) {
-              // Branch Heads (Palghar, Boisar, Virar, Saphale) see their Branch Target in the header pills,
-              // and their separate Personal Target + All Branches Total Target in the breakdown strip below.
               targetSv = bCfg?.svTarget ?? 55;
               targetBk = bCfg?.bookingTarget ?? 10;
-              targetSalesVal = bCfg?.salesTarget ?? 50000000;
+              targetSalesVal = bCfg?.salesTarget ?? 45000000;
               targetRevVal = bCfg?.revenueTarget ?? Math.round(targetSalesVal * 0.3);
             } else if (!isAdmin && currentUser) {
               const resolvedEmpTarget = resolveEmployeeTarget(currentUser, employeeTargetsMap, curMonthKey);
@@ -1579,23 +1585,30 @@ export function DashboardPage({
               targetRevVal = resolvedEmpTarget.cashCollectionsTarget ?? resolvedEmpTarget.revenueTarget;
             } else {
               targetSv = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.svTarget ?? DEFAULT_BRANCH_TARGETS[k]?.svTarget ?? 50), 0)
-                : (bCfg?.svTarget ?? branchTargetsMap[effectiveBranch]?.svTarget ?? DEFAULT_BRANCH_TARGETS[effectiveBranch]?.svTarget ?? 50);
+                ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.svTarget ?? 50), 0)
+                : (bCfg?.svTarget ?? 50);
 
               targetBk = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.bookingTarget ?? DEFAULT_BRANCH_TARGETS[k]?.bookingTarget ?? 10), 0)
+                ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.bookingTarget ?? 10), 0)
                 : (bCfg?.bookingTarget ?? 10);
 
               targetSalesVal = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.salesTarget ?? DEFAULT_BRANCH_TARGETS[k]?.salesTarget ?? 50000000), 0)
-                : (bCfg?.salesTarget ?? 50000000);
+                ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.salesTarget ?? 45000000), 0)
+                : (bCfg?.salesTarget ?? 45000000);
 
               targetRevVal = isHq
-                ? branchesList.reduce((acc, k) => acc + (branchTargetsMap[k]?.revenueTarget ?? DEFAULT_BRANCH_TARGETS[k]?.revenueTarget ?? 0), 0)
+                ? branchesList.reduce((acc, k) => acc + (getEffectiveBranchCfg(k)?.revenueTarget ?? 0), 0)
                 : (bCfg?.revenueTarget ?? 0);
             }
 
-            const revCollected = effectiveLeads.filter(isBookingConfirmed).reduce((acc, l) => acc + getBookingRevenue(l), 0);
+            // Scope actual revenue calculation strictly to active user / branch using Official Agreement Value (Point 8 & Point 11)
+            const scopedConfirmedBookings = userLeads.filter(
+              (l) => isBookingConfirmed(l) && !isCancelledBookingRecord(l)
+            );
+            const revCollected = scopedConfirmedBookings.reduce(
+              (acc, l) => acc + resolveOfficialAgreementValue(l),
+              0
+            );
             const revCollectedStr = formatINRCompact(revCollected);
             const revTargetStr = formatINRCompact(targetRevVal);
             const salesAchievedStr = formatINRCompact(displayMeta.achievedInRupees);
@@ -1726,10 +1739,10 @@ export function DashboardPage({
             return (currentUser?.id && aId === currentUser.id) || (userNameLower && aName.includes(userNameLower));
           });
           const mySvDone = myOwnLeads.filter(l => isLeadSiteVisitConducted(l) && !isBookedLead(l)).length;
-          const myConfirmedBookings = myOwnLeads.filter(isBookingConfirmed);
+          const myConfirmedBookings = myOwnLeads.filter(l => isBookingConfirmed(l) && !isCancelledBookingRecord(l));
           const myBkDone = myConfirmedBookings.length;
           const mySalesDone = myConfirmedBookings.reduce((sum, l) => sum + resolveOfficialAgreementValue(l), 0);
-          const myRevDone = myConfirmedBookings.reduce((sum, l) => sum + getBookingRevenue(l), 0);
+          const myRevDone = mySalesDone;
 
           return (
             <div className="pt-2.5 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-2 gap-2.5">

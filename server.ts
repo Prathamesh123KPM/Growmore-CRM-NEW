@@ -2274,8 +2274,16 @@ app.get('/api/targets', (_req, res) => {
 
 app.post('/api/targets/branch', (req, res) => {
   try {
+    const reqUser = extractUserFromRequest(req);
+    if (reqUser && !isSuperAdminOrDirector(reqUser)) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'Only authorized Admins can modify branch targets.',
+        code: 403,
+      });
+    }
     const { targets, updatedAt } = req.body || {};
-    if (!targets || typeof targets !== 'object' || Array.isArray(targets)) {
+    if (!targets || typeof targets !== 'object' || Array.isArray(targets) || Object.keys(targets).length === 0) {
       return res.status(400).json({ error: 'Invalid branch targets payload' });
     }
     const current = readTargetsFromFile();
@@ -2297,11 +2305,22 @@ app.post('/api/targets/branch', (req, res) => {
 
 app.post('/api/targets/employee', (req, res) => {
   try {
+    const reqUser = extractUserFromRequest(req);
+    if (reqUser && !isSuperAdminOrDirector(reqUser)) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'Only authorized Admins can modify employee targets.',
+        code: 403,
+      });
+    }
     const { targets, updatedAt } = req.body || {};
     if (!targets || typeof targets !== 'object' || Array.isArray(targets)) {
       return res.status(400).json({ error: 'Invalid employee targets payload' });
     }
     const current = readTargetsFromFile();
+    if (Object.keys(targets).length === 0 && Object.keys(current.employeeTargets || {}).length > 0) {
+      return res.status(400).json({ error: 'Refusing empty employee targets overwrite' });
+    }
     const incomingTs = Number(updatedAt) || Date.now();
     if (incomingTs >= current.employeeUpdatedAt) {
       const nextState: PersistedTargetsState = {

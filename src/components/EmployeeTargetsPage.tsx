@@ -16,11 +16,13 @@ import {
   removeEmployeeTarget,
   scaleBranchTargetForPeriod,
   getMonthsForTargetPeriod,
+  sanitizeEmployeeTargetsMap,
   SaveEmployeeTargetsOptions
 } from '../services/targetService';
+import { doesLeadBookingMatchStaff } from '../utils/targetAuditUtils';
 import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
 import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from './BranchesView';
-import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../leadRouting';
+import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed, isActualBranchHead } from '../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { formatINRCompact } from '../utils/formatUtils';
 import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
@@ -127,17 +129,11 @@ export function EmployeeTargetsPage({
   const [branchFilter, setBranchFilter] = useState('All');
   const [roleFilter, setRoleFilter] = useState('All');
 
-  // Load employee targets map from storage/targetService (strictly excluding Accounts)
+  // Load employee targets map from storage/targetService (strictly excluding Accounts in-memory without overwriting DB)
   const [targetsMap, setTargetsMap] = useState<Record<string, EmployeeTargetConfig>>(() => {
-    const saved = getStoredEmployeeTargets();
+    const saved = sanitizeEmployeeTargetsMap(getStoredEmployeeTargets());
     if (saved && Object.keys(saved).length > 0) {
-      const cleaned = { ...saved };
-      Object.keys(cleaned).forEach(key => {
-        if (key.includes('emp_accounts') || key.includes('emp_20') || key.includes('nandani jha')) {
-          delete cleaned[key];
-        }
-      });
-      return cleaned;
+      return saved;
     }
 
     const initialMap: Record<string, EmployeeTargetConfig> = {};
@@ -148,6 +144,7 @@ export function EmployeeTargetsPage({
         staffId: s.id,
         staffName: s.name,
         targetMonth: `${defaultYear}-${defaultMonthId}`,
+        salesTarget: def.revenueTarget || 15000000,
         revenueTarget: def.revenueTarget || 15000000,
         bookingUnitsTarget: def.bookingUnitsTarget || 4,
         siteVisitsTarget: def.siteVisitsTarget || 15,
@@ -158,40 +155,9 @@ export function EmployeeTargetsPage({
     return initialMap;
   });
 
-  // Automatically cleanse any historical targets stored for Account personnel
-  React.useEffect(() => {
-    try {
-      const saved = getStoredEmployeeTargets();
-      let changed = false;
-      const cleaned = { ...saved };
-      ['emp_accounts', 'emp_20', 'nandani jha', 'nandani.jha@growmore.com', 'accounts@growmore.com'].forEach(id => {
-        if (cleaned[id]) {
-          delete cleaned[id];
-          changed = true;
-        }
-      });
-      Object.keys(cleaned).forEach(k => {
-        if (k.includes('emp_accounts') || k.includes('emp_20') || k.includes('nandani jha')) {
-          delete cleaned[k];
-          changed = true;
-        }
-      });
-      if (changed) {
-        saveStoredEmployeeTargets(cleaned);
-        setTargetsMap(cleaned);
-      }
-    } catch (e) {}
-  }, []);
-
   React.useEffect(() => {
     return subscribeToEmployeeTargets((updated) => {
-      const cleaned = { ...updated };
-      Object.keys(cleaned).forEach(k => {
-        if (k.includes('emp_accounts') || k.includes('emp_20') || k.includes('nandani jha')) {
-          delete cleaned[k];
-        }
-      });
-      setTargetsMap(cleaned);
+      setTargetsMap(sanitizeEmployeeTargetsMap(updated));
     });
   }, []);
 
@@ -217,7 +183,14 @@ export function EmployeeTargetsPage({
   const isAdminSandeep = currentUser?.role === 'Super Admin' ||
     currentUser?.role === 'Director' ||
     currentUser?.id === 'emp_1' ||
+    currentUser?.id === 'emp_2' ||
     (currentUser?.name || '').toLowerCase().includes('sandeep sharma');
+
+  const isBranchHeadViewer = !isAdminSandeep && (
+    isActualBranchHead(currentUser) ||
+    String(currentUser?.role || '').toLowerCase() === 'branch head' ||
+    String(currentUser?.designation || '').toLowerCase().includes('branch head')
+  );
 
   const activePeriodTitle = useMemo(() => {
     const mObj = CALENDAR_MONTHS.find(m => m.id === selectedMonthId);
@@ -290,7 +263,7 @@ export function EmployeeTargetsPage({
 
   const handleSaveStaffTarget = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingStaff) return;
+    if (!isAdminSandeep || !editingStaff) return;
 
     const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
     const currentPeriod = `${defaultYear}-${defaultMonthId}`;
@@ -365,6 +338,7 @@ export function EmployeeTargetsPage({
   };
 
   const handleRemoveStaffTarget = (staff: Staff) => {
+    if (!isAdminSandeep) return;
     const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
     const currentPeriod = `${defaultYear}-${defaultMonthId}`;
     const updatedStaffMember: Staff = {
@@ -392,6 +366,7 @@ export function EmployeeTargetsPage({
   const fullStaffList = useMemo(() => liveStaff, [liveStaff]);
 
   const handleApplyBaselineAll = () => {
+    if (!isAdminSandeep) return;
     if (!window.confirm(`Apply baseline target (₹1.50 Cr Sales, 4 Units, 15 Site Visits, 40 Calls/Day) to all sales employees for ${activePeriodTitle}?`)) return;
 
     const selectedPeriod = `${selectedYear}-${selectedMonthId}`;
@@ -486,17 +461,21 @@ export function EmployeeTargetsPage({
     };
 
     leads.forEach(l => {
-      const assignedName = ((l as any).bookedBySales || l.assignedTo || l.siteVisitConductedByName || '').toLowerCase();
-      const matchStaff = fullStaffList.find(s => s.name.toLowerCase() === assignedName || s.id === l.assignedStaffId);
+      const matchedMembers = fullStaffList.filter(s => doesLeadBookingMatchStaff(l, s));
+      const fallbackVisitStaff =
+        l.siteVisitConductedByName
+          ? fullStaffList.find(s => s.name.toLowerCase() === String(l.siteVisitConductedByName).trim().toLowerCase())
+          : undefined;
+      const targetStaff = matchedMembers[0] || fallbackVisitStaff;
 
-      if (matchStaff) {
-        const staffId = matchStaff.id;
+      if (targetStaff) {
+        const staffId = targetStaff.id;
         const p = perf[staffId] || { revenue: 0, units: 0, visits: 0, calls: 0 };
 
         if (!isCancelledBookingRecord(l) && (isLeadBookingConfirmed(l) || isBookingConfirmed(l))) {
           const bookingDate =
-            l.bookedAt ||
             (l as any).bookingSubmittedAt ||
+            l.bookedAt ||
             l.bookingApprovalRequestedAt ||
             l.createdDate ||
             l.createdAt;
@@ -566,52 +545,72 @@ export function EmployeeTargetsPage({
       });
   }, [fullStaffList, searchTerm, branchFilter, roleFilter, isAdminSandeep, userAssignedBranch, currentUser]);
 
-  // Total Target Aggregations for selected period (Excluding non-sales Accounts staff)
+  // Total Target Aggregations for selected period & branch scope (Excluding non-sales Accounts staff)
   const totalAggregates = useMemo(() => {
     let totalRevenue = 0;
     let totalUnits = 0;
     let totalVisits = 0;
+    let totalAchievedRevenue = 0;
 
-    const employeeStaff = fullStaffList.filter(s => s.id !== 'emp_1' && !s.name.toLowerCase().includes('sandeep sharma') && !isAccountStaff(s));
+    const scopedEmployees = isBranchHeadViewer
+      ? filteredStaff
+      : fullStaffList.filter(s => {
+          if (s.id === 'emp_1' || s.name.toLowerCase().includes('sandeep sharma') || isAccountStaff(s)) return false;
+          if (branchFilter !== 'All') {
+            const loc = (s.branch || s.location || '').toLowerCase();
+            return loc.includes(branchFilter.toLowerCase());
+          }
+          return true;
+        });
 
-    employeeStaff.forEach(s => {
+    scopedEmployees.forEach(s => {
       const t = getStaffTargetForPeriod(s.id);
       totalRevenue += t.salesTarget || t.revenueTarget || 0;
       totalUnits += t.bookingUnitsTarget || 0;
       totalVisits += t.siteVisitsTarget || 0;
+      totalAchievedRevenue += staffPerformanceMap[s.id]?.revenue || 0;
     });
 
     return {
       totalRevenue,
       totalUnits,
       totalVisits,
-      totalStaff: employeeStaff.length
+      totalAchievedRevenue,
+      totalStaff: scopedEmployees.length
     };
-  }, [targetsMap, fullStaffList, selectedYear, selectedMonthId]);
+  }, [targetsMap, fullStaffList, filteredStaff, branchFilter, isBranchHeadViewer, selectedYear, selectedMonthId, staffPerformanceMap]);
 
   // Compare official branch targets (scaled for Month / Q1-Q4 / Full Year) against employees' sum
   const branchComparisons = useMemo(() => {
-    const branchNames = ['Boisar', 'Virar', 'Palghar', 'Saphale'];
+    const branchNames =
+      isBranchHeadViewer && userAssignedBranch !== 'All'
+        ? [userAssignedBranch]
+        : ['Boisar', 'Virar', 'Palghar', 'Saphale'];
     const curPeriod = `${selectedYear}-${selectedMonthId}`;
     return branchNames.map(bName => {
-      const baseBranchTarget = branchTargetsMap[bName] || DEFAULT_BRANCH_TARGETS[bName] || { svTarget: 50, bookingTarget: 10, salesTarget: 45000000, revenueTarget: 13500000 };
-      const scaledBranchTarget = scaleBranchTargetForPeriod(baseBranchTarget, curPeriod);
       const empSum = calculateBranchEmployeeTargetSum(bName, fullStaffList, targetsMap, curPeriod);
+      const baseBranchTarget = branchTargetsMap[bName] || DEFAULT_BRANCH_TARGETS[bName] || {
+        svTarget: empSum.totalSiteVisitsTarget || 50,
+        bookingTarget: empSum.totalBookingUnitsTarget || 10,
+        salesTarget: empSum.totalSalesTarget || 45000000,
+        revenueTarget: empSum.totalRevenueTarget || 13500000,
+      };
+      const scaledBranchTarget = scaleBranchTargetForPeriod(baseBranchTarget, curPeriod);
       return getBranchTargetComparison(bName, scaledBranchTarget, empSum);
     });
-  }, [branchTargetsMap, fullStaffList, targetsMap, selectedYear, selectedMonthId]);
+  }, [branchTargetsMap, fullStaffList, targetsMap, selectedYear, selectedMonthId, isBranchHeadViewer, userAssignedBranch]);
 
   const formatRupees = (amt: number) => {
     return formatINRCompact(amt);
   };
 
-  if (!isAdminSandeep) {
+  if (!isAdminSandeep && !isBranchHeadViewer) {
     return (
       <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans my-8">
         <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
-        <h3 className="text-base font-black text-slate-900">Access Restricted to Admin Sandeep Sharma</h3>
+        <h3 className="text-base font-black text-slate-900">Access Restricted</h3>
         <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
-          The Staff & Employee Target Assignment portal is strictly reserved for Admin Sandeep Sharma. Please log in as Sandeep Sharma Admin to assign and manage targets for employees.
+          The Staff &amp; Employee Target Assignment portal is restricted to Admin and Branch Heads (own branch view).
         </p>
       </div>
     );
@@ -647,13 +646,15 @@ export function EmployeeTargetsPage({
                 ))}
               </select>
             </div>
-            <button
-              onClick={handleApplyBaselineAll}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-              <span>Apply Baseline ({activePeriodTitle})</span>
-            </button>
+            {isAdminSandeep && (
+              <button
+                onClick={handleApplyBaselineAll}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                <span>Apply Baseline ({activePeriodTitle})</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -717,7 +718,9 @@ export function EmployeeTargetsPage({
           <div>
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Allocated Revenue Target</span>
             <p className="text-xl font-black text-slate-900 font-mono mt-0.5">{formatRupees(totalAggregates.totalRevenue)}</p>
-            <span className="text-[11px] text-indigo-600 font-semibold block mt-0.5">{totalAggregates.totalStaff} Employees</span>
+            <span className="text-[11px] text-indigo-600 font-semibold block mt-0.5">
+              {totalAggregates.totalStaff} Employees · {formatRupees(totalAggregates.totalAchievedRevenue)} Achieved
+            </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
             <Target className="w-5 h-5" />
@@ -822,17 +825,19 @@ export function EmployeeTargetsPage({
               />
             </div>
 
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="All">All Locations</option>
-              <option value="Palghar">Palghar (HO)</option>
-              <option value="Boisar">Boisar</option>
-              <option value="Virar">Virar</option>
-              <option value="Saphale">Saphale</option>
-            </select>
+            {isAdminSandeep && (
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="All">All Locations</option>
+                <option value="Palghar">Palghar (HO)</option>
+                <option value="Boisar">Boisar</option>
+                <option value="Virar">Virar</option>
+                <option value="Saphale">Saphale</option>
+              </select>
+            )}
 
             <select
               value={roleFilter}
@@ -940,25 +945,31 @@ export function EmployeeTargetsPage({
                     </td>
 
                     <td className="px-4 py-3.5 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          onClick={() => openEditModal(staff)}
-                          className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white font-bold text-xs border border-indigo-200 transition-all cursor-pointer flex items-center gap-1"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Set Target</span>
-                        </button>
-                        {!isAccountStaff(staff) && (target.salesTarget > 0 || target.bookingUnitsTarget > 0 || target.siteVisitsTarget > 0) && (
+                      {isAdminSandeep ? (
+                        <div className="flex items-center justify-center gap-1.5">
                           <button
-                            type="button"
-                            onClick={() => handleRemoveStaffTarget(staff)}
-                            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition-all cursor-pointer"
-                            title={`Remove target for ${staff.name}`}
+                            onClick={() => openEditModal(staff)}
+                            className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white font-bold text-xs border border-indigo-200 transition-all cursor-pointer flex items-center gap-1"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Set Target</span>
                           </button>
-                        )}
-                      </div>
+                          {!isAccountStaff(staff) && (target.salesTarget > 0 || target.bookingUnitsTarget > 0 || target.siteVisitsTarget > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStaffTarget(staff)}
+                              className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition-all cursor-pointer"
+                              title={`Remove target for ${staff.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">
+                          View Only
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );

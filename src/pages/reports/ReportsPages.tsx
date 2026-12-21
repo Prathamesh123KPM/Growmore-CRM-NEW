@@ -29,6 +29,7 @@ import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly
 import { getBookingTimelineSummary } from '../../utils/bookingDatesUtils';
 import { extractBookingTokenAmount, formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
 import { extractAllInclusiveValueDisplay, resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
+import { doesLeadBookingMatchStaff, resolveStaffCanonicalBranch } from '../../utils/targetAuditUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
@@ -1773,6 +1774,14 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   // Auto-sync if user changes or impersonation switches
   React.useEffect(() => {
@@ -2612,6 +2621,14 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && selectedBranchFilter !== userBranch) {
@@ -3149,6 +3166,14 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && selectedBranchFilter !== userBranch) {
@@ -3971,6 +3996,14 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
   const [selectedBranchFilter, setSelectedBranchFilter] = React.useState(initialBranch);
   const [selectedStaffFilter, setSelectedStaffFilter] = React.useState('All');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   const realLeads = React.useMemo(() => getRealCrmLeads(), []);
   const staffList = React.useMemo(() => {
@@ -5065,6 +5098,14 @@ export function CallActivityReportPage({ currentUser }: { currentUser?: Staff })
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && selectedBranchFilter !== userBranch) {
@@ -6031,6 +6072,14 @@ export function FollowupReportPage({ currentUser }: { currentUser?: Staff } = {}
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && branchFilter !== userBranch) {
@@ -6594,6 +6643,14 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   // Dynamic Pipeline Stages from Settings > Pipeline Stages
   const [pipelineStages, setPipelineStages] = React.useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
@@ -7380,6 +7437,14 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   // Dynamic Pipeline Stages from Settings > Pipeline Stages
   const [pipelineStages, setPipelineStages] = React.useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
@@ -8358,6 +8423,14 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const [invoiceDateFilter, setInvoiceDateFilter] = React.useState<string>('');
   const [invoiceProjectFilter, setInvoiceProjectFilter] = React.useState<string>('All');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
   const [employeeTargetsMap, setEmployeeTargetsMap] = React.useState<Record<string, any>>(() => getStoredEmployeeTargets());
 
   React.useEffect(() => {
@@ -8611,7 +8684,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       avatar: '',
       joiningDate: '',
     };
-    const resolvedTarget = resolveEmployeeTarget(syntheticStaff, employeeTargetsMap);
+    const now = new Date();
+    const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const resolvedTarget = resolveEmployeeTarget(syntheticStaff, employeeTargetsMap, curMonthKey);
     return computeSelectedEmployeeAccountantOverview({
       bookings: filteredAnalysisEntries.map(e => e.lead),
       employeeSelection: selectedEmployeeFilter,
@@ -9889,6 +9964,14 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
   const [customEndTime, setCustomEndTime] = React.useState('23:59:59');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    const unsub = subscribeToEmployeeTargets((next) => {
+      setRevenueEmpTargetsMap(next);
+    });
+    return () => unsub();
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && selectedBranchFilter !== userBranch) {
@@ -9976,12 +10059,12 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
 
   // Dynamically calculate revenue breakdown per project and staff based on real CRM leads and active date filter
   const staffRevenueBreakdown = React.useMemo(() => {
+    const now = new Date();
+    const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     return filteredStaffList.map(st => {
       const staffBookedLeads = realLeads.filter(l => {
-        const assigned = (l.assignedTo || '').toLowerCase();
-        const sName = st.name.toLowerCase();
-        const isAssigned = assigned.includes(sName) || sName.includes(assigned) || l.assignedStaffId === st.id;
-        const isBooked = isBookingConfirmed(l);
+        const isAssigned = doesLeadBookingMatchStaff(l, st);
+        const isBooked = isBookingConfirmed(l) && !isCancelledBookingRecord(l);
         if (!isAssigned || !isBooked || !matchesRevenueLeadFilters(l)) return false;
 
         const bookingDate = l.bookedAt || l.createdDate || l.createdAt;
@@ -9992,8 +10075,8 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         return acc + resolveOfficialAgreementValue(l);
       }, 0);
 
-      const resolvedTarget = resolveEmployeeTarget(st, getStoredEmployeeTargets());
-      const targetSales = resolvedTarget.salesTarget || st.salesTarget || 0;
+      const resolvedTarget = resolveEmployeeTarget(st, revenueEmpTargetsMap, curMonthKey);
+      const targetSales = resolvedTarget.salesTarget || 0;
       const collectedAmount = staffBookedLeads.reduce((acc, l) => {
         return acc + (getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || l.bookingTokenAmount || (l as any).tokenAmount || 0));
       }, 0);
@@ -10004,7 +10087,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         id: st.id,
         name: st.name,
         role: st.designation || st.role,
-        branch: st.location || 'Head Office',
+        branch: resolveStaffCanonicalBranch(st),
         targetSales,
         achievedSales,
         collectedAmount,
@@ -10013,7 +10096,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
         rate: achievedSales > 0 ? ((collectedAmount / achievedSales) * 100).toFixed(1) + '%' : '0%'
       };
     });
-  }, [filteredStaffList, realLeads, matchesRevenueLeadFilters, dateFilterOption, customStartDate, customEndDate]);
+  }, [filteredStaffList, realLeads, matchesRevenueLeadFilters, dateFilterOption, customStartDate, customEndDate, revenueEmpTargetsMap]);
 
   const totals = React.useMemo(() => {
     const totalAchieved = staffRevenueBreakdown.reduce((acc, curr) => acc + curr.achievedSales, 0);
@@ -10028,7 +10111,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
     const projMap: Record<string, { count: number; value: number; collected: number }> = {};
     const liveStaff = getStoredStaffList();
     const bookedLeads = realLeads.filter(l => {
-      const isBooked = isBookingConfirmed(l);
+      const isBooked = isBookingConfirmed(l) && !isCancelledBookingRecord(l);
       if (!isBooked || !matchesRevenueLeadFilters(l)) return false;
 
       if (selectedStaffFilter !== 'All') {
