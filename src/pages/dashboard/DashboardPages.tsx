@@ -57,6 +57,9 @@ import {
   isTrackedBookingRecord,
   getBrokerageReceivedYesNo,
   applyBrokerageReceivedUpdate,
+  applyBookingInvoiceUpdate,
+  filterBookingInvoiceRecords,
+  getInvoiceProjectName,
   isAccountantUser
 } from '../../utils/accountantBookingUtils';
 
@@ -4305,9 +4308,15 @@ export function AccountsDashboardPage({
   onUpdateLead?: (updatedLead: Lead) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [invoiceNumberFilter, setInvoiceNumberFilter] = useState('');
+  const [invoiceDateFilter, setInvoiceDateFilter] = useState('');
+  const [projectFilter, setProjectFilter] = useState('All');
   const [branchFilter, setBranchFilter] = useState('All');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'All' | 'Active' | 'Cancelled'>('All');
   const [selectedBookingDetails, setSelectedBookingDetails] = useState<Lead | null>(null);
+  const [invoiceNumberInput, setInvoiceNumberInput] = useState('');
+  const [invoiceDateInput, setInvoiceDateInput] = useState('');
+  const [invoiceFormError, setInvoiceFormError] = useState<string | null>(null);
   const [brokerageToast, setBrokerageToast] = useState<string | null>(null);
 
   // Include both active and cancelled bookings for complete financial & audit tracking
@@ -4389,32 +4398,71 @@ export function AccountsDashboardPage({
     });
   }, [activeBookedUnits]);
 
+  const projectFilterOptions = useMemo(() => {
+    const names = new Set<string>(getStoredMasterProjects());
+    bookedUnits.forEach(u => {
+      const proj = getInvoiceProjectName(u);
+      if (proj) names.add(proj);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [bookedUnits]);
+
   const filteredBookedUnits = useMemo(() => {
-    return bookedUnits.filter(u => {
+    const statusAndBranchFiltered = bookedUnits.filter(u => {
       const isCancelled = isCancelledBookingRecord(u);
       if (bookingStatusFilter === 'Active' && isCancelled) return false;
       if (bookingStatusFilter === 'Cancelled' && !isCancelled) return false;
-
-      const q = searchQuery.toLowerCase().trim();
-      const name = (u.bookingCustomerName || u.name || '').toLowerCase();
-      const proj = (u.bookingProjectName || u.projectInterested || '').toLowerCase();
-      const unitNo = (u.bookingUnitNo || u.unitNumber || '').toLowerCase();
-      const staffName = (u.assignedTo || u.siteVisitConductedByName || '').toLowerCase();
-      const reason = (u.cancellationReason || '').toLowerCase();
-
-      const matchesSearch =
-        !q ||
-        name.includes(q) ||
-        proj.includes(q) ||
-        unitNo.includes(q) ||
-        staffName.includes(q) ||
-        reason.includes(q) ||
-        String(u.id || '').toLowerCase().includes(q);
-      const matchesBranch = branchFilter === 'All' || (u.projectInterested || u.branch || u.city || '').toLowerCase().includes(branchFilter.toLowerCase());
-
-      return matchesSearch && matchesBranch;
+      return branchFilter === 'All' || (u.projectInterested || u.branch || u.city || '').toLowerCase().includes(branchFilter.toLowerCase());
     });
-  }, [bookedUnits, bookingStatusFilter, searchQuery, branchFilter]);
+
+    return filterBookingInvoiceRecords(statusAndBranchFiltered, {
+      query: searchQuery,
+      invoiceNumber: invoiceNumberFilter,
+      invoiceDate: invoiceDateFilter,
+      projectName: projectFilter
+    });
+  }, [bookedUnits, bookingStatusFilter, branchFilter, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
+
+  const hasInvoiceOrLedgerFilters = Boolean(
+    searchQuery.trim() ||
+    invoiceNumberFilter.trim() ||
+    invoiceDateFilter.trim() ||
+    projectFilter !== 'All' ||
+    branchFilter !== 'All' ||
+    bookingStatusFilter !== 'All'
+  );
+
+  const openBookingModal = (unit: Lead) => {
+    setSelectedBookingDetails(unit);
+    setInvoiceNumberInput(unit.invoiceNumber || '');
+    setInvoiceDateInput(unit.invoiceDate || '');
+    setInvoiceFormError(null);
+  };
+
+  const handleSaveInvoiceRecord = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBookingDetails || !onUpdateLead) return;
+    const res = applyBookingInvoiceUpdate(
+      selectedBookingDetails,
+      invoiceNumberInput,
+      invoiceDateInput,
+      leads,
+      currentUser
+    );
+    if (res.error || !res.lead) {
+      setInvoiceFormError(res.error || 'Unable to save invoice record.');
+      return;
+    }
+    onUpdateLead(res.lead);
+    setSelectedBookingDetails(res.lead);
+    setInvoiceNumberInput(res.lead.invoiceNumber || '');
+    setInvoiceDateInput(res.lead.invoiceDate || '');
+    setInvoiceFormError(null);
+    setBrokerageToast(
+      `Invoice #${res.lead.invoiceNumber} (${res.lead.invoiceDate}) saved for ${res.lead.bookingCustomerName || res.lead.name} — ${getInvoiceProjectName(res.lead) || 'Project'}.`
+    );
+    setTimeout(() => setBrokerageToast(null), 4000);
+  };
 
   const handleToggleBrokerageReceived = (unit: Lead, nextVal: 'Yes' | 'No') => {
     if (isCancelledBookingRecord(unit)) return;
@@ -4637,7 +4685,7 @@ export function AccountsDashboardPage({
             </p>
           </div>
 
-          {/* Filter Pills, Search & Branch Filter */}
+          {/* Filter Pills, Search & Invoice Filters */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center bg-white border border-slate-200 rounded-xl p-0.5 text-[11px] font-bold">
               {([
@@ -4668,10 +4716,56 @@ export function AccountsDashboardPage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search customer / unit / staff..."
-                className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 bg-white"
+                placeholder="Search customer / unit / invoice #..."
+                className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 bg-white w-48"
               />
             </div>
+
+            <div className="relative">
+              <FileText className="w-3.5 h-3.5 text-indigo-500 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={invoiceNumberFilter}
+                onChange={(e) => setInvoiceNumberFilter(e.target.value)}
+                placeholder="Invoice No..."
+                aria-label="Filter by Invoice Number"
+                className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 bg-white w-36 font-mono font-semibold"
+              />
+            </div>
+
+            <div className="relative flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1">
+              <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <input
+                type="date"
+                value={invoiceDateFilter}
+                onChange={(e) => setInvoiceDateFilter(e.target.value)}
+                aria-label="Filter by Invoice Date"
+                title="Filter by Invoice Issue Date"
+                className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+              />
+              {invoiceDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => setInvoiceDateFilter('')}
+                  className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                  title="Clear invoice date filter"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              aria-label="Filter by Project Name"
+              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500 max-w-[180px]"
+            >
+              <option value="All">All Projects</option>
+              {projectFilterOptions.map(p => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
 
             <select
               value={branchFilter}
@@ -4684,6 +4778,23 @@ export function AccountsDashboardPage({
               <option value="Virar">Virar</option>
               <option value="Saphale">Saphale</option>
             </select>
+
+            {hasInvoiceOrLedgerFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setInvoiceNumberFilter('');
+                  setInvoiceDateFilter('');
+                  setProjectFilter('All');
+                  setBranchFilter('All');
+                  setBookingStatusFilter('All');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"
+              >
+                <X className="w-3 h-3" /> Clear
+              </button>
+            )}
           </div>
         </div>
 
@@ -4693,6 +4804,7 @@ export function AccountsDashboardPage({
               <tr>
                 <th className="px-4 py-3">Customer / Buyer</th>
                 <th className="px-4 py-3">Project & Unit No</th>
+                <th className="px-4 py-3">Invoice No & Date</th>
                 <th className="px-4 py-3">Closing Staff Member</th>
                 <th className="px-4 py-3 text-right">Agreement Value</th>
                 <th className="px-4 py-3 text-right">Token Paid</th>
@@ -4704,7 +4816,7 @@ export function AccountsDashboardPage({
             <tbody className="divide-y divide-slate-100">
               {filteredBookedUnits.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 font-medium">
+                  <td colSpan={9} className="px-4 py-10 text-center text-xs text-slate-500 font-medium">
                     {bookingStatusFilter === 'Cancelled'
                       ? 'No cancelled booking records match your current filters.'
                       : 'No booking records match your current filters.'}
@@ -4730,6 +4842,30 @@ export function AccountsDashboardPage({
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-700">{unit.bookingProjectName || unit.projectInterested || 'Growmore Township'}</p>
                         <p className="text-[10px] font-bold text-[#00AFD1]">Unit {unit.bookingUnitNo || unit.unitNumber || '—'}</p>
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {unit.invoiceNumber ? (
+                          <div>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold text-[10.5px]">
+                              <FileText className="w-3 h-3 text-indigo-600 shrink-0" />
+                              {unit.invoiceNumber}
+                            </span>
+                            <p className="text-[10px] text-slate-500 font-mono mt-0.5">
+                              {unit.invoiceDate ? formatDateOnly(unit.invoiceDate) : 'No issue date'}
+                            </p>
+                          </div>
+                        ) : isCancelled ? (
+                          <span className="text-[10px] text-slate-400 font-medium">—</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openBookingModal(unit)}
+                            className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer transition-colors"
+                          >
+                            + Add Invoice
+                          </button>
+                        )}
                       </td>
 
                       <td className="px-4 py-3">
@@ -4801,14 +4937,14 @@ export function AccountsDashboardPage({
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setSelectedBookingDetails(unit)}
+                            onClick={() => openBookingModal(unit)}
                             className={`px-2.5 py-1 rounded-lg font-bold text-[10px] border transition-colors cursor-pointer ${
                               isCancelled
                                 ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
                                 : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
                             }`}
                           >
-                            {isCancelled ? 'View Cancelled Details' : 'View Details'}
+                            {isCancelled ? 'View Cancelled Details' : 'Invoice & Details'}
                           </button>
                         </div>
                       </td>
@@ -4902,6 +5038,94 @@ export function AccountsDashboardPage({
                   </div>
                 </div>
 
+                {/* Invoice Record Card (Linked to Booking & Project) */}
+                <div className="bg-indigo-50/50 border border-indigo-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-indigo-800 tracking-wider flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                        Invoice Record (Linked to Booking &amp; Project)
+                      </span>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Booking: <strong className="font-mono">{formatLeadId(bk)}</strong> ({bk.bookingCustomerName || bk.name}) · Project: <strong>{getInvoiceProjectName(bk) || 'Growmore Project'}</strong>
+                      </p>
+                    </div>
+                    {bk.invoiceNumber && (
+                      <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-800 font-mono font-black text-[11px]">
+                        #{bk.invoiceNumber}
+                      </span>
+                    )}
+                  </div>
+
+                  {isCancelled ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white/80 rounded-xl p-3 border border-indigo-100">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Invoice Number (View-Only)</span>
+                        <span className="font-mono font-bold text-slate-800">{bk.invoiceNumber || 'Not Issued'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Invoice Date (View-Only)</span>
+                        <span className="font-mono font-bold text-slate-800">{bk.invoiceDate ? formatDateOnly(bk.invoiceDate) : '—'}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSaveInvoiceRecord} className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">
+                            Unique Invoice Number *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. INV/2026/001"
+                            value={invoiceNumberInput}
+                            onChange={(e) => {
+                              setInvoiceNumberInput(e.target.value);
+                              setInvoiceFormError(null);
+                            }}
+                            className="w-full bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">
+                            Invoice Issue Date *
+                          </label>
+                          <input
+                            type="date"
+                            required
+                            value={invoiceDateInput}
+                            onChange={(e) => {
+                              setInvoiceDateInput(e.target.value);
+                              setInvoiceFormError(null);
+                            }}
+                            className="w-full bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      {invoiceFormError && (
+                        <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+                          {invoiceFormError}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[10px] text-slate-500 font-medium">
+                          Saved permanently with booking {formatLeadId(bk)} and {getInvoiceProjectName(bk) || 'project'}.
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={!onUpdateLead}
+                          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black cursor-pointer transition-colors shrink-0"
+                        >
+                          Save Invoice Record
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
                 {/* Brokerage Received Status Section */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -4920,7 +5144,7 @@ export function AccountsDashboardPage({
                     )}
                     {!isCancelled && isAccountant && (
                       <p className="text-[10px] text-slate-500 mt-0.5">
-                        Accountant permissions: only Brokerage Received (Yes/No) can be edited here.
+                        Accountant permissions: Brokerage Received (Yes/No) and Invoice Number / Date can be updated here.
                       </p>
                     )}
                   </div>

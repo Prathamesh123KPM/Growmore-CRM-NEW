@@ -15,7 +15,12 @@ import {
   isAccountantUser,
   isCancelledBookingRecord,
   getBrokerageReceivedYesNo,
-  applyBrokerageReceivedUpdate
+  applyBrokerageReceivedUpdate,
+  findDuplicateInvoiceBooking,
+  filterBookingInvoiceRecords,
+  getInvoiceProjectName,
+  normalizeInvoiceDateValue,
+  normalizeInvoiceNumber
 } from '../utils/accountantBookingUtils';
 
 interface BookingDetailsViewProps {
@@ -41,6 +46,8 @@ export default function BookingDetailsView({
 
   // Filters State
   const [searchTerm, setSearchTerm] = useState('');
+  const [invoiceNumberFilter, setInvoiceNumberFilter] = useState('');
+  const [invoiceDateFilter, setInvoiceDateFilter] = useState('');
   const [conductedFilter, setConductedFilter] = useState<'All' | 'Conducted' | 'Pending'>('All');
   const [projectFilter, setProjectFilter] = useState('All');
   const [staffFilter, setStaffFilter] = useState('All');
@@ -76,6 +83,8 @@ export default function BookingDetailsView({
   }, []);
 
   const isAnyFilterActive = searchTerm.trim() !== '' ||
+    invoiceNumberFilter.trim() !== '' ||
+    invoiceDateFilter.trim() !== '' ||
     conductedFilter !== 'All' ||
     projectFilter !== 'All' ||
     staffFilter !== 'All' ||
@@ -85,6 +94,8 @@ export default function BookingDetailsView({
 
   const handleClearFilters = () => {
     setSearchTerm('');
+    setInvoiceNumberFilter('');
+    setInvoiceDateFilter('');
     setConductedFilter('All');
     setProjectFilter('All');
     setStaffFilter('All');
@@ -114,6 +125,9 @@ export default function BookingDetailsView({
   const [updateBrokerageAmount, setUpdateBrokerageAmount] = useState('');
   const [updateBrokerageReceivedAmount, setUpdateBrokerageReceivedAmount] = useState('');
   const [updateBrokerageReceivedDate, setUpdateBrokerageReceivedDate] = useState('');
+  const [updateInvoiceNumber, setUpdateInvoiceNumber] = useState('');
+  const [updateInvoiceDate, setUpdateInvoiceDate] = useState('');
+  const [invoiceSaveError, setInvoiceSaveError] = useState<string | null>(null);
   const [updateCPName, setUpdateCPName] = useState('');
   const [updateNotes, setUpdateNotes] = useState('');
   // Cancel Booking Modal State
@@ -191,6 +205,9 @@ export default function BookingDetailsView({
     setUpdateBrokerageAmount(lead.brokerageAmount || '');
     setUpdateBrokerageReceivedAmount(lead.brokerageReceivedAmount || '');
     setUpdateBrokerageReceivedDate(lead.brokerageReceivedDate || '');
+    setUpdateInvoiceNumber(lead.invoiceNumber || '');
+    setUpdateInvoiceDate(lead.invoiceDate || '');
+    setInvoiceSaveError(null);
     setUpdateCPName(lead.channelPartnerName || '');
     setUpdateNotes('');
   };
@@ -204,15 +221,57 @@ export default function BookingDetailsView({
       return;
     }
 
+    const cleanInvNo = normalizeInvoiceNumber(updateInvoiceNumber);
+    const cleanInvDate = normalizeInvoiceDateValue(updateInvoiceDate);
+    if (cleanInvNo) {
+      const dup = findDuplicateInvoiceBooking(leads, cleanInvNo, editingLead.id);
+      if (dup) {
+        setInvoiceSaveError(
+          `Invoice number "${cleanInvNo}" is already assigned to ${dup.bookingCustomerName || dup.name} (${getInvoiceProjectName(dup) || 'Unknown Project'}). Invoice numbers must be unique.`
+        );
+        return;
+      }
+    }
+
     if (isAccountant) {
-      const updatedForAccountant = applyBrokerageReceivedUpdate(editingLead, updateBrokerageReceivedYesNo, currentUser);
+      const currentBrokerage = getBrokerageReceivedYesNo(editingLead);
+      let updatedForAccountant: Lead =
+        updateBrokerageReceivedYesNo !== currentBrokerage
+          ? applyBrokerageReceivedUpdate(editingLead, updateBrokerageReceivedYesNo, currentUser)
+          : { ...editingLead };
+
+      if (cleanInvNo !== normalizeInvoiceNumber(editingLead.invoiceNumber) || cleanInvDate !== normalizeInvoiceDateValue(editingLead.invoiceDate)) {
+        const nowStr = formatDate(new Date());
+        updatedForAccountant = {
+          ...updatedForAccountant,
+          invoiceNumber: cleanInvNo,
+          invoiceDate: cleanInvDate,
+          bookingProjectName: updatedForAccountant.bookingProjectName || getInvoiceProjectName(updatedForAccountant) || updatedForAccountant.projectInterested,
+          brokerageStatus:
+            cleanInvNo && (!updatedForAccountant.brokerageStatus || updatedForAccountant.brokerageStatus === 'Pending')
+              ? 'Invoice Raised'
+              : updatedForAccountant.brokerageStatus,
+          changeLogs: [
+            {
+              id: `log_invoice_${Date.now()}`,
+              timestamp: nowStr,
+              user: currentUser.name,
+              role: currentUser.role,
+              action: 'Invoice Record Updated',
+              details: `Invoice #${cleanInvNo || 'Cleared'} (${cleanInvDate || 'No date'}) linked to ${getInvoiceProjectName(updatedForAccountant) || 'Project'} by ${currentUser.name}.`
+            },
+            ...(updatedForAccountant.changeLogs || [])
+          ]
+        };
+      }
+
       onUpdateLead(updatedForAccountant);
       setEditingLead(null);
       return;
     }
 
     const nowStr = formatDate(new Date());
-    const logDetails = `Booking Milestone Updated. Loan: ${updateLoanStatus}${updateBankName ? ` (${updateBankName})` : ''}, Agreement: ${updateAgreementStatus}${updateAgreementNumber ? ` (Reg #${updateAgreementNumber})` : ''}, Brokerage: ${updateBrokerageStatus}${updateBrokerageReceivedAmount ? ` (₹${updateBrokerageReceivedAmount} received)` : ''}`;
+    const logDetails = `Booking Milestone Updated. Loan: ${updateLoanStatus}${updateBankName ? ` (${updateBankName})` : ''}, Agreement: ${updateAgreementStatus}${updateAgreementNumber ? ` (Reg #${updateAgreementNumber})` : ''}, Brokerage: ${updateBrokerageStatus}${cleanInvNo ? ` (Inv #${cleanInvNo}${cleanInvDate ? ` on ${cleanInvDate}` : ''})` : ''}${updateBrokerageReceivedAmount ? ` (₹${updateBrokerageReceivedAmount} received)` : ''}`;
 
     const updated: Lead = {
       ...editingLead,
@@ -228,6 +287,9 @@ export default function BookingDetailsView({
       brokerageAmount: updateBrokerageAmount.trim(),
       brokerageReceivedAmount: updateBrokerageReceivedAmount.trim(),
       brokerageReceivedDate: updateBrokerageReceivedDate.trim(),
+      invoiceNumber: cleanInvNo,
+      invoiceDate: cleanInvDate,
+      bookingProjectName: editingLead.bookingProjectName || getInvoiceProjectName(editingLead) || editingLead.projectInterested,
       channelPartnerName: updateCPName.trim() || editingLead.channelPartnerName,
       changeLogs: [{
         id: `log_milestone_${Date.now()}`,
@@ -255,7 +317,8 @@ export default function BookingDetailsView({
         String(lead.buildingName || '').toLowerCase().includes(search) ||
         String(lead.projectInterested || '').toLowerCase().includes(search) ||
         String(lead.channelPartnerName || '').toLowerCase().includes(search) ||
-        String(lead.bankName || '').toLowerCase().includes(search);
+        String(lead.bankName || '').toLowerCase().includes(search) ||
+        String(lead.invoiceNumber || '').toLowerCase().includes(search);
 
       // Project Match
       const matchesProject = projectFilter === 'All' || lead.projectInterested === projectFilter;
@@ -343,6 +406,13 @@ export default function BookingDetailsView({
     });
   }, [bookedLeads, searchTerm, conductedFilter, projectFilter, staffFilter, sourceFilter, stepFilter, dateFilter, customYear, customStartDate, customEndDate, allStaff]);
 
+  const filteredBookingsWithInvoice = useMemo(() => {
+    return filterBookingInvoiceRecords(filteredBookings, {
+      invoiceNumber: invoiceNumberFilter,
+      invoiceDate: invoiceDateFilter
+    });
+  }, [filteredBookings, invoiceNumberFilter, invoiceDateFilter]);
+
   // Overall Financial Stats Summary
   const stats = useMemo(() => {
     let totalAgreementVal = 0;
@@ -401,9 +471,10 @@ export default function BookingDetailsView({
       'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No',
       'Agreement Value', 'Booked Date', 'Loan Status', 'Bank Name', 'Loan Sanction Amount',
       'Agreement Status', 'Agreement Reg No', 'Brokerage Status',
+      'Invoice Number', 'Invoice Date',
       'Channel Partner', 'Brokerage Received Amount', 'Assigned Executive'
     ];
-    const rows = filteredBookings.map(l => [
+    const rows = filteredBookingsWithInvoice.map(l => [
       l.bookingCustomerName || l.name,
       l.phone,
       l.email || '',
@@ -421,6 +492,8 @@ export default function BookingDetailsView({
       l.agreementStatus || 'Pending',
       l.agreementNumber || 'N/A',
       l.brokerageStatus || 'Pending',
+      l.invoiceNumber || 'Not Issued',
+      l.invoiceDate || 'N/A',
       l.channelPartnerName || 'Direct',
       l.brokerageReceivedAmount ? formatINR(l.brokerageReceivedAmount) : 'N/A',
       l.assignedTo || 'Unassigned'
@@ -456,11 +529,47 @@ export default function BookingDetailsView({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5" />
             <input
               type="text"
-              placeholder="Search buyer, unit, CP, bank..."
+              placeholder="Search buyer, unit, invoice #, CP..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full text-xs rounded-2xl bg-slate-50 border border-slate-200 pl-9 pr-3 py-2 text-slate-800 font-bold focus:outline-none focus:border-emerald-500"
             />
+          </div>
+
+          {/* Invoice Number Filter */}
+          <div className="relative w-full sm:w-40">
+            <BookOpen className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-500 w-3.5 h-3.5" />
+            <input
+              type="text"
+              placeholder="Invoice No..."
+              aria-label="Filter by Invoice Number"
+              value={invoiceNumberFilter}
+              onChange={(e) => setInvoiceNumberFilter(e.target.value)}
+              className="w-full text-xs rounded-2xl bg-slate-50 border border-slate-200 pl-9 pr-3 py-2 text-slate-800 font-mono font-bold focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          {/* Invoice Issue Date Filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-2xl px-2.5 py-1.5 w-full sm:w-auto">
+            <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="text-[10px] font-bold text-slate-500 uppercase whitespace-nowrap">Inv Date:</span>
+            <input
+              type="date"
+              aria-label="Filter by Invoice Date"
+              value={invoiceDateFilter}
+              onChange={(e) => setInvoiceDateFilter(e.target.value)}
+              className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+            />
+            {invoiceDateFilter && (
+              <button
+                type="button"
+                onClick={() => setInvoiceDateFilter('')}
+                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                title="Clear invoice date"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
 
           {/* Conducted Filter */}
@@ -776,7 +885,7 @@ export default function BookingDetailsView({
       </div>
 
       {/* BOOKINGS LISTING (CARDS OR TABLE) */}
-      {filteredBookings.length === 0 ? (
+      {filteredBookingsWithInvoice.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center text-xs text-slate-500 font-medium">
           No bookings match your selected filters.
         </div>
@@ -784,7 +893,7 @@ export default function BookingDetailsView({
 
         /* CARD VIEW LAYOUT */
         <div className="space-y-4">
-          {filteredBookings.map((lead) => {
+          {filteredBookingsWithInvoice.map((lead) => {
             const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
             const agreementVal = valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : 'Not specified');
             const bookedDate = lead.bookedAt ? formatDate(lead.bookedAt) : lead.createdDate;
@@ -1006,6 +1115,11 @@ export default function BookingDetailsView({
                     <p className="text-[10px] text-purple-700 font-bold">
                       Received: {lead.brokerageReceivedAmount ? `₹${lead.brokerageReceivedAmount}` : '₹0'}
                     </p>
+                    {lead.invoiceNumber && (
+                      <p className="text-[10px] font-mono font-bold text-indigo-700">
+                        Inv #{lead.invoiceNumber}{lead.invoiceDate ? ` (${formatDateOnly(lead.invoiceDate)})` : ''}
+                      </p>
+                    )}
                   </div>
 
                 </div>
@@ -1034,7 +1148,7 @@ export default function BookingDetailsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredBookings.map((lead, idx) => (
+                {filteredBookingsWithInvoice.map((lead, idx) => (
                   <tr key={lead.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="p-4 whitespace-nowrap">
                       <span 
@@ -1097,6 +1211,11 @@ export default function BookingDetailsView({
                         {lead.brokerageStatus || 'Pending'}
                       </span>
                       {lead.brokerageReceivedAmount && <span className="text-[10px] text-purple-700 font-bold block mt-0.5">₹{lead.brokerageReceivedAmount}</span>}
+                      {lead.invoiceNumber && (
+                        <span className="text-[10px] text-indigo-700 font-mono font-bold block mt-0.5">
+                          Inv #{lead.invoiceNumber}{lead.invoiceDate ? ` · ${formatDateOnly(lead.invoiceDate)}` : ''}
+                        </span>
+                      )}
                     </td>
                     <td className="p-4 text-right">
                       {!(isAccountant && isCancelledBookingRecord(lead)) ? (
@@ -1325,6 +1444,44 @@ export default function BookingDetailsView({
                     />
                   </div>
                 </div>
+
+                {/* Linked Invoice Number & Invoice Issue Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                  <div>
+                    <label className="block text-[10px] font-black text-indigo-700 uppercase tracking-widest mb-1">
+                      UNIQUE INVOICE NUMBER
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. INV/2026/001"
+                      value={updateInvoiceNumber}
+                      onChange={(e) => {
+                        setUpdateInvoiceNumber(e.target.value);
+                        setInvoiceSaveError(null);
+                      }}
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-mono font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-indigo-700 uppercase tracking-widest mb-1">
+                      INVOICE ISSUE DATE
+                    </label>
+                    <input
+                      type="date"
+                      value={updateInvoiceDate}
+                      onChange={(e) => {
+                        setUpdateInvoiceDate(e.target.value);
+                        setInvoiceSaveError(null);
+                      }}
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none cursor-pointer"
+                    />
+                  </div>
+                </div>
+                {invoiceSaveError && (
+                  <p className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    {invoiceSaveError}
+                  </p>
+                )}
               </div>
 
               {/* REMARKS */}

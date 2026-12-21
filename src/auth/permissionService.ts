@@ -562,9 +562,9 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
     return { allowed: true, status: 200, reason: 'Allowed', module: 'Reports' };
   }
 
-  // 6. General leads listing / access (GET /api/leads)
+  // 6. General leads listing / access (GET /api/leads) — allow Bookings/Reports roles (e.g. Accountant) to hydrate booking & invoice records
   if (cleanPath === '/api/leads' && m === 'GET') {
-    if (user && !canAccessModule(user, 'Leads')) {
+    if (user && !canAccessModule(user, 'Leads') && !canAccessModule(user, 'Bookings') && !canAccessModule(user, 'Reports')) {
       const role = getNormalizedStaffRole(user);
       return {
         allowed: false,

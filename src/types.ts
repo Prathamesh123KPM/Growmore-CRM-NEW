@@ -231,6 +231,8 @@ export interface Lead {
   brokerageAmount?: string;
   brokerageReceivedAmount?: string;
   brokerageReceivedDate?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
 
   notes: string;
   revisitCount?: number;

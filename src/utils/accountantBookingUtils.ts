@@ -91,3 +91,151 @@ export function applyBrokerageReceivedUpdate(
     ],
   };
 }
+
+export function normalizeInvoiceNumber(value?: string | null): string {
+  return String(value || '').trim().replace(/\s+/g, ' ');
+}
+
+export function normalizeInvoiceDateValue(value?: string | null): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toISOString().split('T')[0];
+}
+
+export function getInvoiceProjectName(lead: Lead | any): string {
+  return String(lead?.bookingProjectName || lead?.projectInterested || lead?.project || '').trim();
+}
+
+export function findDuplicateInvoiceBooking(
+  leads: Lead[],
+  invoiceNumber: string,
+  excludeLeadId?: string
+): Lead | null {
+  const target = normalizeInvoiceNumber(invoiceNumber).toLowerCase();
+  if (!target) return null;
+  return (
+    (leads || []).find(item => {
+      if (!item || (excludeLeadId && item.id === excludeLeadId)) return false;
+      const existing = normalizeInvoiceNumber(item.invoiceNumber).toLowerCase();
+      return Boolean(existing) && existing === target;
+    }) || null
+  );
+}
+
+export function applyBookingInvoiceUpdate(
+  lead: Lead,
+  invoiceNumber: string,
+  invoiceDate: string,
+  allLeads: Lead[] = [],
+  actor?: Staff | null
+): { lead?: Lead; error?: string } {
+  if (isCancelledBookingRecord(lead)) {
+    return { error: 'Cancelled bookings are view-only and cannot have invoice records modified.' };
+  }
+
+  const cleanInvoiceNumber = normalizeInvoiceNumber(invoiceNumber);
+  const cleanInvoiceDate = normalizeInvoiceDateValue(invoiceDate);
+
+  if (!cleanInvoiceNumber) {
+    return { error: 'Please enter a valid Invoice Number.' };
+  }
+  if (!cleanInvoiceDate) {
+    return { error: 'Please select a valid Invoice Date.' };
+  }
+
+  const duplicate = findDuplicateInvoiceBooking(allLeads, cleanInvoiceNumber, lead.id);
+  if (duplicate) {
+    const dupCustomer = duplicate.bookingCustomerName || duplicate.name || duplicate.id;
+    const dupProject = getInvoiceProjectName(duplicate) || 'Unknown Project';
+    return {
+      error: `Invoice number "${cleanInvoiceNumber}" is already assigned to ${dupCustomer} (${dupProject}). Invoice numbers must be unique.`
+    };
+  }
+
+  const projectName = getInvoiceProjectName(lead);
+  const nowStr = formatDate(new Date());
+  const nextBrokerageStatus: Lead['brokerageStatus'] =
+    !lead.brokerageStatus || lead.brokerageStatus === 'Pending'
+      ? 'Invoice Raised'
+      : lead.brokerageStatus;
+
+  return {
+    lead: {
+      ...lead,
+      invoiceNumber: cleanInvoiceNumber,
+      invoiceDate: cleanInvoiceDate,
+      bookingProjectName: lead.bookingProjectName || projectName || lead.projectInterested,
+      brokerageStatus: nextBrokerageStatus,
+      changeLogs: [
+        {
+          id: `log_invoice_${Date.now()}_${lead.id}`,
+          timestamp: nowStr,
+          user: actor?.name || 'Accountant',
+          role: actor?.role || 'Accountant',
+          action: 'Invoice Record Updated',
+          details: `Invoice #${cleanInvoiceNumber} (${cleanInvoiceDate}) linked to booking ${lead.bookingCustomerName || lead.name}${projectName ? ` · Project: ${projectName}` : ''} by ${actor?.name || 'Accountant'}.`,
+        },
+        ...(lead.changeLogs || []),
+      ],
+    },
+  };
+}
+
+export interface InvoiceRecordFilterOptions {
+  query?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
+  projectName?: string;
+}
+
+export function filterBookingInvoiceRecords(
+  records: Lead[],
+  filters: InvoiceRecordFilterOptions = {}
+): Lead[] {
+  const q = String(filters.query || '').toLowerCase().trim();
+  const invSearch = normalizeInvoiceNumber(filters.invoiceNumber).toLowerCase();
+  const targetDate = normalizeInvoiceDateValue(filters.invoiceDate);
+  const targetProject = String(filters.projectName || '').trim().toLowerCase();
+
+  return (records || []).filter(item => {
+    const invNo = normalizeInvoiceNumber(item.invoiceNumber).toLowerCase();
+    const invDate = normalizeInvoiceDateValue(item.invoiceDate);
+    const project = getInvoiceProjectName(item).toLowerCase();
+
+    if (invSearch && !invNo.includes(invSearch)) return false;
+    if (targetDate && invDate !== targetDate) return false;
+    if (targetProject && targetProject !== 'all') {
+      if (!project.includes(targetProject) && !targetProject.includes(project)) return false;
+    }
+
+    if (q) {
+      const customer = String(item.bookingCustomerName || item.name || '').toLowerCase();
+      const unitNo = String(item.bookingUnitNo || item.unitNumber || '').toLowerCase();
+      const staffName = String(item.assignedTo || item.siteVisitConductedByName || '').toLowerCase();
+      const phone = String(item.bookingCustomerPhone || item.phone || '').toLowerCase();
+      const reason = String(item.cancellationReason || '').toLowerCase();
+      const bank = String(item.bankName || '').toLowerCase();
+      const cp = String(item.channelPartnerName || '').toLowerCase();
+      const idStr = String(item.id || '').toLowerCase();
+      if (
+        !customer.includes(q) &&
+        !invNo.includes(q) &&
+        !project.includes(q) &&
+        !unitNo.includes(q) &&
+        !staffName.includes(q) &&
+        !phone.includes(q) &&
+        !reason.includes(q) &&
+        !bank.includes(q) &&
+        !cp.includes(q) &&
+        !idStr.includes(q)
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}

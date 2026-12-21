@@ -38,6 +38,13 @@ import { canAccessRevenueReports } from '../../auth/permissionService';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../../services/pipelineStagesService';
 import { PRIMARY_LEADS_KEY, saveLeadsToIdb } from '../../utils/crmStorage';
 import { syncLeadToFirebase } from '../../firebaseSync';
+import {
+  isTrackedBookingRecord,
+  isCancelledBookingRecord,
+  getBrokerageReceivedYesNo,
+  getInvoiceProjectName,
+  filterBookingInvoiceRecords
+} from '../../utils/accountantBookingUtils';
 
 export function matchesReportSource(leadSource?: string, filterSource?: string): boolean {
   if (!filterSource || filterSource === 'All') return true;
@@ -8333,6 +8340,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const [selectedProjectFilter, setSelectedProjectFilter] = React.useState<string>('All');
   const [selectedSourceFilter, setSelectedSourceFilter] = React.useState<string>('All');
   const [selectedBookingStatus, setSelectedBookingStatus] = React.useState<string>('All');
+  const [invoiceNumberSearch, setInvoiceNumberSearch] = React.useState<string>('');
+  const [invoiceDateFilter, setInvoiceDateFilter] = React.useState<string>('');
+  const [invoiceProjectFilter, setInvoiceProjectFilter] = React.useState<string>('All');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
 
   React.useEffect(() => {
@@ -8515,6 +8525,61 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const systemBookedLeads = React.useMemo(() => {
     return filteredReportBookingLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l));
   }, [filteredReportBookingLeads]);
+
+  const allInvoiceBookings = React.useMemo(() => {
+    return (realLeads || []).filter(
+      l => isTrackedBookingRecord(l) && (Boolean(l.invoiceNumber) || Boolean(l.invoiceDate))
+    );
+  }, [realLeads]);
+
+  const invoiceProjectOptions = React.useMemo(() => {
+    const set = new Set<string>(getStoredMasterProjects());
+    allInvoiceBookings.forEach(b => {
+      const p = getInvoiceProjectName(b);
+      if (p) set.add(p);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [allInvoiceBookings]);
+
+  const effectiveInvoiceProjectFilter =
+    invoiceProjectFilter !== 'All'
+      ? invoiceProjectFilter
+      : selectedProjectFilter !== 'All'
+      ? selectedProjectFilter
+      : 'All';
+
+  const filteredInvoiceRecords = React.useMemo(() => {
+    return filterBookingInvoiceRecords(allInvoiceBookings, {
+      invoiceNumber: invoiceNumberSearch,
+      invoiceDate: invoiceDateFilter,
+      projectName: effectiveInvoiceProjectFilter
+    });
+  }, [allInvoiceBookings, invoiceNumberSearch, invoiceDateFilter, effectiveInvoiceProjectFilter]);
+
+  const handleExportInvoicesCSV = () => {
+    const headers = [
+      'Invoice Number', 'Invoice Date', 'Booking ID', 'Customer Name',
+      'Project Name', 'Unit No', 'Agreement Value', 'Brokerage Received',
+      'Brokerage Status', 'Booking Status', 'Closing Staff'
+    ];
+    const rows = filteredInvoiceRecords.map(inv => {
+      const val = parseAgreementValue(inv.bookingAgreementValue || (inv as any).agreementValue || inv.bookingValue || inv.budget || 0);
+      return [
+        inv.invoiceNumber || 'Not Issued',
+        inv.invoiceDate || '—',
+        inv.id,
+        inv.bookingCustomerName || inv.name,
+        getInvoiceProjectName(inv) || 'Growmore Project',
+        inv.bookingUnitNo || inv.unitNumber || '—',
+        val > 0 ? formatINR(val) : (inv.bookingValue || '—'),
+        getBrokerageReceivedYesNo(inv),
+        inv.brokerageStatus || 'Pending',
+        isCancelledBookingRecord(inv) ? 'Cancelled' : 'Active',
+        inv.assignedTo || 'Unassigned'
+      ];
+    });
+    exportDataToCSV('accountant_invoice_records_report', headers, rows);
+  };
 
   const cancelledBookingsList = React.useMemo(() => {
     return filteredReportBookingLeads.filter(l =>
@@ -9151,6 +9216,151 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
           </div>
 
+        </div>
+
+        {/* Invoice Records & Tracking Report */}
+        <div className="border border-indigo-200 rounded-2xl overflow-hidden bg-indigo-50/20 p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-indigo-200/80 pb-3">
+            <div>
+              <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
+                🧾 ACCOUNTANT INVOICE RECORDS &amp; ISSUE DATE REPORT ({filteredInvoiceRecords.length})
+              </h4>
+              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                Track every issued Invoice Number, Invoice Issue Date, linked Booking, and Project Name.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-indigo-500 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  value={invoiceNumberSearch}
+                  onChange={(e) => setInvoiceNumberSearch(e.target.value)}
+                  placeholder="Search Invoice No..."
+                  aria-label="Report Search Invoice Number"
+                  className="pl-8 pr-3 py-1.5 bg-white border border-indigo-200 rounded-xl font-mono font-bold text-slate-800 focus:outline-none focus:border-indigo-500 w-40"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 bg-white border border-indigo-200 rounded-xl px-2 py-1">
+                <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <input
+                  type="date"
+                  value={invoiceDateFilter}
+                  onChange={(e) => setInvoiceDateFilter(e.target.value)}
+                  aria-label="Report Filter Invoice Date"
+                  className="font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+                />
+                {invoiceDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceDateFilter('')}
+                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                    title="Clear invoice date filter"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={effectiveInvoiceProjectFilter}
+                onChange={(e) => setInvoiceProjectFilter(e.target.value)}
+                aria-label="Report Filter Project Name"
+                className="bg-white border border-indigo-200 rounded-xl px-2.5 py-1.5 font-bold text-slate-800 focus:outline-none focus:border-indigo-500 max-w-[190px]"
+              >
+                <option value="All">All Projects</option>
+                {invoiceProjectOptions.map(proj => (
+                  <option key={proj} value={proj}>{proj}</option>
+                ))}
+              </select>
+
+              {(invoiceNumberSearch || invoiceDateFilter || invoiceProjectFilter !== 'All') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoiceNumberSearch('');
+                    setInvoiceDateFilter('');
+                    setInvoiceProjectFilter('All');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleExportInvoicesCSV}
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] cursor-pointer flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" /> Export Invoices CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse bg-white rounded-xl overflow-hidden border border-indigo-100 shadow-2xs">
+              <thead>
+                <tr className="bg-indigo-100/70 border-b border-indigo-200 text-[10px] uppercase font-black text-indigo-950 tracking-wider">
+                  <th className="p-3 border-r border-indigo-200/60">INVOICE NUMBER</th>
+                  <th className="p-3 border-r border-indigo-200/60">INVOICE DATE</th>
+                  <th className="p-3 border-r border-indigo-200/60">PROJECT &amp; UNIT</th>
+                  <th className="p-3 border-r border-indigo-200/60">BOOKING &amp; BUYER</th>
+                  <th className="p-3 border-r border-indigo-200/60 text-right">AGREEMENT VALUE</th>
+                  <th className="p-3 border-r border-indigo-200/60 text-center">BROKERAGE RECD</th>
+                  <th className="p-3 text-center">STATUS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-indigo-100 font-sans text-slate-800">
+                {filteredInvoiceRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-slate-400 font-semibold">
+                      No invoice records match the current Invoice Number, Invoice Date, or Project filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInvoiceRecords.map(inv => {
+                    const val = parseAgreementValue(inv.bookingAgreementValue || (inv as any).agreementValue || inv.bookingValue || inv.budget || 0);
+                    const isCancelled = isCancelledBookingRecord(inv);
+                    const brokYesNo = getBrokerageReceivedYesNo(inv);
+                    return (
+                      <tr key={inv.id} className={`transition-colors ${isCancelled ? 'bg-rose-50/30 hover:bg-rose-50/50' : 'hover:bg-indigo-50/30'}`}>
+                        <td className="p-3 border-r border-indigo-100 font-mono font-black text-indigo-800">
+                          {inv.invoiceNumber || 'Not Issued'}
+                        </td>
+                        <td className="p-3 border-r border-indigo-100 font-mono font-bold text-slate-700">
+                          {inv.invoiceDate ? formatDateOnly(inv.invoiceDate) : '—'}
+                        </td>
+                        <td className="p-3 border-r border-indigo-100">
+                          <span className="font-bold text-slate-900 block">{getInvoiceProjectName(inv) || 'Growmore Project'}</span>
+                          <span className="text-[10px] text-slate-500">Unit {inv.bookingUnitNo || inv.unitNumber || '—'}</span>
+                        </td>
+                        <td className="p-3 border-r border-indigo-100">
+                          <span className="font-bold text-slate-900 block">{inv.bookingCustomerName || inv.name}</span>
+                          <span className="text-[10px] font-mono text-slate-400">Booking ID: {inv.id}</span>
+                        </td>
+                        <td className="p-3 border-r border-indigo-100 text-right font-mono font-bold text-slate-900">
+                          {val > 0 ? formatINR(val) : (inv.bookingValue || '—')}
+                        </td>
+                        <td className="p-3 border-r border-indigo-100 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${brokYesNo === 'Yes' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                            {brokYesNo}
+                          </span>
+                        </td>
+                        <td className="p-3 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isCancelled ? 'bg-rose-100 text-rose-800' : 'bg-indigo-100 text-indigo-800'}`}>
+                            {isCancelled ? 'Cancelled (View-Only)' : (inv.brokerageStatus || 'Invoice Raised')}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Cancelled Bookings Reason Audit Table */}

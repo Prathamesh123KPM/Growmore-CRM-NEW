@@ -173,31 +173,57 @@ export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
 
 export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
   if (!lead?.id || isLeadDeleted(lead)) return false;
-  let firestoreSuccess = false;
 
-  // 1. Write to Firebase Firestore
-  try {
-    const docRef = doc(db, 'leads', lead.id);
-    await setDoc(docRef, cleanLeadForFirestore(lead));
-    firestoreSuccess = true;
-  } catch (fErr) {
-    console.warn('[Firebase Firestore] Failed to sync lead:', fErr);
-  }
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-  // 2. Dual-write to Supabase
-  if (!isSupabaseQuotaBlocked()) {
+  const firestorePromise = (async () => {
+    try {
+      const docRef = doc(db, 'leads', lead.id);
+      await setDoc(docRef, cleanLeadForFirestore(lead));
+      return true;
+    } catch (fErr) {
+      console.warn('[Firebase Firestore] Failed to sync lead:', fErr);
+      return false;
+    }
+  })();
+
+  const supabasePromise = (async () => {
+    if (isSupabaseQuotaBlocked()) return false;
     try {
       const row = leadToRow(lead);
       const { error } = await supabase.from('leads').upsert(row);
       if (!error) return true;
+      return false;
     } catch (error) {
-      if (!firestoreSuccess) {
-        reportCloudWriteError(error, 'Saving lead');
-        return false;
-      }
+      reportCloudWriteError(error, 'Saving lead');
+      return false;
     }
-  }
-  return true;
+  })();
+
+  // Dispatch authoritative local Express persistence immediately without waiting on offline cloud timeouts
+  const expressPromise = (async () => {
+    if (!isLocalHost) return false;
+    try {
+      const resp = await fetch('/api/leads/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lead: cleanForFirestore(lead) }),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  })();
+
+  const [expressOk, supabaseOk, firestoreOk] = await Promise.all([
+    expressPromise,
+    supabasePromise,
+    firestorePromise,
+  ]);
+
+  return expressOk || supabaseOk || firestoreOk;
 }
 
 export async function syncDeletedLeadTombstonesToCloud(tombstones: DeletedLeadTombstones): Promise<void> {

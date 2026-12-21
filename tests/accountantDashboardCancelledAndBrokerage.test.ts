@@ -99,4 +99,130 @@ test('Existing Accountant module permissions remain unchanged', () => {
   assert.equal(perms.canAccessModule(accountant, 'Settings'), false);
   assert.equal(perms.canAccessModule(accountant, 'AdminApprovals'), false);
   assert.equal(perms.canAccessRevenueReports(accountant).allowed, false);
+  assert.equal(perms.canAccessEndpoint(accountant, 'GET', '/api/leads').allowed, true);
+  assert.equal(perms.canAccessEndpoint(accountant, 'POST', '/api/leads/update').allowed, true);
+});
+
+test('applyBookingInvoiceUpdate saves unique invoiceNumber & invoiceDate linked to booking and project', () => {
+  const accountant: any = { id: 'emp_accounts', name: 'Nandani Jha', role: 'Accountant' };
+  const booking1: any = {
+    id: 'bk_inv_1',
+    name: 'Karan Patil',
+    bookingCustomerName: 'Karan Patil',
+    status: 'Booked',
+    projectInterested: 'GrowMore Imperial Palms',
+    bookingProjectName: 'GrowMore Imperial Palms',
+    bookingUnitNo: 'A-402',
+    brokerageStatus: 'Pending',
+    changeLogs: [],
+  };
+  const booking2: any = {
+    id: 'bk_inv_2',
+    name: 'Sneha Joshi',
+    bookingCustomerName: 'Sneha Joshi',
+    status: 'Booked',
+    projectInterested: 'Rajlaxmi Park',
+    bookingProjectName: 'Rajlaxmi Park',
+    bookingUnitNo: 'B-101',
+    brokerageStatus: 'Pending',
+    invoiceNumber: 'INV/2026/001',
+    invoiceDate: '2026-12-18',
+    changeLogs: [],
+  };
+  const cancelledBooking: any = {
+    id: 'bk_inv_cancelled',
+    name: 'Cancelled Client',
+    status: 'Booking Cancelled',
+    bookingApprovalStatus: 'Cancelled',
+    projectInterested: 'Fia Woods',
+    changeLogs: [],
+  };
+
+  // Rejects duplicate invoice number assigned to another booking
+  const dupAttempt = utils.applyBookingInvoiceUpdate(
+    booking1,
+    ' inv/2026/001 ',
+    '2026-12-21',
+    [booking1, booking2],
+    accountant
+  );
+  assert.ok(dupAttempt.error);
+  assert.equal(dupAttempt.lead, undefined);
+
+  // Rejects empty invoice number or date
+  const missingDate = utils.applyBookingInvoiceUpdate(booking1, 'INV/2026/002', '', [booking1, booking2], accountant);
+  assert.ok(missingDate.error);
+
+  // Saves valid unique invoice number and issue date
+  const saved = utils.applyBookingInvoiceUpdate(
+    booking1,
+    'INV/2026/002',
+    '2026-12-21',
+    [booking1, booking2],
+    accountant
+  );
+  assert.equal(saved.error, undefined);
+  assert.ok(saved.lead);
+  assert.equal(saved.lead.invoiceNumber, 'INV/2026/002');
+  assert.equal(saved.lead.invoiceDate, '2026-12-21');
+  assert.equal(saved.lead.bookingProjectName, 'GrowMore Imperial Palms');
+  assert.equal(saved.lead.brokerageStatus, 'Invoice Raised');
+  assert.equal(saved.lead.changeLogs?.[0]?.action, 'Invoice Record Updated');
+
+  // Cancelled booking rejects invoice edits
+  const cancelAttempt = utils.applyBookingInvoiceUpdate(
+    cancelledBooking,
+    'INV/2026/003',
+    '2026-12-21',
+    [booking1, booking2, cancelledBooking],
+    accountant
+  );
+  assert.ok(cancelAttempt.error);
+});
+
+test('filterBookingInvoiceRecords filters accurately by Invoice Number, Invoice Date, and Project Name', () => {
+  const b1: any = {
+    id: 'b1',
+    name: 'Karan Patil',
+    projectInterested: 'GrowMore Imperial Palms',
+    invoiceNumber: 'INV/2026/101',
+    invoiceDate: '2026-12-20',
+  };
+  const b2: any = {
+    id: 'b2',
+    name: 'Sneha Joshi',
+    bookingProjectName: 'Rajlaxmi Park',
+    projectInterested: 'Rajlaxmi Park',
+    invoiceNumber: 'INV/2026/102',
+    invoiceDate: '2026-12-21',
+  };
+  const b3: any = {
+    id: 'b3',
+    name: 'Amit Verma',
+    projectInterested: 'GrowMore Imperial Palms',
+    invoiceNumber: 'INV/2026/103',
+    invoiceDate: '2026-12-21',
+  };
+  const list = [b1, b2, b3];
+
+  assert.deepEqual(
+    utils.filterBookingInvoiceRecords(list, { invoiceNumber: '102' }).map((x: any) => x.id),
+    ['b2']
+  );
+  assert.deepEqual(
+    utils.filterBookingInvoiceRecords(list, { invoiceDate: '2026-12-21' }).map((x: any) => x.id),
+    ['b2', 'b3']
+  );
+  assert.deepEqual(
+    utils.filterBookingInvoiceRecords(list, { projectName: 'GrowMore Imperial Palms' }).map((x: any) => x.id),
+    ['b1', 'b3']
+  );
+  assert.deepEqual(
+    utils.filterBookingInvoiceRecords(list, {
+      projectName: 'GrowMore Imperial Palms',
+      invoiceDate: '2026-12-21',
+      invoiceNumber: 'INV/2026/'
+    }).map((x: any) => x.id),
+    ['b3']
+  );
 });
