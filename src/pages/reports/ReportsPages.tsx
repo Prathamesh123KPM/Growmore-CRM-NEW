@@ -64,6 +64,7 @@ import {
   getUserBookingBranch,
   scopeBookingRecordsForUser,
 } from '../../utils/bookingAccessUtils';
+import { resolveLeadBookingStage } from '../../utils/bookingStageUtils';
 
 export function matchesReportSource(leadSource?: string, filterSource?: string): boolean {
   if (!filterSource || filterSource === 'All') return true;
@@ -8718,6 +8719,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Invoice Number',
       'Invoice Date',
       'Booking Status',
+      'Booking Stage / Offer',
+      'Carpet Area',
+      'Other Charges / Things',
       'Agreement Value',
     ];
     const rows = filteredReportBookingLeads.map(lead => {
@@ -8735,6 +8739,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         lead.invoiceNumber || 'Not Issued',
         lead.invoiceDate ? formatDateOnly(lead.invoiceDate) : '—',
         lead.bookingApprovalStatus || lead.status || 'Booked',
+        resolveLeadBookingStage(lead),
+        lead.carpetAreaSqft || (lead as any).carpetArea || '—',
+        lead.otherCharges || (lead as any).otherThings || '—',
         val > 0 ? formatINR(val) : '—',
       ];
     });
@@ -9020,6 +9027,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               <option value="All" className="text-slate-900 bg-white font-bold">All Statuses</option>
               <option value="Confirmed" className="text-emerald-900 bg-white font-bold">Confirmed</option>
               <option value="Tentative" className="text-teal-900 bg-white font-bold">Tentative</option>
+              <option value="Growmore Offer" className="text-indigo-900 bg-white font-bold">✨ Growmore Offer</option>
+              <option value="Developer Offer" className="text-purple-900 bg-white font-bold">🏢 Developer Offer</option>
               <option value="Cancelled" className="text-rose-900 bg-white font-bold">❌ Cancelled Bookings</option>
             </select>
           </div>
@@ -9471,6 +9480,12 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                             {lead.bookingProjectName || lead.projectInterested || 'Growmore Project'}
                             {(lead.bookingUnitNo || lead.unitNumber) ? ` · Unit ${lead.bookingUnitNo || lead.unitNumber}` : ''}
                           </span>
+                          {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings) && (
+                            <span className="block text-[10px] text-slate-500 mt-0.5">
+                              Carpet: <strong className="font-mono">{lead.carpetAreaSqft || (lead as any).carpetArea || '—'}</strong>
+                              {' · '}Other Charges: <strong>{lead.otherCharges || (lead as any).otherThings || '—'}</strong>
+                            </span>
+                          )}
                         </td>
                         <td className="p-3 border-r border-slate-100 font-semibold text-slate-700">
                           {subBy}
@@ -9522,15 +9537,22 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                           )}
                         </td>
                         <td className="p-3 text-center whitespace-nowrap">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                            statusLabel === 'Approved' || statusLabel === 'Booked'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : statusLabel === 'Cancelled'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {statusLabel}
-                          </span>
+                          <div className="flex flex-col items-center gap-1">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              statusLabel === 'Approved' || statusLabel === 'Booked'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : statusLabel === 'Cancelled'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {statusLabel}
+                            </span>
+                            {resolveLeadBookingStage(lead) !== 'Confirmed' && statusLabel !== 'Cancelled' && (
+                              <span className="px-2 py-0.2 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9.5px] font-bold">
+                                {resolveLeadBookingStage(lead)}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

@@ -103,6 +103,17 @@ import {
   stopScheduledFollowUpReminders,
   upsertScheduledFollowUpReminder,
 } from '../utils/followUpNotificationUtils';
+import {
+  applyCanonicalBookingDetailAliases,
+  extractBookingCarpetArea,
+  extractBookingOtherCharges,
+  validateBookingMandatoryFields,
+} from '../utils/bookingValidationUtils';
+import {
+  buildBookingStageFields,
+  isBookingOfferStage,
+  resolveLeadBookingStage,
+} from '../utils/bookingStageUtils';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
@@ -684,7 +695,7 @@ export default function LeadsView({
   const [bookingIdempotencyKey, setBookingIdempotencyKey] = useState('');
   const [bookingTargetLead, setBookingTargetLead] = useState<Lead | null>(null);
   const [bookingTargetStage, setBookingTargetStage] = useState<LeadStatus>('Booked');
-  const [bookingConfirmationStage, setBookingConfirmationStage] = useState<'Tentative' | 'Confirmed'>('Tentative');
+  const [bookingConfirmationStage, setBookingConfirmationStage] = useState<'Tentative' | 'Confirmed' | 'Growmore Offer' | 'Developer Offer'>('Tentative');
   const [bookingProject, setBookingProject] = useState('');
   const [bookingAgreementValue, setBookingAgreementValue] = useState('');
   const [bookingTokenAmount, setBookingTokenAmount] = useState('100000');
@@ -711,6 +722,8 @@ export default function LeadsView({
   const [bookingBuildingName, setBookingBuildingName] = useState('');
   const [bookingCarpetArea, setBookingCarpetArea] = useState('');
   const [bookingSaleableArea, setBookingSaleableArea] = useState('');
+  const [bookingOtherCharges, setBookingOtherCharges] = useState('');
+  const [bookingFieldErrors, setBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
   const [bookingBasicCost, setBookingBasicCost] = useState('');
   const [bookingAllInclusive, setBookingAllInclusive] = useState('');
   const [bookingOffer, setBookingOffer] = useState('');
@@ -5347,7 +5360,11 @@ export default function LeadsView({
   const handleOpenBookingModal = (lead: Lead, targetStage: LeadStatus = 'Booked') => {
     setBookingTargetLead(lead);
     setBookingTargetStage(targetStage);
-    setBookingConfirmationStage((lead.bookingConfirmationStage as any) || (lead.bookingApprovalStatus === 'Approved' ? 'Confirmed' : 'Confirmed'));
+    setBookingConfirmationStage(
+      (lead.bookingOfferCategory as any) ||
+        (lead.bookingConfirmationStage as any) ||
+        (lead.bookingApprovalStatus === 'Approved' ? 'Confirmed' : 'Confirmed')
+    );
     setBookingCustomerName(lead.bookingCustomerName || lead.name || '');
     setBookingCustomerEmail(lead.bookingCustomerEmail || lead.email || '');
     setBookingCustomerPhone(lead.bookingCustomerPhone || lead.phone || '');
@@ -5365,8 +5382,10 @@ export default function LeadsView({
     setBookingUnitType(lead.unitType || 'Flat');
     setBookingFloorNumber(lead.floorNumber || '');
     setBookingBuildingName(lead.buildingName || '');
-    setBookingCarpetArea(lead.carpetAreaSqft || '');
+    setBookingCarpetArea(extractBookingCarpetArea(lead));
     setBookingSaleableArea(lead.saleableAreaSqft || '');
+    setBookingOtherCharges(extractBookingOtherCharges(lead));
+    setBookingFieldErrors({});
     setBookingBasicCost(lead.basicPropertyCost || '');
     setBookingAllInclusive(lead.allInclusivePackage || '');
     setBookingOffer(lead.offerApplied || '');
@@ -5405,9 +5424,20 @@ export default function LeadsView({
     const cleanUnit = bookingUnitNumber.trim();
     const cleanToken = bookingTokenAmount.trim();
     const cleanBrokerage = bookingBrokerageAmount.trim();
+    const mandatoryCheck = validateBookingMandatoryFields({
+      carpetArea: bookingCarpetArea,
+      otherCharges: bookingOtherCharges,
+    });
+
+    if (!mandatoryCheck.valid) {
+      setBookingFieldErrors(mandatoryCheck.errors);
+      alert(mandatoryCheck.message);
+      return;
+    }
+    setBookingFieldErrors({});
 
     if (!cleanName || cleanPhoneDigits.length < 7 || !resolvedProject || !cleanUnit || !cleanToken || !cleanBrokerage) {
-      alert('Please fill in all required booking details (Customer Name, valid Contact Phone, Project, Unit/Flat No, Token Amount, and Brokerage Amount) before submitting.');
+      alert('Please fill in all required booking details (Customer Name, valid Contact Phone, Project, Unit/Flat No, Carpet Area, Other Charges, Token Amount, and Brokerage Amount) before submitting.');
       return;
     }
 
@@ -5512,7 +5542,8 @@ export default function LeadsView({
 
       const logDetails = `Property Booking created as [${bookingConfirmationStage.toUpperCase()} CONFIRM] (Conducted: ${isConducted ? 'Yes · ' + nowStr : 'Pending'}${cancelScheduledFollowupsAndVisits ? ' · All scheduled follow-ups & site visits cancelled' : ''}) for ${bookingCustomerName || bookingTargetLead.name} by ${currentUser.name}. Stage: ${bookingConfirmationStage}. Project: ${finalProjectName || 'N/A'}, Unit Type: ${bookingUnitType}, Building: ${bookingBuildingName || 'N/A'}, Floor: ${bookingFloorNumber || 'N/A'}, Agreement Value: ${formattedAgreementValue}. Approval Status: ${approvalStatus}`;
 
-      const updatedLead: Lead = {
+      const stageFields = buildBookingStageFields(bookingConfirmationStage);
+      const baseUpdatedLead: Lead = {
         ...bookingTargetLead,
         stage: targetStatus,
         status: targetStatus,
@@ -5524,10 +5555,14 @@ export default function LeadsView({
         bookingCustomerEmail: bookingCustomerEmail.trim() || bookingTargetLead.email,
         bookingCustomerPhone: bookingCustomerPhone.trim() || bookingTargetLead.phone,
         bookingConfirmationStage: bookingConfirmationStage,
+        bookingStage: stageFields.bookingStage,
+        ...(stageFields.bookingOfferCategory ? { bookingOfferCategory: stageFields.bookingOfferCategory } : { bookingOfferCategory: undefined }),
         ...submissionMeta,
         bookingApprovalStatus: approvalStatus,
         bookingConducted: isConducted,
-        bookingStatus: isConducted ? 'Conducted' : 'Pending',
+        bookingStatus: isBookingOfferStage(bookingConfirmationStage)
+          ? bookingConfirmationStage
+          : (isConducted ? 'Conducted' : 'Pending'),
         bookingConductedAt: conductedTimestamp,
         bookingIdempotencyKey: idemKey,
         ...(cancelScheduledFollowupsAndVisits ? {} : (bookingTargetLead.nextFollowUpDate ? { nextFollowUpDate: bookingTargetLead.nextFollowUpDate } : {})),
@@ -5541,7 +5576,6 @@ export default function LeadsView({
         unitType: bookingUnitType,
         floorNumber: bookingFloorNumber.trim(),
         buildingName: bookingBuildingName.trim(),
-        carpetAreaSqft: bookingCarpetArea.trim(),
         saleableAreaSqft: bookingSaleableArea.trim(),
         basicPropertyCost: bookingBasicCost.trim(),
         allInclusivePackage: bookingAllInclusive.trim(),
@@ -5564,9 +5598,14 @@ export default function LeadsView({
           user: currentUser.name,
           role: currentUser.role,
           action: `Property Booked Stage Set to [${bookingConfirmationStage}]`,
-          details: logDetails
+          details: `${logDetails} | Carpet Area: ${mandatoryCheck.carpetArea} | Other Charges: ${mandatoryCheck.otherCharges}`
         }, ...(bookingTargetLead.changeLogs || [])]
       };
+      const updatedLead = applyCanonicalBookingDetailAliases(
+        baseUpdatedLead,
+        mandatoryCheck.carpetArea,
+        mandatoryCheck.otherCharges
+      );
 
       onUpdateLead(updatedLead);
 
@@ -5579,7 +5618,11 @@ export default function LeadsView({
           bookingName: `${finalProjectName || updatedLead.projectInterested || 'Project'} Unit ${activeUnit}`,
           applicantName: bookingCustomerName.trim() || updatedLead.name,
           projectUnit: `${finalProjectName || updatedLead.projectInterested || 'Project'} ${bookingBuildingName ? `${bookingBuildingName} - ` : ''}${activeUnit} (${bookingUnitType || '2BHK'})`,
-          stage: bookingConfirmationStage === 'Tentative' ? 'Tentative Confirm' : ((approvalStatus as string) === 'Approved' ? 'Confirmed' : 'Pending Admin Approval'),
+          stage: isBookingOfferStage(bookingConfirmationStage)
+            ? bookingConfirmationStage
+            : (bookingConfirmationStage === 'Tentative'
+                ? 'Tentative Confirm'
+                : ((approvalStatus as string) === 'Approved' ? 'Confirmed' : 'Pending Admin Approval')),
           source: bookingSource || updatedLead.source || 'Meta Ads',
           bookedBySales: currentUser.name,
           bookedOn: nowStr,
@@ -14354,6 +14397,46 @@ export default function LeadsView({
                     </div>
                     {bookingConfirmationStage === 'Confirmed' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBookingConfirmationStage('Growmore Offer')}
+                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                      bookingConfirmationStage === 'Growmore Offer'
+                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-md font-extrabold scale-[1.01]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-black flex items-center gap-1.5">
+                        ✨ Growmore Offer
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Growmore Offer' ? 'text-indigo-100 font-medium' : 'text-slate-500'}`}>
+                        Booking under Special Growmore Offer
+                      </p>
+                    </div>
+                    {bookingConfirmationStage === 'Growmore Offer' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBookingConfirmationStage('Developer Offer')}
+                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                      bookingConfirmationStage === 'Developer Offer'
+                        ? 'bg-purple-600 text-white border-purple-700 shadow-md font-extrabold scale-[1.01]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-purple-50'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-black flex items-center gap-1.5">
+                        🏢 Developer Offer
+                      </p>
+                      <p className={`text-[10px] mt-0.5 ${bookingConfirmationStage === 'Developer Offer' ? 'text-purple-100 font-medium' : 'text-slate-500'}`}>
+                        Booking under Builder / Developer Offer
+                      </p>
+                    </div>
+                    {bookingConfirmationStage === 'Developer Offer' && <CheckCircle2 className="w-5 h-5 text-white shrink-0" />}
+                  </button>
                 </div>
               </div>
 
@@ -14711,16 +14794,27 @@ export default function LeadsView({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      CARPET AREA (SQ. FT.)
+                    <label className="block text-[10px] font-black text-slate-700 uppercase tracking-widest mb-1">
+                      CARPET AREA (SQ. FT.) <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
+                      required
                       placeholder="e.g. 650 sqft"
                       value={bookingCarpetArea}
-                      onChange={(e) => setBookingCarpetArea(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                      onChange={(e) => {
+                        setBookingCarpetArea(e.target.value);
+                        if (bookingFieldErrors.carpetArea) {
+                          setBookingFieldErrors(prev => ({ ...prev, carpetArea: undefined }));
+                        }
+                      }}
+                      className={`w-full bg-white border rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:outline-none ${
+                        bookingFieldErrors.carpetArea ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-300 focus:border-emerald-500'
+                      }`}
                     />
+                    {bookingFieldErrors.carpetArea && (
+                      <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingFieldErrors.carpetArea}</p>
+                    )}
                   </div>
 
                   <div>
@@ -14798,6 +14892,30 @@ export default function LeadsView({
                       className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-emerald-950 font-bold focus:border-emerald-600 focus:outline-none"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                    OTHER THINGS / OTHER CHARGES <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Parking ₹1,50,000, Floor Rise, Society Charges (or ₹ 0 / Nil)"
+                    value={bookingOtherCharges}
+                    onChange={(e) => {
+                      setBookingOtherCharges(e.target.value);
+                      if (bookingFieldErrors.otherCharges) {
+                        setBookingFieldErrors(prev => ({ ...prev, otherCharges: undefined }));
+                      }
+                    }}
+                    className={`w-full bg-white border rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:outline-none ${
+                      bookingFieldErrors.otherCharges ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-emerald-300 focus:border-emerald-600'
+                    }`}
+                  />
+                  {bookingFieldErrors.otherCharges && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingFieldErrors.otherCharges}</p>
+                  )}
                 </div>
 
                 <div>

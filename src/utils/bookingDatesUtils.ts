@@ -84,10 +84,19 @@ export function buildBookingApprovalMetadata(params: {
   const existingApprovedBy =
     existingApprovalStatus === 'approved' ? nonEmptyString(existing?.bookingApprovedBy) : undefined;
 
+  const existingStageLower = String(existing?.bookingConfirmationStage || existing?.bookingOfferCategory || '').trim().toLowerCase();
+  const preservedConfirmationStage =
+    existingStageLower === 'growmore offer'
+      ? 'Growmore Offer'
+      : existingStageLower === 'developer offer'
+      ? 'Developer Offer'
+      : ('Confirmed' as const);
+
   return {
     bookingApprovalStatus: 'Approved' as const,
-    bookingConfirmationStage: 'Confirmed' as const,
-    bookingStatus: 'Conducted',
+    bookingConfirmationStage: preservedConfirmationStage,
+    ...(existing?.bookingOfferCategory ? { bookingOfferCategory: existing.bookingOfferCategory } : {}),
+    bookingStatus: existing?.bookingOfferCategory || 'Conducted',
     bookingSubmittedAt: submittedAt,
     bookingApprovalRequestedAt: nonEmptyString(existing?.bookingApprovalRequestedAt) || submittedAt,
     bookedAt: nonEmptyString(existing?.bookedAt) || submittedAt,

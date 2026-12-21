@@ -175,7 +175,10 @@ export interface Lead {
   floorNumber?: string;
   buildingName?: string;
   carpetAreaSqft?: string;
+  carpetArea?: string;
   saleableAreaSqft?: string;
+  otherCharges?: string;
+  otherThings?: string;
   starredNoteIds?: string[];
   basicPropertyCost?: string;
   allInclusivePackage?: string;
@@ -203,7 +206,9 @@ export interface Lead {
   commission?: number | string;
 
   // Booking Permission & Approval Workflow for Admin Sandeep Sharma
-  bookingConfirmationStage?: 'Tentative' | 'Confirmed';
+  bookingConfirmationStage?: 'Tentative' | 'Confirmed' | 'Growmore Offer' | 'Developer Offer' | string;
+  bookingStage?: string;
+  bookingOfferCategory?: 'Growmore Offer' | 'Developer Offer' | string;
   bookingApprovalStatus?: 'Pending Approval' | 'Approved' | 'Rejected' | 'Cancelled';
   bookingApprovalRequestedBy?: string;
   bookingApprovalRequestedAt?: string;
@@ -211,7 +216,7 @@ export interface Lead {
   bookingApprovedAt?: string;
   bookingApprovedBy?: string;
   bookingConducted?: boolean;
-  bookingStatus?: 'Conducted' | 'Tentative' | 'Confirmed' | 'Pending' | string;
+  bookingStatus?: 'Conducted' | 'Tentative' | 'Confirmed' | 'Pending' | 'Token Paid' | 'Growmore Offer' | 'Developer Offer' | string;
   bookingConductedAt?: string;
   bookingConductedDate?: string;
   bookingIdempotencyKey?: string;

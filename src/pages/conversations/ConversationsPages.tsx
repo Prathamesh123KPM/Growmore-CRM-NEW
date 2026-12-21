@@ -20,6 +20,10 @@ import {
   buildSiteVisitOutcomeLeadUpdate,
   stopScheduledFollowUpReminders,
 } from '../../utils/followUpNotificationUtils';
+import {
+  applyCanonicalBookingDetailAliases,
+  validateBookingMandatoryFields,
+} from '../../utils/bookingValidationUtils';
 
 export interface CallLogItem {
   id: string;
@@ -1069,6 +1073,8 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const [bookingFloorInput, setBookingFloorInput] = React.useState('');
   const [bookingUnitInput, setBookingUnitInput] = React.useState('');
   const [bookingCarpetAreaInput, setBookingCarpetAreaInput] = React.useState('');
+  const [bookingOtherChargesInput, setBookingOtherChargesInput] = React.useState('');
+  const [bookingModalErrors, setBookingModalErrors] = React.useState<{ carpetArea?: string; otherCharges?: string }>({});
   const [bookingAgreementValueInput, setBookingAgreementValueInput] = React.useState('');
   const [bookingTokenPaidInput, setBookingTokenPaidInput] = React.useState('');
   const [bookingDateInput, setBookingDateInput] = React.useState(() => new Date().toISOString().split('T')[0]);
@@ -1336,6 +1342,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           towerWing: (extraProps as any)?.towerWing || '',
           floorNumber: (extraProps as any)?.floorNumber || '',
           carpetArea: (extraProps as any)?.carpetArea || '',
+          otherCharges: (extraProps as any)?.otherCharges || '',
           projectName: bkProject,
           bookingName: `${bkProject} Booking`,
           applicantName: record.leadName || targetLead?.name || 'Customer',
@@ -1435,7 +1442,8 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           ...((extraProps as any)?.towerWing ? { towerWing: (extraProps as any).towerWing } : {}),
           ...((extraProps as any)?.floorNumber ? { floorNumber: (extraProps as any).floorNumber } : {}),
           ...((extraProps as any)?.unitNumber ? { unitBooked: (extraProps as any).unitNumber, unitNumber: (extraProps as any).unitNumber } : {}),
-          ...((extraProps as any)?.carpetArea ? { carpetArea: (extraProps as any).carpetArea } : {}),
+          ...((extraProps as any)?.carpetArea ? { carpetArea: (extraProps as any).carpetArea, carpetAreaSqft: (extraProps as any).carpetArea } : {}),
+          ...((extraProps as any)?.otherCharges ? { otherCharges: (extraProps as any).otherCharges, otherThings: (extraProps as any).otherCharges } : {}),
           ...((extraProps as any)?.agreementValue ? { bookingAgreementValue: (extraProps as any).agreementValue, bookingValue: (extraProps as any).agreementValue } : {}),
           ...((extraProps as any)?.tokenPaid ? {
             bookingPayments: [{
@@ -1471,6 +1479,8 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     setBookingFloorInput('');
     setBookingUnitInput('');
     setBookingCarpetAreaInput('');
+    setBookingOtherChargesInput('');
+    setBookingModalErrors({});
     setBookingAgreementValueInput('');
     setBookingTokenPaidInput('');
     setBookingDateInput(new Date().toISOString().split('T')[0]);
@@ -1480,6 +1490,15 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const handleSubmitBookingInfo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingModalRecord) return;
+    const mandatoryCheck = validateBookingMandatoryFields({
+      carpetArea: bookingCarpetAreaInput,
+      otherCharges: bookingOtherChargesInput,
+    });
+    if (!mandatoryCheck.valid) {
+      setBookingModalErrors(mandatoryCheck.errors);
+      return;
+    }
+    setBookingModalErrors({});
     if (!bookingUnitInput.trim() || !bookingAgreementValueInput.trim()) return;
 
     handleUpdateRecordStatus(bookingModalRecord, 'Booked', {
@@ -1487,13 +1506,14 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       towerWing: bookingWingInput.trim(),
       floorNumber: bookingFloorInput.trim(),
       unitNumber: bookingUnitInput.trim(),
-      carpetArea: bookingCarpetAreaInput.trim(),
+      carpetArea: mandatoryCheck.carpetArea,
+      otherCharges: mandatoryCheck.otherCharges,
       agreementValue: bookingAgreementValueInput.trim(),
       tokenPaid: bookingTokenPaidInput.trim(),
       bookingDate: bookingDateInput,
       notes: bookingNotesInput.trim()
-        ? `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · ₹${bookingAgreementValueInput.trim()} — ${bookingNotesInput.trim()}`
-        : `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · ₹${bookingAgreementValueInput.trim()}`
+        ? `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · Carpet ${mandatoryCheck.carpetArea} · Other Charges ${mandatoryCheck.otherCharges} · ₹${bookingAgreementValueInput.trim()} — ${bookingNotesInput.trim()}`
+        : `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · Carpet ${mandatoryCheck.carpetArea} · Other Charges ${mandatoryCheck.otherCharges} · ₹${bookingAgreementValueInput.trim()}`
     } as any);
 
     const leadName = bookingModalRecord.leadName;
@@ -2292,15 +2312,48 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Area (sq.ft.)</label>
+                  <label className="block text-slate-700 font-bold mb-1">Carpet Area (sq.ft.) <span className="text-rose-500">*</span></label>
                   <input
                     type="text"
+                    required
                     value={bookingCarpetAreaInput}
-                    onChange={e => setBookingCarpetAreaInput(e.target.value)}
-                    placeholder="e.g. 640"
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                    onChange={e => {
+                      setBookingCarpetAreaInput(e.target.value);
+                      if (bookingModalErrors.carpetArea) {
+                        setBookingModalErrors(prev => ({ ...prev, carpetArea: undefined }));
+                      }
+                    }}
+                    placeholder="e.g. 640 sq.ft."
+                    className={`w-full bg-slate-50 border text-slate-900 font-semibold rounded-xl px-3 py-2 focus:outline-none ${
+                      bookingModalErrors.carpetArea ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-600'
+                    }`}
                   />
+                  {bookingModalErrors.carpetArea && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingModalErrors.carpetArea}</p>
+                  )}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Other Things / Other Charges <span className="text-rose-500">*</span></label>
+                <input
+                  type="text"
+                  required
+                  value={bookingOtherChargesInput}
+                  onChange={e => {
+                    setBookingOtherChargesInput(e.target.value);
+                    if (bookingModalErrors.otherCharges) {
+                      setBookingModalErrors(prev => ({ ...prev, otherCharges: undefined }));
+                    }
+                  }}
+                  placeholder="e.g. Parking ₹1,50,000, Floor Rise, Society Charges (or ₹ 0 / Nil)"
+                  className={`w-full bg-slate-50 border text-slate-900 font-semibold rounded-xl px-3 py-2 focus:outline-none ${
+                    bookingModalErrors.otherCharges ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-600'
+                  }`}
+                />
+                {bookingModalErrors.otherCharges && (
+                  <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingModalErrors.otherCharges}</p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

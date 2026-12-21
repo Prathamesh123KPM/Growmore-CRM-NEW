@@ -38,6 +38,11 @@ import {
   getUserBookingBranch,
   scopeBookingRecordsForUser,
 } from '../utils/bookingAccessUtils';
+import {
+  isBookingOfferStage,
+  matchesBookingStageFilter,
+  resolveLeadBookingStage,
+} from '../utils/bookingStageUtils';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -356,7 +361,7 @@ export default function BookingDetailsView({
       const staffName = lead.assignedTo || matchedStaff?.name || '';
       const matchesStaff = staffFilter === 'All' || staffName.toLowerCase().includes(staffFilter.toLowerCase());
 
-      // 4-Step Milestone Stage Filter
+      // 4-Step Milestone Stage & Offer Category Filter
       let matchesStep = true;
       if (stepFilter === 'step1_booked') {
         matchesStep = true; // All booked leads are at step 1
@@ -372,6 +377,8 @@ export default function BookingDetailsView({
         matchesStep = (lead.loanStatus === 'Disbursed' || lead.loanStatus === 'Sanctioned' || lead.loanStatus === 'Self Funded') &&
           (lead.agreementStatus === 'Registered' || lead.agreementStatus === 'Signed') &&
           (lead.brokerageStatus === 'Fully Received');
+      } else if (stepFilter !== 'All') {
+        matchesStep = matchesBookingStageFilter(lead, stepFilter);
       }
 
       // Conducted Filter Match
@@ -489,7 +496,7 @@ export default function BookingDetailsView({
   // Export CSV Handler
   const handleExportCSV = () => {
     const headers = [
-      'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No',
+      'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No', 'Booking Stage', 'Carpet Area', 'Other Charges / Things',
       'Agreement Value', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
       'Loan Status', 'Bank Name', 'Loan Sanction Amount',
       'Agreement Status', 'Agreement Reg No', 'Brokerage Status',
@@ -505,6 +512,9 @@ export default function BookingDetailsView({
         l.projectInterested,
         l.unitType || l.propertyType || '',
         l.unitNumber || '',
+        resolveLeadBookingStage(l),
+        l.carpetAreaSqft || (l as any).carpetArea || '',
+        l.otherCharges || (l as any).otherThings || '',
         (() => {
           const num = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
           return num > 0 ? formatINR(num) : '';
@@ -656,6 +666,8 @@ export default function BookingDetailsView({
             <option value="step3_agreement_done">3. Agreement Done</option>
             <option value="step4_brokerage_received">4. Brokerage Received</option>
             <option value="completed_all">🎉 Fully Completed (All 4 Steps Done)</option>
+            <option value="Growmore Offer">✨ Growmore Offer</option>
+            <option value="Developer Offer">🏢 Developer Offer</option>
           </select>
 
           {/* Searchable Project Filter Dropdown */}
@@ -997,6 +1009,13 @@ export default function BookingDetailsView({
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-extrabold text-[9px] sm:text-[10px] uppercase shrink-0">
                           {lead.projectInterested}
                         </span>
+                        <span className={`px-2 py-0.5 rounded-full font-extrabold text-[9px] sm:text-[10px] uppercase shrink-0 ${
+                          isBookingOfferStage(resolveLeadBookingStage(lead))
+                            ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                            : 'bg-teal-50 text-teal-800 border border-teal-200'
+                        }`}>
+                          🎯 {resolveLeadBookingStage(lead)}
+                        </span>
                         {(lead.bookingConducted === true || lead.bookingStatus === 'Conducted' || Boolean(lead.bookingConductedAt) || Boolean(lead.bookedAt)) && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[9px] sm:text-[10px] flex items-center gap-1 shrink-0">
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -1143,6 +1162,12 @@ export default function BookingDetailsView({
                     <p className="text-[11px] font-bold text-slate-800 mt-1">
                       {lead.unitType || 'Flat'} {lead.unitNumber ? `· Unit ${lead.unitNumber}` : ''} {lead.buildingName ? `(${lead.buildingName})` : ''}
                     </p>
+                    {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings) && (
+                      <p className="text-[10px] font-semibold text-slate-600">
+                        Carpet: <span className="font-mono font-bold text-slate-800">{lead.carpetAreaSqft || (lead as any).carpetArea || '—'}</span>
+                        {' · '}Other Charges: <span className="font-bold text-slate-800">{lead.otherCharges || (lead as any).otherThings || '—'}</span>
+                      </p>
+                    )}
                     <div className="space-y-0.5 pt-1 text-[10px] font-mono">
                       <p className="text-slate-600">
                         <span className="font-sans font-bold text-slate-500 uppercase text-[9px] mr-1">Submitted:</span>
@@ -1278,6 +1303,14 @@ export default function BookingDetailsView({
                     <td className="p-4">
                       <span className="text-slate-900 font-bold block">{lead.projectInterested}</span>
                       <span className="text-[10px] text-slate-500 block">{lead.unitType || 'Flat'} {lead.unitNumber ? `#${lead.unitNumber}` : ''}</span>
+                      <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9.5px] font-bold">
+                        {resolveLeadBookingStage(lead)}
+                      </span>
+                      {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings) && (
+                        <span className="text-[10px] text-slate-500 block">
+                          Carpet: {lead.carpetAreaSqft || (lead as any).carpetArea || '—'} · Other: {lead.otherCharges || (lead as any).otherThings || '—'}
+                        </span>
+                      )}
                     </td>
                     <td className="p-4 font-bold text-emerald-700 font-mono">
                       {(() => {

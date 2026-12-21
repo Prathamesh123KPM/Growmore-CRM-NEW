@@ -44,6 +44,18 @@ import {
 import { isDemoModeAllowed } from '../../utils/envUtils';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import {
+  applyCanonicalBookingDetailAliases,
+  extractBookingCarpetArea,
+  extractBookingOtherCharges,
+  validateBookingMandatoryFields,
+} from '../../utils/bookingValidationUtils';
+import {
+  buildBookingStageFields,
+  isBookingOfferStage,
+  matchesBookingStageFilter,
+  resolveLeadBookingStage,
+} from '../../utils/bookingStageUtils';
+import {
   buildBookingSubmissionMetadata,
   buildBookingApprovalMetadata,
   resolveBookingSubmittedAt,
@@ -140,7 +152,10 @@ function FullBookingModal({
   const [editBuildingName, setEditBuildingName] = useState(lead.buildingName || '');
   const [editFloorNumber, setEditFloorNumber] = useState(lead.floorNumber || '');
   const [editUnitType, setEditUnitType] = useState(lead.unitType || '');
-  const [editCarpetArea, setEditCarpetArea] = useState(lead.carpetAreaSqft || '');
+  const [editCarpetArea, setEditCarpetArea] = useState(extractBookingCarpetArea(lead));
+  const [editOtherCharges, setEditOtherCharges] = useState(extractBookingOtherCharges(lead));
+  const [editBookingStage, setEditBookingStage] = useState(resolveLeadBookingStage(lead));
+  const [editValidationErrors, setEditValidationErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
   const initialValNum = safeGetAgreementValue(lead);
   const [editAgreementValue, setEditAgreementValue] = useState(initialValNum > 0 ? String(initialValNum) : '');
   const initialRevNum = getBookingRevenue(lead);
@@ -182,9 +197,19 @@ function FullBookingModal({
 
   const handleSaveEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const mandatoryCheck = validateBookingMandatoryFields({
+      carpetArea: editCarpetArea,
+      otherCharges: editOtherCharges,
+    });
+    if (!mandatoryCheck.valid) {
+      setEditValidationErrors(mandatoryCheck.errors);
+      return;
+    }
+    setEditValidationErrors({});
     const parsedRev = parseRupees(editRevenue);
     const revValue = parsedRev > 0 ? parsedRev : undefined;
-    const updated: Lead = {
+    const stageFields = buildBookingStageFields(editBookingStage);
+    const baseUpdated: Lead = {
       ...lead,
       name: editName.trim(),
       bookingCustomerName: editName.trim(),
@@ -200,7 +225,10 @@ function FullBookingModal({
       buildingName: editBuildingName.trim(),
       floorNumber: editFloorNumber.trim(),
       unitType: editUnitType,
-      carpetAreaSqft: editCarpetArea.trim(),
+      bookingStage: stageFields.bookingStage,
+      bookingStatus: stageFields.bookingStatus,
+      bookingConfirmationStage: stageFields.bookingConfirmationStage,
+      bookingOfferCategory: stageFields.bookingOfferCategory,
       bookingAgreementValue: parseAgreementValue(editAgreementValue) || (editAgreementValue ? String(editAgreementValue).trim() : undefined),
       bookingValue: parseAgreementValue(editAgreementValue) > 0 ? formatINR(parseAgreementValue(editAgreementValue)) : (editAgreementValue ? String(editAgreementValue).trim() : undefined),
       bookingRevenue: revValue,
@@ -215,7 +243,7 @@ function FullBookingModal({
       loanAmount: editLoanAmount.trim(),
       notes: editNotes.trim()
     };
-    onSaveEdit(updated);
+    onSaveEdit(applyCanonicalBookingDetailAliases(baseUpdated, mandatoryCheck.carpetArea, mandatoryCheck.otherCharges));
     setIsEditing(false);
   };
 
@@ -247,6 +275,11 @@ function FullBookingModal({
                 }`}>
                   {isApproved ? '✅ Confirmed Deal' : isCancelled ? '🚫 Cancelled' : '⏳ Pending Admin Permission'}
                 </span>
+                {isBookingOfferStage(resolveLeadBookingStage(lead)) && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/30 text-indigo-100 border border-indigo-400/40">
+                    🎯 {resolveLeadBookingStage(lead)}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-300 mt-0.5 font-medium">
                 Customer: <strong className="text-white">{lead.bookingCustomerName || lead.name}</strong> · Project: <strong className="text-white">{lead.bookingProjectName || lead.projectInterested}</strong>
@@ -465,6 +498,47 @@ function FullBookingModal({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Carpet Area (sq.ft.) *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editCarpetArea}
+                    onChange={(e) => {
+                      setEditCarpetArea(e.target.value);
+                      if (editValidationErrors.carpetArea) setEditValidationErrors(prev => ({ ...prev, carpetArea: undefined }));
+                    }}
+                    placeholder="e.g. 650 sq.ft."
+                    className={`w-full p-2.5 bg-white border rounded-xl font-bold text-slate-900 focus:outline-none ${
+                      editValidationErrors.carpetArea ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-purple-600'
+                    }`}
+                  />
+                  {editValidationErrors.carpetArea && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{editValidationErrors.carpetArea}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Other Things / Other Charges *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editOtherCharges}
+                    onChange={(e) => {
+                      setEditOtherCharges(e.target.value);
+                      if (editValidationErrors.otherCharges) setEditValidationErrors(prev => ({ ...prev, otherCharges: undefined }));
+                    }}
+                    placeholder="e.g. Parking ₹1,50,000, Floor Rise, Society Charges"
+                    className={`w-full p-2.5 bg-white border rounded-xl font-bold text-slate-900 focus:outline-none ${
+                      editValidationErrors.otherCharges ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-purple-600'
+                    }`}
+                  />
+                  {editValidationErrors.otherCharges && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{editValidationErrors.otherCharges}</p>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Agreement Value *</label>
@@ -502,6 +576,20 @@ function FullBookingModal({
                     onChange={(e) => setEditTokenAmount(e.target.value)}
                     className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono text-slate-900 focus:outline-none focus:border-purple-600"
                   />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Booking Stage *</label>
+                  <select
+                    value={editBookingStage}
+                    onChange={(e) => setEditBookingStage(e.target.value)}
+                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:border-purple-600 cursor-pointer"
+                  >
+                    <option value="Confirmed">🟢 Confirmed</option>
+                    <option value="Tentative Confirm">🟡 Tentative Confirm</option>
+                    <option value="Token Paid">🔵 Token Paid</option>
+                    <option value="Growmore Offer">✨ Growmore Offer</option>
+                    <option value="Developer Offer">🏢 Developer Offer</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Loan Status</label>
@@ -650,7 +738,7 @@ function FullBookingModal({
 
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Carpet Area</span>
-                      <span className="text-slate-700 font-medium font-mono">{lead.carpetAreaSqft ? `${lead.carpetAreaSqft} sq.ft.` : '—'}</span>
+                      <span className="text-slate-700 font-medium font-mono">{extractBookingCarpetArea(lead) ? `${extractBookingCarpetArea(lead)} sq.ft.` : '—'}</span>
                     </div>
                   </div>
                 </div>
@@ -714,6 +802,18 @@ function FullBookingModal({
                     <div className="flex justify-between items-center text-xs px-1">
                       <span className="text-slate-500 font-medium">Package / Inclusions:</span>
                       <span className="text-slate-700 font-semibold">{lead.allInclusivePackage || '—'}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-xs px-1">
+                      <span className="text-slate-500 font-medium">Booking Stage / Offer:</span>
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-extrabold text-[11px]">
+                        {resolveLeadBookingStage(lead)}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-xs px-1">
+                      <span className="text-slate-500 font-medium">Other Things / Charges:</span>
+                      <span className="text-slate-800 font-bold">{extractBookingOtherCharges(lead) || '—'}</span>
                     </div>
 
                     {lead.offerApplied && (
@@ -905,6 +1005,10 @@ export function AdminBookingsPage({
   const [newProject, setNewProject] = useState('Decent Skyrise');
   const [newUnitNumber, setNewUnitNumber] = useState('');
   const [newConfig, setNewConfig] = useState('2BHK');
+  const [newCarpetArea, setNewCarpetArea] = useState('');
+  const [newOtherCharges, setNewOtherCharges] = useState('');
+  const [newBookingFieldErrors, setNewBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [newBookingStage, setNewBookingStage] = useState('Confirmed');
   const [newAgreementValue, setNewAgreementValue] = useState('4500000');
   const [newTokenPaid, setNewTokenPaid] = useState('100000');
   const [newSalesExecutive, setNewSalesExecutive] = useState('Nilesh Bhagat');
@@ -1149,6 +1253,17 @@ export function AdminBookingsPage({
       return;
     }
 
+    const mandatoryCheck = validateBookingMandatoryFields({
+      carpetArea: newCarpetArea,
+      otherCharges: newOtherCharges,
+    });
+    if (!mandatoryCheck.valid) {
+      setNewBookingFieldErrors(mandatoryCheck.errors);
+      alert(mandatoryCheck.message);
+      return;
+    }
+    setNewBookingFieldErrors({});
+
     if (
       !newApplicantName.trim() ||
       newApplicantPhone.replace(/\D/g, '').length < 7 ||
@@ -1156,7 +1271,7 @@ export function AdminBookingsPage({
       !newUnitNumber.trim() ||
       parseAgreementValue(newAgreementValue) <= 0
     ) {
-      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, and Agreement Value) before submitting.');
+      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Carpet Area, Other Charges, and Agreement Value) before submitting.');
       return;
     }
 
@@ -1196,7 +1311,8 @@ export function AdminBookingsPage({
       const tokenStr = newTokenPaid ? formatINR(newTokenPaid) : '—';
       const nowStr = formatDate(new Date());
 
-      const updatedLead: Lead = {
+      const newStageFields = buildBookingStageFields(newBookingStage);
+      const baseNewLead: Lead = {
         ...targetLead,
         bookingCustomerName: newApplicantName.trim() || targetLead.bookingCustomerName || targetLead.name,
         bookingCustomerPhone: newApplicantPhone.trim() || targetLead.bookingCustomerPhone || targetLead.phone,
@@ -1214,6 +1330,10 @@ export function AdminBookingsPage({
           existingLead: targetLead,
           submittedBy: newSalesExecutive || targetLead.assignedTo || currentUser.name,
         }),
+        bookingStage: newStageFields.bookingStage,
+        bookingStatus: newStageFields.bookingStatus,
+        bookingConfirmationStage: newStageFields.bookingConfirmationStage,
+        ...(newStageFields.bookingOfferCategory ? { bookingOfferCategory: newStageFields.bookingOfferCategory } : {}),
         notes: newNotes.trim() ? `${targetLead.notes ? `${targetLead.notes}\n` : ''}${newNotes.trim()}` : targetLead.notes,
         changeLogs: [{
           id: `log_new_${Date.now()}`,
@@ -1221,9 +1341,10 @@ export function AdminBookingsPage({
           user: newSalesExecutive || currentUser.name,
           role: 'Sales Executive',
           action: 'Booking Submitted for Admin Approval',
-          details: `Booking for ${targetLead.name} (${newProject} #${newUnitNumber || '101'}) submitted by ${newSalesExecutive}. Linked to existing lead ${formatLeadId(targetLead)}.`
+          details: `Booking for ${targetLead.name} (${newProject} #${newUnitNumber || '101'}, Carpet: ${mandatoryCheck.carpetArea}, Other Charges: ${mandatoryCheck.otherCharges}) submitted by ${newSalesExecutive}. Linked to existing lead ${formatLeadId(targetLead)}.`
         }, ...(targetLead.changeLogs || [])]
       };
+      const updatedLead = applyCanonicalBookingDetailAliases(baseNewLead, mandatoryCheck.carpetArea, mandatoryCheck.otherCharges);
 
       onUpdateLead(updatedLead);
       setIsNewBookingModalOpen(false);
@@ -1231,6 +1352,9 @@ export function AdminBookingsPage({
       setNewApplicantName('');
       setNewApplicantPhone('');
       setNewUnitNumber('');
+      setNewCarpetArea('');
+      setNewOtherCharges('');
+      setNewBookingFieldErrors({});
       setNewNotes('');
       setFilter('Pending');
       // Open full review modal immediately!
@@ -1843,21 +1967,78 @@ export function AdminBookingsPage({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">Sales Executive Who Sourced Deal</label>
-                <select
-                  value={newSalesExecutive}
-                  onChange={(e) => setNewSalesExecutive(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                >
-                  <option value="Nilesh Bhagat">Nilesh Bhagat</option>
-                  <option value="Shubham Pandey">Shubham Pandey</option>
-                  <option value="Pooja Pandey">Pooja Pandey</option>
-                  <option value="Arvind Sharma">Arvind Sharma</option>
-                  <option value="Nandani Yadav">Nandani Yadav</option>
-                  <option value="Shashank Tiwari">Shashank Tiwari</option>
-                  <option value="Sandeep Sharma">Sandeep Sharma</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Carpet Area (sq.ft.) <span className="text-rose-500">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 650 sq.ft."
+                    value={newCarpetArea}
+                    onChange={(e) => {
+                      setNewCarpetArea(e.target.value);
+                      if (newBookingFieldErrors.carpetArea) setNewBookingFieldErrors(prev => ({ ...prev, carpetArea: undefined }));
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-bold text-slate-900 focus:outline-none ${
+                      newBookingFieldErrors.carpetArea ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-indigo-500'
+                    }`}
+                  />
+                  {newBookingFieldErrors.carpetArea && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{newBookingFieldErrors.carpetArea}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Other Things / Other Charges <span className="text-rose-500">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Parking ₹1,50,000, Floor Rise, Society Charges (or ₹ 0 / Nil)"
+                    value={newOtherCharges}
+                    onChange={(e) => {
+                      setNewOtherCharges(e.target.value);
+                      if (newBookingFieldErrors.otherCharges) setNewBookingFieldErrors(prev => ({ ...prev, otherCharges: undefined }));
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-bold text-slate-900 focus:outline-none ${
+                      newBookingFieldErrors.otherCharges ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-indigo-500'
+                    }`}
+                  />
+                  {newBookingFieldErrors.otherCharges && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{newBookingFieldErrors.otherCharges}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Booking Stage *</label>
+                  <select
+                    value={newBookingStage}
+                    onChange={(e) => setNewBookingStage(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="Confirmed">🟢 Confirmed</option>
+                    <option value="Tentative Confirm">🟡 Tentative Confirm</option>
+                    <option value="Token Paid">🔵 Token Paid</option>
+                    <option value="Growmore Offer">✨ Growmore Offer</option>
+                    <option value="Developer Offer">🏢 Developer Offer</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Sales Executive Who Sourced Deal</label>
+                  <select
+                    value={newSalesExecutive}
+                    onChange={(e) => setNewSalesExecutive(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="Nilesh Bhagat">Nilesh Bhagat</option>
+                    <option value="Shubham Pandey">Shubham Pandey</option>
+                    <option value="Pooja Pandey">Pooja Pandey</option>
+                    <option value="Arvind Sharma">Arvind Sharma</option>
+                    <option value="Nandani Yadav">Nandani Yadav</option>
+                    <option value="Shashank Tiwari">Shashank Tiwari</option>
+                    <option value="Sandeep Sharma">Sandeep Sharma</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -2072,8 +2253,13 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
         const valStr = valNum > 0 ? formatINR(valNum) : '—';
         const revNum = getBookingRevenue(l);
         const isCancelled = appStatus === 'cancelled' || appStatus === 'rejected' || st === 'booking cancelled';
-        const isPending = !isCancelled && (appStatus === 'pending approval' || appStatus === 'pending' || (l as any).bookingConfirmationStage === 'tentative');
-        const stage = isCancelled ? 'Cancelled' : (isPending ? 'Pending Admin Approval' : 'Confirmed');
+        const isPending = !isCancelled && (appStatus === 'pending approval' || appStatus === 'pending' || String((l as any).bookingConfirmationStage || '').toLowerCase() === 'tentative');
+        const resolvedOfferOrMilestone = resolveLeadBookingStage(l);
+        const stage = isCancelled
+          ? 'Cancelled'
+          : isBookingOfferStage(resolvedOfferOrMilestone)
+          ? resolvedOfferOrMilestone
+          : (isPending ? 'Pending Admin Approval' : resolvedOfferOrMilestone || 'Confirmed');
         const bookingDisplayId = formatBookingId(l);
 
         const submittedAtRaw = resolveBookingSubmittedAt(l);
@@ -2180,6 +2366,9 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
   const [projectName, setProjectName] = useState('Fia Aangan');
   const [unitNumber, setUnitNumber] = useState('');
   const [configuration, setConfiguration] = useState('');
+  const [carpetAreaInput, setCarpetAreaInput] = useState('');
+  const [otherChargesInput, setOtherChargesInput] = useState('');
+  const [addBookingErrors, setAddBookingErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
   const [dealValue, setDealValue] = useState('3500000');
   const [bookingRevenueInput, setBookingRevenueInput] = useState('');
   const [tokenPaid, setTokenPaid] = useState('100000');
@@ -2208,6 +2397,17 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       return;
     }
 
+    const mandatoryCheck = validateBookingMandatoryFields({
+      carpetArea: carpetAreaInput,
+      otherCharges: otherChargesInput,
+    });
+    if (!mandatoryCheck.valid) {
+      setAddBookingErrors(mandatoryCheck.errors);
+      alert(mandatoryCheck.message);
+      return;
+    }
+    setAddBookingErrors({});
+
     if (
       !selectedLeadId ||
       !applicantName.trim() ||
@@ -2218,7 +2418,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       parseAgreementValue(dealValue) <= 0 ||
       !tokenPaid.trim()
     ) {
-      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Config, Total Deal Value, and Token Paid) before submitting.');
+      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Config, Carpet Area, Other Charges, Total Deal Value, and Token Paid) before submitting.');
       return;
     }
 
@@ -2264,8 +2464,9 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
             nowIso,
           })
         : {};
+      const stageFields = buildBookingStageFields(bookingStage);
       // Update existing lead with booking info and persist in-place (never creating an extra lead)
-      const updatedTargetLead: Lead = {
+      const baseTargetLead: Lead = {
         ...targetLead,
         bookingCustomerName: applicantName.trim() || targetLead.bookingCustomerName || targetLead.name,
         bookingCustomerPhone: applicantPhone.trim() || targetLead.bookingCustomerPhone || targetLead.phone,
@@ -2285,13 +2486,20 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         status: 'Booked',
         ...submissionPatch,
         ...approvalPatch,
-        bookingStatus: bookingStage,
-        bookingConfirmationStage: bookingStage === 'Tentative Confirm' ? 'Tentative' : 'Confirmed',
+        bookingStage: stageFields.bookingStage,
+        bookingStatus: stageFields.bookingStatus,
+        bookingConfirmationStage: stageFields.bookingConfirmationStage,
+        ...(stageFields.bookingOfferCategory ? { bookingOfferCategory: stageFields.bookingOfferCategory } : {}),
         cancellationReason: undefined,
         cancelledAt: undefined,
         cancellationNotes: undefined,
         bookedBySales: bookedBySales || targetLead.assignedTo || currentUser?.name || 'Sandeep Sharma'
       } as Lead;
+      const updatedTargetLead = applyCanonicalBookingDetailAliases(
+        baseTargetLead,
+        mandatoryCheck.carpetArea,
+        mandatoryCheck.otherCharges
+      );
 
       if (!await syncLeadToFirebase(updatedTargetLead)) return;
       if (onUpdateLead) {
@@ -2420,14 +2628,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         if (!matchesAccountantBranchFilter(branchTargetLead, branchFilter, liveStaff)) return false;
       }
 
-      let matchesFilter = true;
-      const bStage = String(b.stage || '');
-      const bStageLower = bStage.toLowerCase();
-      if (filter === 'Confirmed Bookings' || filter === 'Confirmed') matchesFilter = bStageLower === 'confirmed';
-      else if (filter === 'Tentative') matchesFilter = bStageLower.includes('tentative');
-      else if (filter === 'Cancel' || filter === 'Cancelled') matchesFilter = bStageLower.includes('cancel') || Boolean((b as any).isCancelled);
-      else if (filter === 'All' || filter === 'All Bookings') matchesFilter = true;
-
+      const matchesFilter = matchesBookingStageFilter({ ...b, rawLead: ld }, filter);
       if (!matchesFilter) return false;
 
       if (projectFilter !== 'All') {
@@ -2616,6 +2817,8 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
               <option value="All Bookings">All Bookings</option>
               <option value="Confirmed">Confirmed</option>
               <option value="Tentative">Tentative</option>
+              <option value="Growmore Offer">✨ Growmore Offer</option>
+              <option value="Developer Offer">🏢 Developer Offer</option>
               <option value="Cancel">Cancel</option>
             </select>
 
@@ -2824,11 +3027,15 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                         <td className="p-3">
                           <span className={`inline-block px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider ${
                             rowStage === 'Confirmed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                            rowStage === 'Growmore Offer' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' :
+                            rowStage === 'Developer Offer' ? 'bg-purple-50 text-purple-700 border border-purple-200' :
                             rowStage === 'Agreement Executed' ? 'bg-purple-50 text-purple-700 border border-purple-200' :
                             isPending ? 'bg-amber-100 text-amber-900 border border-amber-300 font-extrabold' :
                             'bg-blue-50 text-blue-700 border border-blue-200'
                           }`}>
-                            {isPending ? '⏳ PENDING APPROVAL' : `✅ ${rowStage || 'Active'}`}
+                            {isPending && !isBookingOfferStage(rowStage) ? '⏳ PENDING APPROVAL' : (
+                              isBookingOfferStage(rowStage) ? `🎯 ${rowStage}` : `✅ ${rowStage || 'Active'}`
+                            )}
                           </span>
                         </td>
                         <td className="p-3 text-slate-500 font-semibold">{sourceStr}</td>
@@ -3052,6 +3259,52 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    Carpet Area (sq.ft.) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 650 sq.ft."
+                    value={carpetAreaInput}
+                    onChange={(e) => {
+                      setCarpetAreaInput(e.target.value);
+                      if (addBookingErrors.carpetArea) setAddBookingErrors(prev => ({ ...prev, carpetArea: undefined }));
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-bold text-slate-900 focus:outline-none ${
+                      addBookingErrors.carpetArea ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-500'
+                    }`}
+                  />
+                  {addBookingErrors.carpetArea && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{addBookingErrors.carpetArea}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    Other Things / Other Charges <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Parking ₹1,50,000, Floor Rise, Society Charges (or ₹ 0 / Nil)"
+                    value={otherChargesInput}
+                    onChange={(e) => {
+                      setOtherChargesInput(e.target.value);
+                      if (addBookingErrors.otherCharges) setAddBookingErrors(prev => ({ ...prev, otherCharges: undefined }));
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-bold text-slate-900 focus:outline-none ${
+                      addBookingErrors.otherCharges ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-500'
+                    }`}
+                  />
+                  {addBookingErrors.otherCharges && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{addBookingErrors.otherCharges}</p>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-purple-800 font-bold mb-1 flex items-center justify-between">
                   <span>Booking Revenue (₹) <span className="text-slate-400 text-[10px] font-normal lowercase">(optional)</span></span>
@@ -3098,6 +3351,8 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <option value="Confirmed">🟢 Confirmed</option>
                     <option value="Tentative Confirm">🟡 Tentative Confirm</option>
                     <option value="Token Paid">🔵 Token Paid</option>
+                    <option value="Growmore Offer">✨ Growmore Offer</option>
+                    <option value="Developer Offer">🏢 Developer Offer</option>
                   </select>
                 </div>
               </div>
@@ -3218,7 +3473,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Project & Unit</span>
                     <p className="font-extrabold text-slate-900 mt-1">{unitDetails || bk.projectUnit || '—'}</p>
                     <p className="text-slate-500 text-[11px] mt-0.5">Config: {ld?.unitType || ld?.propertyType || '—'}</p>
-                    <p className="text-slate-500 text-[11px]">Stage: <strong className="text-emerald-700">{bk.stage || 'Confirmed'}</strong></p>
+                    <p className="text-slate-500 text-[11px]">Carpet: <strong className="font-mono text-slate-700">{extractBookingCarpetArea(ld || bk) || '—'}</strong></p>
+                    <p className="text-slate-500 text-[11px]">Other Charges: <strong className="text-slate-700">{extractBookingOtherCharges(ld || bk) || '—'}</strong></p>
+                    <p className="text-slate-500 text-[11px]">Booking Stage: <strong className="text-indigo-700">{resolveLeadBookingStage(ld || bk)}</strong></p>
+                    <p className="text-slate-500 text-[11px]">Status: <strong className="text-emerald-700">{bk.stage || 'Confirmed'}</strong></p>
                   </div>
 
                   <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-1.5">

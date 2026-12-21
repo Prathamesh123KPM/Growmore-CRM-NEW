@@ -51,9 +51,15 @@ import {
   normalizeBookingBranchName,
   resolveBookingRecordBranchAndOwners,
   scopeBookingRecordsForUser,
-  validateBookingBranchQueryAccess
+  validateBookingBranchQueryAccess,
 } from './src/utils/bookingAccessUtils';
 import { filterSSEEventForRecipient } from './src/utils/leadNotificationRouting';
+import {
+  applyCanonicalBookingDetailAliases,
+  shouldEnforceBookingMandatoryValidationOnUpdate,
+  validateBookingMandatoryFields,
+} from './src/utils/bookingValidationUtils';
+import { buildBookingStageFields } from './src/utils/bookingStageUtils';
 import {
   extractUserFromRequest,
   canAccessView,
@@ -1721,6 +1727,88 @@ app.get('/api/bookings/:id', (req, res) => {
   }
 });
 
+// POST /api/bookings - Submit a booking with backend validation for mandatory Carpet Area & Other Charges
+app.post('/api/bookings', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const branchAccess = validateBookingBranchQueryAccess(reqUser, req.body?.branch, RAW_STAFF_LIST);
+    if (!branchAccess.allowed) {
+      return res.status(branchAccess.status || 403).json({
+        error: 'Access Restricted',
+        message: branchAccess.reason,
+        code: 403,
+        allowed: false,
+      });
+    }
+
+    const payload = req.body?.booking || req.body?.lead || req.body;
+    if (!payload || (!payload.id && !payload.leadId && !payload.displayId)) {
+      return res.status(400).json({ error: 'Booking payload with lead id is required' });
+    }
+
+    const validation = validateBookingMandatoryFields(payload);
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: 'Validation Error',
+        message: validation.message,
+        fieldErrors: validation.errors,
+        code: 400,
+      });
+    }
+
+    let currentServerLeads = [...cachedServerLeads];
+    if (currentServerLeads.length === 0) {
+      currentServerLeads = readLeadsFromFile();
+    }
+
+    const rawId = payload.leadId || payload.id || payload.displayId;
+    const cleanId = String(rawId).replace(/^BK-/i, '').replace(/^#/, '').trim();
+    const idx = currentServerLeads.findIndex(
+      l =>
+        String(l.id || '') === String(rawId) ||
+        String(l.id || '').replace(/^#/, '') === cleanId ||
+        String(l.displayId || '').replace(/^#/, '') === cleanId
+    );
+    const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    const requestedStage = payload.bookingStage || payload.bookingOfferCategory || payload.bookingConfirmationStage || payload.bookingStatus;
+    const stagePatch = requestedStage ? buildBookingStageFields(requestedStage) : {};
+    const mergedCandidate = applyCanonicalBookingDetailAliases(
+      { ...(existingLead || {}), ...payload, ...stagePatch, status: payload.status || 'Booked' },
+      validation.carpetArea,
+      validation.otherCharges
+    );
+
+    if (reqUser && !canUserViewAllBranchBookings(reqUser) && !canUserAccessBookingRecord(reqUser, mergedCandidate, RAW_STAFF_LIST)) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'You do not have permission to submit bookings for another branch.',
+        code: 403,
+        allowed: false,
+      });
+    }
+
+    if (idx !== -1) {
+      currentServerLeads[idx] = mergedCandidate;
+    } else {
+      currentServerLeads.unshift(mergedCandidate);
+    }
+
+    cachedServerLeads = currentServerLeads;
+    writeLeadsToFile(currentServerLeads);
+
+    broadcastSSE({
+      type: 'LEAD_UPDATED',
+      lead: mergedCandidate,
+      timestamp: new Date().toISOString(),
+    });
+
+    return res.status(200).json({ success: true, booking: mergedCandidate });
+  } catch (err: any) {
+    console.error('Error in POST /api/bookings:', err);
+    return res.status(500).json({ error: 'Failed to submit booking', message: err.message });
+  }
+});
+
 // POST /api/leads/update - Authoritative update of single lead record across all devices
 app.post('/api/leads/update', (req, res) => {
   try {
@@ -1757,6 +1845,25 @@ app.post('/api/leads/update', (req, res) => {
         code: 403,
         allowed: false
       });
+    }
+
+    if (shouldEnforceBookingMandatoryValidationOnUpdate(lead, existingLead)) {
+      const bookingValidation = validateBookingMandatoryFields({
+        carpetArea: lead.carpetAreaSqft ?? lead.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
+        otherCharges: lead.otherCharges ?? lead.otherThings ?? existingLead?.otherCharges ?? existingLead?.otherThings,
+      });
+      if (!bookingValidation.valid) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: bookingValidation.message,
+          fieldErrors: bookingValidation.errors,
+          code: 400,
+        });
+      }
+      Object.assign(
+        lead,
+        applyCanonicalBookingDetailAliases({}, bookingValidation.carpetArea, bookingValidation.otherCharges)
+      );
     }
 
     let updatedLead: any;
@@ -1819,6 +1926,25 @@ app.put('/api/leads/:id', (req, res) => {
         code: 403,
         allowed: false
       });
+    }
+
+    if (shouldEnforceBookingMandatoryValidationOnUpdate(updateData, existingLead)) {
+      const bookingValidation = validateBookingMandatoryFields({
+        carpetArea: updateData.carpetAreaSqft ?? updateData.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
+        otherCharges: updateData.otherCharges ?? updateData.otherThings ?? existingLead?.otherCharges ?? existingLead?.otherThings,
+      });
+      if (!bookingValidation.valid) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: bookingValidation.message,
+          fieldErrors: bookingValidation.errors,
+          code: 400,
+        });
+      }
+      Object.assign(
+        updateData,
+        applyCanonicalBookingDetailAliases({}, bookingValidation.carpetArea, bookingValidation.otherCharges)
+      );
     }
 
     let updatedLead: any;

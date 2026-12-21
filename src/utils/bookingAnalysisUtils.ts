@@ -4,6 +4,7 @@ import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getBookingRevenue } from './formatUtils';
 import { isLeadMatchingReportDateFilter } from './dateUtils';
 import { isCancelledBookingRecord } from './accountantBookingUtils';
+import { matchesBookingStageFilter } from './bookingStageUtils';
 
 export interface BookingAnalysisFilterOptions {
   branchFilter?: string;
@@ -145,7 +146,14 @@ export function filterBookingAnalysisRecords(
   for (const l of leads || []) {
     const status = classifyBookingAnalysisStatus(l);
     if (!status) continue;
-    if (bookingStatusFilter !== 'All' && status !== bookingStatusFilter) continue;
+    if (bookingStatusFilter !== 'All') {
+      const bfLower = String(bookingStatusFilter).toLowerCase();
+      if (bfLower === 'growmore offer' || bfLower === 'developer offer' || bfLower === 'token paid') {
+        if (!matchesBookingStageFilter(l, bookingStatusFilter)) continue;
+      } else if (status !== bookingStatusFilter) {
+        continue;
+      }
+    }
 
     if (!matchesBranchSelection(l, branchFilter, staffList)) continue;
     if (!matchesEmployeeSelection(l, employeeFilter, staffList)) continue;
