@@ -13,6 +13,12 @@ import {
   parseAgreementValue
 } from '../utils/bookingCleanupUtils';
 import {
+  buildBookingSubmissionMetadata,
+  buildBookingApprovalMetadata,
+  resolveBookingSubmittedAt,
+  resolveBookingApprovedAt
+} from '../utils/bookingDatesUtils';
+import {
   Search,
   Plus,
   Filter,
@@ -2156,14 +2162,24 @@ export default function LeadsView({
       siteVisitDone: isRevisit ? true : (isBooked ? true : (isPostVisit ? true : leadToUpdate.siteVisitDone)),
       nextFollowUpDate: isBooked ? undefined : resolvedNextDate,
       ...(isBooked ? {
-        bookedAt: leadToUpdate.bookedAt || new Date().toISOString(),
+        ...buildBookingSubmissionMetadata({
+          existingLead: leadToUpdate,
+          submittedBy: userName,
+        }),
         bookingStatus: 'Conducted',
         bookingApprovalStatus: 'Approved',
         bookingConfirmationStage: 'Confirmed',
+        bookingApprovedAt: new Date().toISOString(),
+        bookingApprovedBy: userName,
         bookingCustomerName: leadToUpdate.bookingCustomerName || leadToUpdate.name,
         bookingCustomerPhone: leadToUpdate.bookingCustomerPhone || leadToUpdate.phone
       } : {
         bookedAt: undefined,
+        bookingSubmittedAt: undefined,
+        bookingApprovedAt: undefined,
+        bookingApprovedBy: undefined,
+        bookingApprovalRequestedAt: undefined,
+        bookingApprovalRequestedBy: undefined,
         bookingStatus: undefined,
         bookingApprovalStatus: undefined,
         bookingConfirmationStage: undefined,
@@ -4833,6 +4849,9 @@ export default function LeadsView({
       unqualifiedReason: finalReason,
       notes: updatedNotes,
       bookedAt: undefined,
+      bookingSubmittedAt: undefined,
+      bookingApprovedAt: undefined,
+      bookingApprovedBy: undefined,
       bookingStatus: isCancel ? 'Booking Cancelled' : undefined,
       bookingApprovalStatus: isCancel ? 'Cancelled' : undefined,
       bookingConfirmationStage: undefined,
@@ -5003,6 +5022,9 @@ export default function LeadsView({
       notes: updatedNotes,
       requirement: notesText || stageNotesTargetLead.requirement,
       bookedAt: undefined,
+      bookingSubmittedAt: undefined,
+      bookingApprovedAt: undefined,
+      bookingApprovedBy: undefined,
       bookingStatus: undefined,
       bookingApprovalStatus: undefined,
       bookingConfirmationStage: undefined,
@@ -5422,6 +5444,11 @@ export default function LeadsView({
 
       const isConducted = isBookingConducted;
       const systemNow = new Date().toISOString();
+      const submissionMeta = buildBookingSubmissionMetadata({
+        existingLead: bookingTargetLead,
+        submittedBy: currentUser.name,
+        nowIso: systemNow,
+      });
       const conductedTimestamp = isConducted ? (bookingTargetLead.bookingConductedAt || systemNow) : undefined;
       const conductedDate = isConducted ? (bookingDate || systemNow.split('T')[0]) : undefined;
 
@@ -5473,9 +5500,8 @@ export default function LeadsView({
         bookingCustomerEmail: bookingCustomerEmail.trim() || bookingTargetLead.email,
         bookingCustomerPhone: bookingCustomerPhone.trim() || bookingTargetLead.phone,
         bookingConfirmationStage: bookingConfirmationStage,
+        ...submissionMeta,
         bookingApprovalStatus: approvalStatus,
-        bookingApprovalRequestedBy: currentUser.name,
-        bookingApprovalRequestedAt: systemNow,
         bookingConducted: isConducted,
         bookingStatus: isConducted ? 'Conducted' : 'Pending',
         bookingConductedAt: conductedTimestamp,
@@ -5575,18 +5601,24 @@ export default function LeadsView({
   };
 
   const handleApproveBookingByAdmin = (lead: Lead) => {
-    const nowStr = formatDate(new Date());
+    const approvalNowIso = new Date().toISOString();
+    const nowStr = formatDate(approvalNowIso);
+    const approvalMeta = buildBookingApprovalMetadata({
+      existingLead: lead,
+      approvedBy: currentUser.name,
+      nowIso: approvalNowIso,
+    });
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
-      bookingApprovalStatus: 'Approved',
+      ...approvalMeta,
       changeLogs: [{
         id: `log_approved_${Date.now()}`,
         timestamp: nowStr,
         user: currentUser.name,
         role: currentUser.role,
         action: 'Booking Approved & Confirmed by Admin',
-        details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested}) accepted and confirmed by Sandeep Sharma Admin.`
+        details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested}) accepted and confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
     };
     onUpdateLead(updatedLead);
@@ -5739,6 +5771,9 @@ export default function LeadsView({
         status: finalStatus,
         stage: finalStatus,
         bookedAt: undefined,
+        bookingSubmittedAt: undefined,
+        bookingApprovedAt: undefined,
+        bookingApprovedBy: undefined,
         bookingStatus: undefined,
         bookingApprovalStatus: undefined,
         bookingConfirmationStage: undefined,
@@ -10965,25 +11000,58 @@ export default function LeadsView({
                                   Synced: {lead.syncedAt ? lead.syncedAt.replace(' IST', '') : formatTimeOnly(lead.synced_at!)}
                                 </span>
                               )}
-                              {(lead.status === 'Booked' || lead.bookedAt || (lead.status as string) === 'Booking Cancelled' || lead.bookingApprovalStatus) && (
-                                lead.bookingApprovalStatus === 'Approved' ? (
-                                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-700 text-[10px] font-black block truncate max-w-[170px]" title={`System Booking Date & Time: ${lead.bookedAt ? formatDate(lead.bookedAt) : 'Recorded'}`}>
-                                    🌱 Booked: Confirmed
-                                  </span>
-                                ) : lead.bookingApprovalStatus === 'Cancelled' || (lead.status as string) === 'Booking Cancelled' ? (
-                                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[10px] font-black block truncate max-w-[170px]" title={lead.cancellationReason ? `Reason: ${lead.cancellationReason}` : 'Booking Cancelled'}>
-                                    🚫 Cancelled
-                                  </span>
-                                ) : lead.bookingApprovalStatus === 'Rejected' ? (
-                                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-900 dark:text-rose-300 border border-rose-300 dark:border-rose-700 text-[10px] font-black block truncate max-w-[170px]">
-                                    ❌ Rejected by Admin
-                                  </span>
-                                ) : (
-                                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-black block truncate max-w-[170px] animate-pulse">
-                                    ⏳ Pending from Admin
-                                  </span>
-                                )
-                              )}
+                              {(lead.status === 'Booked' || lead.bookedAt || (lead.status as string) === 'Booking Cancelled' || lead.bookingApprovalStatus) && (() => {
+                                const submittedAt = resolveBookingSubmittedAt(lead);
+                                const approvedAt = resolveBookingApprovedAt(lead);
+                                if (lead.bookingApprovalStatus === 'Approved') {
+                                  return (
+                                    <div className="mt-1 space-y-0.5">
+                                      <span
+                                        className="px-2.5 py-0.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-700 text-[10px] font-black block truncate max-w-[190px]"
+                                        title={`Submitted: ${submittedAt ? formatDate(submittedAt) : 'Recorded'} | Approved: ${approvedAt ? formatDate(approvedAt) : 'Confirmed'}`}
+                                      >
+                                        🌱 Booked: Confirmed
+                                      </span>
+                                      {submittedAt && (
+                                        <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-mono block truncate max-w-[190px]">
+                                          Submitted: {formatDate(submittedAt)}
+                                        </span>
+                                      )}
+                                      {approvedAt && (
+                                        <span className="text-[9.5px] text-emerald-700 dark:text-emerald-400 font-mono font-bold block truncate max-w-[190px]">
+                                          Approved: {formatDate(approvedAt)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                if (lead.bookingApprovalStatus === 'Cancelled' || (lead.status as string) === 'Booking Cancelled') {
+                                  return (
+                                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[10px] font-black block truncate max-w-[190px]" title={lead.cancellationReason ? `Reason: ${lead.cancellationReason}` : 'Booking Cancelled'}>
+                                      🚫 Cancelled
+                                    </span>
+                                  );
+                                }
+                                if (lead.bookingApprovalStatus === 'Rejected') {
+                                  return (
+                                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-900 dark:text-rose-300 border border-rose-300 dark:border-rose-700 text-[10px] font-black block truncate max-w-[190px]">
+                                      ❌ Rejected by Admin
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <div className="mt-1 space-y-0.5">
+                                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[10px] font-black block truncate max-w-[190px] animate-pulse">
+                                      ⏳ Pending from Admin
+                                    </span>
+                                    {submittedAt && (
+                                      <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-mono block truncate max-w-[190px]">
+                                        Submitted: {formatDate(submittedAt)}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
 

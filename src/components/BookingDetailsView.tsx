@@ -12,6 +12,12 @@ import { goBackInCRM } from '../utils/navigationHistory';
 import { isBookedLead, parseAgreementValue } from '../leadRouting';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip } from '../utils/formatUtils';
 import {
+  buildBookingApprovalMetadata,
+  resolveBookingSubmittedAt,
+  resolveBookingApprovedAt,
+  getBookingTimelineSummary
+} from '../utils/bookingDatesUtils';
+import {
   isAccountantUser,
   isCancelledBookingRecord,
   getBrokerageReceivedYesNo,
@@ -469,35 +475,43 @@ export default function BookingDetailsView({
   const handleExportCSV = () => {
     const headers = [
       'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No',
-      'Agreement Value', 'Booked Date', 'Loan Status', 'Bank Name', 'Loan Sanction Amount',
+      'Agreement Value', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
+      'Loan Status', 'Bank Name', 'Loan Sanction Amount',
       'Agreement Status', 'Agreement Reg No', 'Brokerage Status',
       'Invoice Number', 'Invoice Date',
       'Channel Partner', 'Brokerage Received Amount', 'Assigned Executive'
     ];
-    const rows = filteredBookingsWithInvoice.map(l => [
-      l.bookingCustomerName || l.name,
-      l.phone,
-      l.email || '',
-      l.projectInterested,
-      l.unitType || l.propertyType || '',
-      l.unitNumber || '',
-      (() => {
-        const num = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
-        return num > 0 ? formatINR(num) : '';
-      })(),
-      l.bookedAt ? formatDate(l.bookedAt) : (l.createdDate ? formatDate(l.createdDate) : ''),
-      l.loanStatus || 'Self Funded',
-      l.bankName || 'N/A',
-      l.loanAmount ? formatINR(l.loanAmount) : 'N/A',
-      l.agreementStatus || 'Pending',
-      l.agreementNumber || 'N/A',
-      l.brokerageStatus || 'Pending',
-      l.invoiceNumber || 'Not Issued',
-      l.invoiceDate || 'N/A',
-      l.channelPartnerName || 'Direct',
-      l.brokerageReceivedAmount ? formatINR(l.brokerageReceivedAmount) : 'N/A',
-      l.assignedTo || 'Unassigned'
-    ]);
+    const rows = filteredBookingsWithInvoice.map(l => {
+      const timeline = getBookingTimelineSummary(l);
+      return [
+        l.bookingCustomerName || l.name,
+        l.phone,
+        l.email || '',
+        l.projectInterested,
+        l.unitType || l.propertyType || '',
+        l.unitNumber || '',
+        (() => {
+          const num = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
+          return num > 0 ? formatINR(num) : '';
+        })(),
+        timeline.submittedAt ? formatDate(timeline.submittedAt) : (l.createdDate ? formatDate(l.createdDate) : ''),
+        l.bookingApprovalRequestedBy || l.assignedTo || 'Unassigned',
+        timeline.approvedAt ? formatDate(timeline.approvedAt) : (l.bookingApprovalStatus || 'Pending Approval'),
+        l.bookingApprovedBy || (timeline.approvedAt ? 'Sandeep Sharma' : '—'),
+        timeline.turnaroundLabel,
+        l.loanStatus || 'Self Funded',
+        l.bankName || 'N/A',
+        l.loanAmount ? formatINR(l.loanAmount) : 'N/A',
+        l.agreementStatus || 'Pending',
+        l.agreementNumber || 'N/A',
+        l.brokerageStatus || 'Pending',
+        l.invoiceNumber || 'Not Issued',
+        l.invoiceDate || 'N/A',
+        l.channelPartnerName || 'Direct',
+        l.brokerageReceivedAmount ? formatINR(l.brokerageReceivedAmount) : 'N/A',
+        l.assignedTo || 'Unassigned'
+      ];
+    });
     exportDataToCSV('booking_milestones_details_report', headers, rows);
   };
 
@@ -896,7 +910,9 @@ export default function BookingDetailsView({
           {filteredBookingsWithInvoice.map((lead) => {
             const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
             const agreementVal = valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : 'Not specified');
-            const bookedDate = lead.bookedAt ? formatDate(lead.bookedAt) : lead.createdDate;
+            const timeline = getBookingTimelineSummary(lead);
+            const submittedDateStr = timeline.submittedAt ? formatDate(timeline.submittedAt) : (lead.createdDate || '—');
+            const approvedDateStr = timeline.approvedAt ? formatDate(timeline.approvedAt) : null;
 
             return (
               <div
@@ -1012,22 +1028,28 @@ export default function BookingDetailsView({
                       {isOwnerSandeep ? (
                         <button
                           onClick={() => {
-                            const nowStr = formatDate(new Date());
+                            const approvalNowIso = new Date().toISOString();
+                            const nowStr = formatDate(approvalNowIso);
+                            const approvalPatch = buildBookingApprovalMetadata({
+                              existingLead: lead,
+                              approvedBy: currentUser.name,
+                              nowIso: approvalNowIso,
+                            });
                             const updatedLead: Lead = {
                               ...lead,
                               status: 'Booked',
-                              bookingApprovalStatus: 'Approved',
+                              ...approvalPatch,
                               changeLogs: [{
                                 id: `log_approved_${Date.now()}`,
                                 timestamp: nowStr,
                                 user: currentUser.name,
                                 role: currentUser.role,
                                 action: 'Booking Approved & Confirmed by Admin',
-                                details: `Booking for ${lead.bookingCustomerName || lead.name} accepted & confirmed by Sandeep Sharma Admin.`
+                                details: `Booking for ${lead.bookingCustomerName || lead.name} accepted & confirmed by ${currentUser.name} Admin on ${nowStr}.`
                               }, ...(lead.changeLogs || [])]
                             };
                             onUpdateLead(updatedLead);
-                            alert(`🎉 Booking Confirmed by Sandeep Sharma Admin!`);
+                            alert(`🎉 Booking Confirmed by ${currentUser.name} Admin!`);
                           }}
                           className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-xs cursor-pointer transition-all"
                         >
@@ -1058,9 +1080,25 @@ export default function BookingDetailsView({
                     <p className="text-[11px] font-bold text-slate-800 mt-1">
                       {lead.unitType || 'Flat'} {lead.unitNumber ? `· Unit ${lead.unitNumber}` : ''} {lead.buildingName ? `(${lead.buildingName})` : ''}
                     </p>
-                    <p className="text-[10px] text-slate-500 font-medium">
-                      Booked On: {bookedDate}
-                    </p>
+                    <div className="space-y-0.5 pt-1 text-[10px] font-mono">
+                      <p className="text-slate-600">
+                        <span className="font-sans font-bold text-slate-500 uppercase text-[9px] mr-1">Submitted:</span>
+                        <span className="font-bold text-slate-800">{submittedDateStr}</span>
+                      </p>
+                      <p className={approvedDateStr ? 'text-emerald-700' : 'text-amber-700'}>
+                        <span className="font-sans font-bold text-slate-500 uppercase text-[9px] mr-1">Approved:</span>
+                        <span className="font-bold">{approvedDateStr || (lead.bookingApprovalStatus === 'Cancelled' || (lead.status as string) === 'Booking Cancelled' ? 'Cancelled' : 'Pending Admin')}</span>
+                      </p>
+                      <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-sans font-extrabold ${
+                        timeline.isDelayedAdminSide
+                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                          : approvedDateStr
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {timeline.turnaroundLabel}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Step 2 Box: Loan Status */}
@@ -1140,6 +1178,7 @@ export default function BookingDetailsView({
                   <th className="p-4 min-w-[160px]">BUYER NAME</th>
                   <th className="p-4 min-w-[140px]">PROJECT & UNIT</th>
                   <th className="p-4 min-w-[130px]">AGREEMENT VAL</th>
+                  <th className="p-4 min-w-[195px]">SUBMITTED &amp; APPROVED DATES</th>
                   <th className="p-4 min-w-[130px]">STATUS / CONDUCTED</th>
                   <th className="p-4 min-w-[140px]">2. HOME LOAN SANCTIONED</th>
                   <th className="p-4 min-w-[140px]">3. AGREEMENT DONE</th>
@@ -1176,6 +1215,36 @@ export default function BookingDetailsView({
                       {(() => {
                         const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
                         return valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : '-');
+                      })()}
+                    </td>
+                    <td className="p-4 whitespace-nowrap">
+                      {(() => {
+                        const timeline = getBookingTimelineSummary(lead);
+                        const subStr = timeline.submittedAt ? formatDate(timeline.submittedAt) : (lead.createdDate || '—');
+                        const appStr = timeline.approvedAt ? formatDate(timeline.approvedAt) : null;
+                        return (
+                          <div className="space-y-0.5 text-[10.5px]">
+                            <div>
+                              <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Submitted:</span>
+                              <span className="font-mono font-bold text-slate-800">{subStr}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Approved:</span>
+                              <span className={`font-mono font-bold ${appStr ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {appStr || 'Pending Admin'}
+                              </span>
+                            </div>
+                            <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                              timeline.isDelayedAdminSide
+                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                : appStr
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            }`}>
+                              {timeline.turnaroundLabel}
+                            </span>
+                          </div>
+                        );
                       })()}
                     </td>
                     <td className="p-4">

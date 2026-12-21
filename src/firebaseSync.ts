@@ -71,11 +71,17 @@ export function cleanLeadForFirestore(lead: Lead): Record<string, any> {
   }
 
   const st = typeof lead.status === 'string' ? lead.status.toLowerCase().trim() : '';
-  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'won', 'booking approved'];
-  if (!bookedStatuses.includes(st)) {
+  const appSt = typeof lead.bookingApprovalStatus === 'string' ? lead.bookingApprovalStatus.toLowerCase().trim() : '';
+  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'won', 'booking approved', 'booking cancelled'];
+  if (!bookedStatuses.includes(st) && !appSt) {
     delete jsonClean.bookedAt;
+    delete jsonClean.bookingSubmittedAt;
+    delete jsonClean.bookingApprovedAt;
+    delete jsonClean.bookingApprovedBy;
     delete jsonClean.bookingStatus;
     delete jsonClean.bookingApprovalStatus;
+    delete jsonClean.bookingApprovalRequestedAt;
+    delete jsonClean.bookingApprovalRequestedBy;
     delete jsonClean.bookingConfirmationStage;
     delete jsonClean.bookingCustomerName;
     delete jsonClean.bookingCustomerPhone;

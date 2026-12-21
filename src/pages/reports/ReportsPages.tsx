@@ -25,6 +25,7 @@ import {
 } from 'recharts';
 import { Badge } from '../../components/shared/Badge';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly, formatNumber, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
+import { getBookingTimelineSummary } from '../../utils/bookingDatesUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
@@ -8642,6 +8643,36 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
     })).sort((a, b) => b.count - a.count);
   }, [systemBookedLeads]);
 
+  const handleExportAccountabilityCSV = () => {
+    const headers = [
+      'Customer Name',
+      'Project & Unit',
+      'Submitted By (Employee)',
+      'Booking Submitted Date',
+      'Booking Approved Date',
+      'Approved By',
+      'Turnaround / Accountability',
+      'Booking Status',
+      'Agreement Value',
+    ];
+    const rows = filteredReportBookingLeads.map(lead => {
+      const timeline = getBookingTimelineSummary(lead);
+      const val = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
+      return [
+        lead.bookingCustomerName || lead.name,
+        `${lead.bookingProjectName || lead.projectInterested || 'Project'}${lead.bookingUnitNo || lead.unitNumber ? ` · Unit ${lead.bookingUnitNo || lead.unitNumber}` : ''}`,
+        lead.bookingApprovalRequestedBy || lead.assignedTo || 'Unassigned',
+        timeline.submittedAt ? formatDate(timeline.submittedAt) : (lead.createdDate || '—'),
+        timeline.approvedAt ? formatDate(timeline.approvedAt) : (lead.bookingApprovalStatus || 'Pending Approval'),
+        lead.bookingApprovedBy || (timeline.approvedAt ? 'Sandeep Sharma' : '—'),
+        timeline.turnaroundLabel,
+        lead.bookingApprovalStatus || lead.status || 'Booked',
+        val > 0 ? formatINR(val) : '—',
+      ];
+    });
+    exportDataToCSV('booking_submission_approval_accountability_report', headers, rows);
+  };
+
   const handleExportCSV = () => {
     const headers = [
       'Sales Staff',
@@ -9278,6 +9309,112 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
           </div>
 
+        </div>
+
+        {/* Employee Submission vs Admin Approval Accountability Report */}
+        <div className="border border-cyan-200 rounded-2xl overflow-hidden bg-cyan-50/20 p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cyan-200/80 pb-3">
+            <div>
+              <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                ⏱️ BOOKING SUBMISSION &amp; ADMIN APPROVAL ACCOUNTABILITY ({filteredReportBookingLeads.length})
+              </h4>
+              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                Compare when each employee marked <strong>Booking Done</strong> vs when Admin approved it to pinpoint Admin-side delays.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportAccountabilityCSV}
+              className="px-3 py-1.5 rounded-xl bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold text-[11px] cursor-pointer flex items-center gap-1 self-start sm:self-auto shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" /> Export Dates CSV
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse bg-white rounded-xl overflow-hidden border border-cyan-100 shadow-2xs min-w-[780px]">
+              <thead>
+                <tr className="bg-cyan-50/80 border-b border-cyan-200 text-[10px] uppercase font-black text-slate-700 tracking-wider">
+                  <th className="p-3 border-r border-cyan-100">BUYER &amp; PROJECT</th>
+                  <th className="p-3 border-r border-cyan-100">SUBMITTED BY EMPLOYEE</th>
+                  <th className="p-3 border-r border-cyan-100">BOOKING SUBMITTED DATE</th>
+                  <th className="p-3 border-r border-cyan-100">BOOKING APPROVED DATE</th>
+                  <th className="p-3 border-r border-cyan-100">TURNAROUND / DELAY SIDE</th>
+                  <th className="p-3 text-center">STATUS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-sans text-slate-800">
+                {filteredReportBookingLeads.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-slate-400 font-semibold">
+                      No bookings match the active report filters.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredReportBookingLeads.map(lead => {
+                    const timeline = getBookingTimelineSummary(lead);
+                    const subBy = lead.bookingApprovalRequestedBy || lead.assignedTo || 'Unassigned';
+                    const appBy = lead.bookingApprovedBy || (timeline.approvedAt ? 'Sandeep Sharma' : null);
+                    const statusLabel = isCancelledBookingRecord(lead)
+                      ? 'Cancelled'
+                      : lead.bookingApprovalStatus || lead.status || 'Booked';
+
+                    return (
+                      <tr key={lead.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="p-3 border-r border-slate-100">
+                          <span className="font-bold text-slate-900 block">{lead.bookingCustomerName || lead.name}</span>
+                          <span className="text-[10.5px] text-slate-500">
+                            {lead.bookingProjectName || lead.projectInterested || 'Growmore Project'}
+                            {(lead.bookingUnitNo || lead.unitNumber) ? ` · Unit ${lead.bookingUnitNo || lead.unitNumber}` : ''}
+                          </span>
+                        </td>
+                        <td className="p-3 border-r border-slate-100 font-semibold text-slate-700">
+                          {subBy}
+                        </td>
+                        <td className="p-3 border-r border-slate-100 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {timeline.submittedAt ? formatDate(timeline.submittedAt) : (lead.createdDate || '—')}
+                        </td>
+                        <td className="p-3 border-r border-slate-100 whitespace-nowrap">
+                          {timeline.approvedAt ? (
+                            <div>
+                              <span className="font-mono font-bold text-emerald-700 block">{formatDate(timeline.approvedAt)}</span>
+                              {appBy && <span className="text-[10px] text-slate-500">by {appBy}</span>}
+                            </div>
+                          ) : (
+                            <span className="font-bold text-amber-700">
+                              {isCancelledBookingRecord(lead) ? '—' : 'Pending Admin Approval'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 border-r border-slate-100 whitespace-nowrap">
+                          <span className={`inline-block px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border ${
+                            timeline.isDelayedAdminSide
+                              ? 'bg-rose-50 text-rose-800 border-rose-200'
+                              : timeline.approvedAt
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}>
+                            {timeline.turnaroundLabel}
+                          </span>
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                            statusLabel === 'Approved' || statusLabel === 'Booked'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : statusLabel === 'Cancelled'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {statusLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Invoice Records & Tracking Report */}

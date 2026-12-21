@@ -39,6 +39,7 @@ import { deduplicateIncomingLead, processIncomingLeadsBatch } from './utils/lead
 import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries24h, resolveMissedLeadState, scopeLeadsByRoleAndBranch, isLeadMissedCall, isOverdueFollowup, isLeadNewEnquiry, isLeadNoFutureActivity } from './services/crmMetricsService';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
+import { buildBookingApprovalMetadata, resolveBookingSubmittedAt } from './utils/bookingDatesUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
 import { cleanExistingLeadRecords } from './services/formProjectMappingService';
 import { ensureLeadDisplayIds } from './services/displayIdService';
@@ -1548,6 +1549,11 @@ export default function App() {
                                 </p>
                                 <p className="text-[10px] text-slate-400 mt-0.5">
                                   Requested by: <strong>{lead.bookingApprovalRequestedBy || lead.assignedTo || 'Executive'}</strong>
+                                  {resolveBookingSubmittedAt(lead) && (
+                                    <span className="ml-1.5 font-mono text-slate-500 dark:text-slate-400">
+                                      • Submitted: {formatDate(resolveBookingSubmittedAt(lead))}
+                                    </span>
+                                  )}
                                 </p>
                               </div>
                             </div>
@@ -1556,10 +1562,25 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const approvalNowIso = new Date().toISOString();
+                                  const approvalPatch = buildBookingApprovalMetadata({
+                                    existingLead: lead,
+                                    approvedBy: currentUser?.name || 'Sandeep Sharma',
+                                    nowIso: approvalNowIso,
+                                  });
                                   handleUpdateLead({
                                     ...lead,
                                     status: 'Booked',
-                                    bookingApprovalStatus: 'Approved'
+                                    stage: 'Booked' as any,
+                                    ...approvalPatch,
+                                    changeLogs: [{
+                                      id: `log_approved_${Date.now()}`,
+                                      timestamp: formatDate(approvalNowIso),
+                                      user: currentUser?.name || 'Sandeep Sharma',
+                                      role: currentUser?.role || 'Super Admin',
+                                      action: 'Booking Approved & Confirmed by Admin',
+                                      details: `Booking approved by ${currentUser?.name || 'Sandeep Sharma'} at ${formatDate(approvalNowIso)}.`,
+                                    }, ...(lead.changeLogs || [])],
                                   });
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"

@@ -35,6 +35,12 @@ import {
 } from '../../utils/bookingCleanupUtils';
 import { isDemoModeAllowed } from '../../utils/envUtils';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
+import {
+  buildBookingSubmissionMetadata,
+  buildBookingApprovalMetadata,
+  resolveBookingSubmittedAt,
+  resolveBookingApprovedAt
+} from '../../utils/bookingDatesUtils';
 import { isQaTestLead, isQaTestBooking } from '../../utils/qaTestDataCleanup';
 
 export interface BookingItem {
@@ -51,6 +57,8 @@ export interface BookingItem {
   source: string;
   bookedBySales: string;
   bookedOn: string;
+  bookingSubmittedAt?: string;
+  bookingApprovedAt?: string;
   agreementValue?: string;
   amountNumber?: number;
   bookingRevenue?: number;
@@ -155,9 +163,14 @@ function FullBookingModal({
   })();
 
   const cleanPhone = (lead.phone || '').replace(/[^0-9]/g, '');
-  const bookedDateFormatted = lead.bookedAt
-    ? formatDate(lead.bookedAt)
+  const submittedAtRaw = resolveBookingSubmittedAt(lead);
+  const approvedAtRaw = resolveBookingApprovedAt(lead);
+  const bookedDateFormatted = submittedAtRaw
+    ? formatDate(submittedAtRaw)
     : (lead.createdDate || 'Recent');
+  const approvedDateFormatted = approvedAtRaw
+    ? formatDate(approvedAtRaw)
+    : (isPending ? 'Pending Admin Approval' : isCancelled ? 'Not Approved' : 'Confirmed');
 
   const handleSaveEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -270,11 +283,18 @@ function FullBookingModal({
           )}
 
           {isApproved && (
-            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center gap-2.5 text-emerald-900 text-xs shadow-xs">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <div>
-                <strong className="font-black text-emerald-950">Booking Verified & Confirmed!</strong> This property deal has been officially approved by Sandeep Sharma Admin.
+            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-emerald-900 text-xs shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <strong className="font-black text-emerald-950">Booking Verified & Confirmed!</strong> This property deal has been officially approved by {lead.bookingApprovedBy || 'Sandeep Sharma'} Admin.
+                </div>
               </div>
+              {approvedAtRaw && (
+                <span className="text-[11px] font-mono font-bold text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 shrink-0">
+                  Approved: {approvedDateFormatted}
+                </span>
+              )}
             </div>
           )}
 
@@ -336,10 +356,13 @@ function FullBookingModal({
             </p>
             <span className="text-[10px] text-slate-500 block truncate">{lead.bookingProjectName || lead.projectInterested || '—'}</span>
           </div>
-          <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
-            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Submitted By Sales</span>
-            <p className="text-sm font-black text-slate-800 mt-1 truncate">{submittedByName}</p>
-            <span className="text-[10px] text-slate-400 block font-mono">{bookedDateFormatted}</span>
+          <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-1">
+            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Submitted & Approved</span>
+            <p className="text-xs font-black text-slate-800 truncate">{submittedByName}</p>
+            <span className="text-[10px] text-slate-500 block font-mono">Sub: {bookedDateFormatted}</span>
+            <span className={`text-[10px] block font-mono font-bold ${approvedAtRaw ? 'text-emerald-700' : 'text-amber-700'}`}>
+              Appr: {approvedDateFormatted}
+            </span>
           </div>
         </div>
 
@@ -727,6 +750,18 @@ function FullBookingModal({
                     </div>
 
                     <div className="flex justify-between items-center text-xs">
+                      <span className="text-slate-500 font-medium">Booking Submitted Date:</span>
+                      <span className="text-slate-800 font-mono font-bold">{bookedDateFormatted}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-slate-500 font-medium">Booking Approved Date:</span>
+                      <span className={`font-mono font-bold ${approvedAtRaw ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {approvedDateFormatted}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-xs">
                       <span className="text-slate-500 font-medium">Source Attribution:</span>
                       <span className="text-slate-600 font-medium">{lead.source || '—'}</span>
                     </div>
@@ -772,8 +807,12 @@ function FullBookingModal({
 
         {/* ── MODAL FOOTER ACTIONS ── */}
         <div className="p-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-slate-500 flex items-center gap-2">
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-mono text-[11px]">Submitted: {bookedDateFormatted}</span>
+            <span>•</span>
+            <span className={`font-mono text-[11px] font-bold ${approvedAtRaw ? 'text-emerald-700' : 'text-amber-700'}`}>
+              Approved: {approvedDateFormatted}
+            </span>
             <span>•</span>
             <span className="font-medium text-slate-700">By: {submittedByName}</span>
           </div>
@@ -964,28 +1003,32 @@ export function AdminBookingsPage({
 
   // Confirm Deal Handler
   const handleAcceptBooking = (lead: Lead) => {
-    const nowStr = formatDate(new Date());
+    const approvalNowIso = new Date().toISOString();
+    const nowStr = formatDate(approvalNowIso);
+    const approvalPatch = buildBookingApprovalMetadata({
+      existingLead: lead,
+      approvedBy: currentUser.name,
+      nowIso: approvalNowIso,
+    });
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
       stage: 'Booked',
-      bookingApprovalStatus: 'Approved',
-      bookingConfirmationStage: 'Confirmed',
-      bookingStatus: 'Conducted',
+      ...approvalPatch,
       changeLogs: [{
         id: `log_approved_${Date.now()}`,
         timestamp: nowStr,
         user: currentUser.name,
         role: currentUser.role,
         action: 'Booking Approved & Confirmed by Admin',
-        details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested || lead.bookingProjectName || 'Property'}) accepted & confirmed by Sandeep Sharma Admin.`
+        details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested || lead.bookingProjectName || 'Property'}) accepted & confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
     };
     onUpdateLead(updatedLead);
     if (selectedLeadForReview && selectedLeadForReview.id === lead.id) {
       setSelectedLeadForReview(updatedLead);
     }
-    setConfirmationToast(`🎉 Deal Confirmed! Booking for ${lead.bookingCustomerName || lead.name} has been approved.`);
+    setConfirmationToast(`🎉 Deal Confirmed! Booking for ${lead.bookingCustomerName || lead.name} approved on ${nowStr}.`);
     setTimeout(() => setConfirmationToast(null), 5000);
   };
 
@@ -1159,10 +1202,10 @@ export function AdminBookingsPage({
         bookingTokenAmount: tokenStr,
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
-        bookingApprovalStatus: 'Pending Approval',
-        bookingApprovalRequestedBy: newSalesExecutive || targetLead.assignedTo || currentUser.name,
-        bookingApprovalRequestedAt: new Date().toISOString(),
-        bookedAt: new Date().toISOString(),
+        ...buildBookingSubmissionMetadata({
+          existingLead: targetLead,
+          submittedBy: newSalesExecutive || targetLead.assignedTo || currentUser.name,
+        }),
         notes: newNotes.trim() ? `${targetLead.notes ? `${targetLead.notes}\n` : ''}${newNotes.trim()}` : targetLead.notes,
         changeLogs: [{
           id: `log_new_${Date.now()}`,
@@ -1232,10 +1275,10 @@ export function AdminBookingsPage({
       bankName: 'HDFC Bank',
       loanAmount: formatINR(valNum * 0.8),
       status: 'Booked',
-      bookingApprovalStatus: 'Pending Approval',
-      bookingApprovalRequestedBy: exec,
-      bookingApprovalRequestedAt: new Date().toISOString(),
-      bookedAt: new Date().toISOString(),
+      ...buildBookingSubmissionMetadata({
+        existingLead: targetLead,
+        submittedBy: exec,
+      }),
       notes: `Site visit completed. Customer paid ₹1,00,000 token advance. Awaiting admin permission to confirm deal.`,
       changeLogs: [{
         id: `log_new_${Date.now()}`,
@@ -1409,6 +1452,7 @@ export function AdminBookingsPage({
                 <th className="p-3">PROJECT & UNIT</th>
                 <th className="p-3">AGREEMENT VALUE</th>
                 <th className="p-3">SUBMITTED BY EMPLOYEE</th>
+                <th className="p-3">BOOKING DATES</th>
                 <th className="p-3">STATUS</th>
                 <th className="p-3 text-center min-w-[220px]">ADMIN PERMISSION ACTIONS</th>
               </tr>
@@ -1494,8 +1538,35 @@ export function AdminBookingsPage({
                         <td className="p-3">
                           <span className="font-semibold text-slate-800 block">{submittedByName}</span>
                           <span className="text-[10px] text-slate-400 font-mono block">
-                            {lead.bookedAt ? formatDate(lead.bookedAt) : 'Recent'}
+                            Lead {formatLeadId(lead)}
                           </span>
+                        </td>
+
+                        <td className="p-3 whitespace-nowrap">
+                          {(() => {
+                            const subAt = resolveBookingSubmittedAt(lead);
+                            const appAt = resolveBookingApprovedAt(lead);
+                            return (
+                              <div className="space-y-1 text-[10.5px]">
+                                <div>
+                                  <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Submitted:</span>
+                                  <span className="font-mono font-semibold text-slate-800">
+                                    {subAt ? formatDate(subAt) : '—'}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Approved:</span>
+                                  {appAt ? (
+                                    <span className="font-mono font-bold text-emerald-700">{formatDate(appAt)}</span>
+                                  ) : (
+                                    <span className="font-semibold text-amber-700">
+                                      {isLeadPendingStatus ? 'Pending Approval' : '—'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="p-3">
@@ -1553,7 +1624,7 @@ export function AdminBookingsPage({
                 })
               ) : (
                 <tr>
-                  <td colSpan={7} className="p-12 text-center text-slate-500 space-y-3">
+                  <td colSpan={8} className="p-12 text-center text-slate-500 space-y-3">
                     <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold mx-auto text-xl border border-amber-200">
                       ⏳
                     </div>
@@ -1997,6 +2068,8 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
         const stage = isCancelled ? 'Cancelled' : (isPending ? 'Pending Admin Approval' : 'Confirmed');
         const bookingDisplayId = formatBookingId(l);
 
+        const submittedAtRaw = resolveBookingSubmittedAt(l);
+        const approvedAtRaw = resolveBookingApprovedAt(l);
         list.push({
           id: `BK-${realLeadId}`,
           displayId: bookingDisplayId,
@@ -2012,7 +2085,9 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
           bookedBySales: (typeof l.bookingApprovalRequestedBy === 'string' && l.bookingApprovalRequestedBy.trim()) ||
                          (typeof l.siteVisitConductedByName === 'string' && l.siteVisitConductedByName.trim()) ||
                          (typeof l.assignedTo === 'string' && l.assignedTo.trim()) || 'Sandeep Sharma',
-          bookedOn: (typeof l.bookedAt === 'string' && l.bookedAt) ? formatDate(l.bookedAt) : ((typeof l.createdDate === 'string' && l.createdDate) ? l.createdDate : 'Recent'),
+          bookedOn: submittedAtRaw ? formatDate(submittedAtRaw) : ((typeof l.createdDate === 'string' && l.createdDate) ? l.createdDate : 'Recent'),
+          bookingSubmittedAt: submittedAtRaw,
+          bookingApprovedAt: approvedAtRaw,
           agreementValue: valStr,
           amountNumber: valNum,
           bookingRevenue: revNum > 0 ? revNum : undefined,
@@ -2146,6 +2221,20 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       const revValue = parsedAddRev > 0 ? parsedAddRev : undefined;
       const nowStr = formatDate(new Date());
 
+      const nowIso = new Date().toISOString();
+      const submissionPatch = buildBookingSubmissionMetadata({
+        existingLead: targetLead,
+        submittedBy: bookedBySales || targetLead.assignedTo || currentUser?.name || 'Sandeep Sharma',
+        nowIso,
+      });
+      const isDirectApproved = bookingStage !== 'Tentative Confirm';
+      const approvalPatch = isDirectApproved
+        ? buildBookingApprovalMetadata({
+            existingLead: { ...targetLead, ...submissionPatch },
+            approvedBy: currentUser?.name || 'Sandeep Sharma',
+            nowIso,
+          })
+        : {};
       // Update existing lead with booking info and persist in-place (never creating an extra lead)
       const updatedTargetLead: Lead = {
         ...targetLead,
@@ -2165,10 +2254,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         bookingTokenAmount: tokenStr,
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
+        ...submissionPatch,
+        ...approvalPatch,
         bookingStatus: bookingStage,
         bookingConfirmationStage: bookingStage === 'Tentative Confirm' ? 'Tentative' : 'Confirmed',
-        bookingApprovalStatus: bookingStage === 'Tentative Confirm' ? 'Pending Approval' : 'Approved',
-        bookedAt: targetLead.bookedAt || new Date().toISOString(),
         cancellationReason: undefined,
         cancelledAt: undefined,
         cancellationNotes: undefined,
@@ -2620,7 +2709,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                 <th className="p-3">STAGE</th>
                 <th className="p-3">SOURCE</th>
                 <th className="p-3">BOOKED BY SALES</th>
-                <th className="p-3">BOOKED ON</th>
+                <th className="p-3">SUBMITTED / APPROVED DATES</th>
                 <th className="p-3 text-right">ACTIONS</th>
               </tr>
             </thead>
@@ -2676,7 +2765,28 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                         </td>
                         <td className="p-3 text-slate-500 font-semibold">{sourceStr}</td>
                         <td className="p-3 font-medium text-slate-700">{bookedBySalesStr}</td>
-                        <td className="p-3 text-slate-500 font-mono text-[11px]">{bookedOnStr}</td>
+                        <td className="p-3 text-slate-500 font-mono text-[10.5px] whitespace-nowrap">
+                          {(() => {
+                            const subAt = row.bookingSubmittedAt || resolveBookingSubmittedAt(matchedLead);
+                            const appAt = row.bookingApprovedAt || resolveBookingApprovedAt(matchedLead);
+                            return (
+                              <div className="space-y-0.5">
+                                <div>
+                                  <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Sub:</span>
+                                  <span>{subAt ? formatDate(subAt) : bookedOnStr}</span>
+                                </div>
+                                <div>
+                                  <span className="text-slate-400 font-bold uppercase text-[9px] mr-1">Appr:</span>
+                                  {appAt ? (
+                                    <span className="text-emerald-700 font-bold">{formatDate(appAt)}</span>
+                                  ) : (
+                                    <span className="text-amber-700 font-semibold">{isPending ? 'Pending' : '—'}</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </td>
                         <td className="p-3 text-right">
                           <button
                             type="button"
@@ -3095,7 +3205,14 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <span className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Attribution & Timeline</span>
                     <p className="font-bold text-slate-800 mt-1">Sales Exec: {bk.bookedBySales || ld?.assignedTo || '—'}</p>
                     <p className="text-slate-600 mt-0.5">Source: {bk.source || ld?.source || 'Direct'}</p>
-                    <p className="text-slate-500 font-mono text-[11px] mt-0.5">Booked On: {bk.bookedOn || '—'}</p>
+                    <p className="text-slate-600 font-mono text-[11px] mt-1">
+                      Submitted Date: <span className="font-bold text-slate-800">{(bk.bookingSubmittedAt || resolveBookingSubmittedAt(ld)) ? formatDate(bk.bookingSubmittedAt || resolveBookingSubmittedAt(ld)) : (bk.bookedOn || '—')}</span>
+                    </p>
+                    <p className="text-slate-600 font-mono text-[11px] mt-0.5">
+                      Approved Date: <span className={`font-bold ${(bk.bookingApprovedAt || resolveBookingApprovedAt(ld)) ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {(bk.bookingApprovedAt || resolveBookingApprovedAt(ld)) ? formatDate(bk.bookingApprovedAt || resolveBookingApprovedAt(ld)) : 'Pending Admin Approval'}
+                      </span>
+                    </p>
                   </div>
                 </div>
 

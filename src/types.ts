@@ -205,6 +205,9 @@ export interface Lead {
   bookingApprovalStatus?: 'Pending Approval' | 'Approved' | 'Rejected' | 'Cancelled';
   bookingApprovalRequestedBy?: string;
   bookingApprovalRequestedAt?: string;
+  bookingSubmittedAt?: string;
+  bookingApprovedAt?: string;
+  bookingApprovedBy?: string;
   bookingConducted?: boolean;
   bookingStatus?: 'Conducted' | 'Tentative' | 'Confirmed' | 'Pending' | string;
   bookingConductedAt?: string;

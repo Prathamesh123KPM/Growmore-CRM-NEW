@@ -13,7 +13,35 @@ import { Badge } from './shared/Badge';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
 import { Lead, Staff } from '../types';
 import { RAW_STAFF_LIST, INITIAL_BRANCHES, updateStoredStaff, getStoredStaffList } from '../data';
-import { isStaffDeleted } from '../utils/deletedRecords';
+import { isStaffDeleted, recordDeletedStaffTombstone } from '../utils/deletedRecords';
+import { getStoredEmployeeTargets, syncBranchTargetsFromEmployeeTargets } from '../services/targetService';
+import {
+  DEFAULT_PERM_MODULES,
+  DEFAULT_PERM_ROLES,
+  DEFAULT_PERM_MATRIX,
+  DEFAULT_INTEGRATIONS,
+  DEFAULT_AUDIT_LOGS,
+  CustomFieldConfig,
+  MessageTemplateConfig,
+  NotificationPreferencesConfig,
+  AuditLogEntry,
+  getStoredRolePermissions,
+  saveStoredRolePermissions,
+  toggleRolePermission,
+  getStoredIntegrationStates,
+  saveStoredIntegrationStates,
+  getStoredLostReasons,
+  saveStoredLostReasons,
+  getStoredCustomFields,
+  saveStoredCustomFields,
+  getStoredMessageTemplates,
+  saveStoredMessageTemplates,
+  getStoredNotificationPreferences,
+  saveStoredNotificationPreferences,
+  getStoredAuditLogs,
+  appendAuditLog,
+  normalizeStaffLocation,
+} from '../services/settingsStorageService';
 import { MetaTokenHealthBanner } from './MetaTokenHealthBanner';
 import FormProjectMappingTable from './FormProjectMappingTable';
 import { lazy as reactLazy, Suspense as ReactSuspense } from 'react';
@@ -103,36 +131,14 @@ const TAG_LIST = [
   { name: 'overdue', color: '#f97316', count: 21 },
 ];
 
-const INTEGRATIONS = [
-  { name: 'Meta Ads (Facebook Lead Forms)', status: true, description: 'Real-time lead sync from Facebook & Instagram ad forms', icon: '📱' },
-  { name: 'Google Ads (Lead Form Extensions)', status: false, description: 'Import leads from Google ad campaigns', icon: '🔍' },
-  { name: 'WhatsApp Business API (Meta)', status: true, description: 'Send templates, receive messages and track delivery', icon: '💬' },
-  { name: 'Twilio — Cloud Telephony', status: true, description: 'Call tracking, recording and IVR routing', icon: '📞' },
-  { name: 'Mailchimp — Email Campaigns', status: false, description: 'Sync contacts and send email newsletters', icon: '✉️' },
-  { name: 'Housing.com — Lead Portal', status: true, description: 'Auto-import leads from Housing.com listings', icon: '🏠' },
-  { name: 'Zapier — Automation Connector', status: false, description: '1000+ integrations via webhook triggers', icon: '⚡' },
-];
+const INTEGRATIONS = DEFAULT_INTEGRATIONS;
 
-const AUDIT_LOGS = [
-  { id: 'al1', user: 'Sandeep Sharma', action: 'Updated pipeline stage — "Attempted" rotting days changed to 2', time: '2026-07-23 09:30', ip: '192.168.1.10' },
-  { id: 'al2', user: 'Raj Kumar', action: 'Created new lead — Priya Sharma from Meta Ads campaign', time: '2026-07-23 08:15', ip: '192.168.1.22' },
-  { id: 'al3', user: 'Sandeep Sharma', action: 'Invited new user — priya.j@growmore.in (Accountant role)', time: '2026-07-22 17:00', ip: '192.168.1.10' },
-  { id: 'al4', user: 'Meera Singh', action: 'Bulk updated 14 leads — Stage changed to Not Interested', time: '2026-07-22 14:30', ip: '192.168.1.18' },
-  { id: 'al5', user: 'Sandeep Sharma', action: 'Enabled Meta Ads integration — connected page "Growmore Township"', time: '2026-07-21 11:00', ip: '192.168.1.10' },
-  { id: 'al6', user: 'Raj Kumar', action: 'Deleted duplicate lead — Amit Gupta (ID #30514)', time: '2026-07-21 10:15', ip: '192.168.1.22' },
-];
+const AUDIT_LOGS = DEFAULT_AUDIT_LOGS;
 
 // ── PERMISSION MATRIX ─────────────────────────────────────────────────────────
-const PERM_MODULES = ['Leads', 'Pipeline', 'Bookings', 'Reports', 'Staff', 'Settings', 'Assets', 'Automation'];
-const PERM_ROLES = ['Super Admin', 'Sales Manager', 'Sales Executive', 'Telecaller', 'Accountant', 'Read-only'];
-const PERM_MATRIX: Record<string, Record<string, boolean>> = {
-  'Super Admin': { Leads: true, Pipeline: true, Bookings: true, Reports: true, Staff: true, Settings: true, Assets: true, Automation: true },
-  'Sales Manager': { Leads: true, Pipeline: true, Bookings: true, Reports: true, Staff: true, Settings: false, Assets: true, Automation: false },
-  'Sales Executive': { Leads: true, Pipeline: true, Bookings: false, Reports: false, Staff: false, Settings: false, Assets: true, Automation: false },
-  'Telecaller': { Leads: true, Pipeline: false, Bookings: false, Reports: false, Staff: false, Settings: false, Assets: true, Automation: false },
-  'Accountant': { Leads: false, Pipeline: false, Bookings: true, Reports: true, Staff: false, Settings: false, Assets: false, Automation: false },
-  'Read-only': { Leads: false, Pipeline: false, Bookings: false, Reports: true, Staff: false, Settings: false, Assets: false, Automation: false },
-};
+const PERM_MODULES = [...DEFAULT_PERM_MODULES];
+const PERM_ROLES = [...DEFAULT_PERM_ROLES];
+const PERM_MATRIX: Record<string, Record<string, boolean>> = DEFAULT_PERM_MATRIX;
 
 // ── Sub-tabs ──────────────────────────────────────────────────────────────────
 interface CompanyProfile {
@@ -340,7 +346,19 @@ interface UsersTabProps {
 }
 
 export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteStaff }: UsersTabProps) {
-  const displayStaff = (allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(s => s && !isStaffDeleted(s));
+  const [storedStaffSnapshot, setStoredStaffSnapshot] = useState<Staff[]>(() => getStoredStaffList());
+
+  useEffect(() => {
+    const refresh = () => setStoredStaffSnapshot(getStoredStaffList());
+    window.addEventListener('growmore_staff_updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('growmore_staff_updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+
+  const displayStaff = (allStaff.length > 0 ? allStaff : storedStaffSnapshot).filter(s => s && !isStaffDeleted(s));
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
@@ -352,7 +370,7 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
     phone: '',
     role: 'Sales Executive',
     designation: 'Sales Executive',
-    location: 'Palghar (HO)',
+    location: 'Palghar',
     status: 'Active',
   });
 
@@ -364,7 +382,7 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
       phone: '',
       role: 'Sales Executive',
       designation: 'Sales Executive',
-      location: 'Palghar (HO)',
+      location: 'Palghar',
       status: 'Active',
     });
     setIsModalOpen(true);
@@ -378,7 +396,7 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
       phone: u.phone || '',
       role: u.role || 'Sales Executive',
       designation: u.designation || '',
-      location: u.location || 'Palghar (HO)',
+      location: normalizeStaffLocation(u.location || u.branch),
       status: u.status || 'Active',
     });
     setIsModalOpen(true);
@@ -387,49 +405,77 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.email.trim()) return;
+    const normalizedLocation = normalizeStaffLocation(formData.location);
 
     if (editingUser) {
       const updatedStaff: Staff = {
         ...editingUser,
-        name: formData.name,
-        email: formData.email,
+        name: formData.name.trim(),
+        email: formData.email.trim(),
         phone: formData.phone || editingUser.phone || '',
         role: formData.role as any,
         designation: formData.designation || formData.role,
-        location: formData.location,
+        location: normalizedLocation,
+        branch: normalizedLocation,
         status: formData.status as any,
       };
       updateStoredStaff(updatedStaff);
+      const nextStaffList = displayStaff.map(s => s.id === updatedStaff.id ? updatedStaff : s);
+      syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), nextStaffList);
+      appendAuditLog('Super Admin', `Updated employee ${updatedStaff.name} (${updatedStaff.role}, ${normalizedLocation}, ${updatedStaff.status})`, 'Users');
       if (onUpdateStaff) {
         onUpdateStaff(updatedStaff);
       }
       showToast(`Updated employee details for ${formData.name}`);
     } else {
-      const newStaffObj: Partial<Staff> = {
-        name: formData.name,
-        email: formData.email,
+      const newStaffObj: Staff = {
+        id: `emp_${Date.now()}`,
+        name: formData.name.trim(),
+        email: formData.email.trim(),
         phone: formData.phone || '+91 98200 00000',
         role: formData.role as any,
         designation: formData.designation || formData.role,
         department: formData.role.includes('Sales') ? 'Sales' : formData.role === 'Telecaller' ? 'Telecalling' : 'Management',
-        location: formData.location,
+        location: normalizedLocation,
+        branch: normalizedLocation,
         status: formData.status as any,
         joiningDate: new Date().toISOString().split('T')[0],
         avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(formData.name)}&background=00AFD1&color=fff`,
+        salesTarget: 0,
+        salesAchieved: 0,
+        targetLeads: 0,
+        completedLeads: 0,
       };
       if (onAddStaff) {
         onAddStaff(newStaffObj);
+      } else {
+        updateStoredStaff(newStaffObj);
+        syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), [newStaffObj, ...displayStaff]);
       }
+      appendAuditLog('Super Admin', `Added employee ${newStaffObj.name} (${newStaffObj.role}, ${normalizedLocation})`, 'Users');
       showToast(`Added new employee: ${formData.name}`);
     }
 
     setIsModalOpen(false);
   };
 
-  const handleDeleteUser = (id: string, _name: string) => {
+  const handleDeleteUser = (id: string, name: string) => {
     if (onDeleteStaff) {
       onDeleteStaff(id);
+      return;
     }
+    if (!window.confirm(`Are you sure you want to remove ${name}?`)) return;
+    const target = displayStaff.find(s => s.id === id);
+    recordDeletedStaffTombstone(id, target?.email);
+    const updatedList = displayStaff.filter(s => s.id !== id);
+    try {
+      localStorage.setItem('boss_crm_staff_v4', JSON.stringify(updatedList));
+      window.dispatchEvent(new CustomEvent('growmore_staff_updated'));
+      window.dispatchEvent(new Event('storage'));
+    } catch {}
+    syncBranchTargetsFromEmployeeTargets(getStoredEmployeeTargets(), updatedList);
+    appendAuditLog('Super Admin', `Removed employee ${name}`, 'Users');
+    showToast(`Removed employee ${name}`);
   };
 
   const showToast = (msg: string) => {
@@ -516,11 +562,16 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
                 </td>
                 <td className="px-4 py-3">
                   <select
-                    value={u.location || 'Palghar'}
+                    value={normalizeStaffLocation(u.location || u.branch)}
                     onChange={(e) => {
                       const newBranch = e.target.value;
-                      const updatedStaff: Staff = { ...u, location: newBranch };
+                      const updatedStaff: Staff = { ...u, location: newBranch, branch: newBranch };
                       updateStoredStaff(updatedStaff);
+                      syncBranchTargetsFromEmployeeTargets(
+                        getStoredEmployeeTargets(),
+                        displayStaff.map(s => s.id === updatedStaff.id ? updatedStaff : s)
+                      );
+                      appendAuditLog('Super Admin', `Transferred ${u.name} to ${newBranch} Branch`, 'Users');
                       if (onUpdateStaff) onUpdateStaff(updatedStaff);
                       showToast(`Transferred ${u.name} to ${newBranch} Branch!`);
                     }}
@@ -539,7 +590,7 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
                 </td>
                 <td className="px-4 py-3 text-slate-400">{(u as any).lastLogin || '2026-08-06 09:00'}</td>
                 <td className="px-4 py-3">
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
+                  <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                     <button
                       type="button"
                       onClick={() => handleOpenEdit(u)}
@@ -624,14 +675,14 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
               <Field label="Branch Location">
                 <select
                   className={selectCls}
-                  value={formData.location}
+                  value={normalizeStaffLocation(formData.location)}
                   onChange={e => setFormData({ ...formData, location: e.target.value })}
                 >
-                  <option value="Palghar (HO)">Palghar (HO)</option>
+                  <option value="Palghar">Palghar</option>
                   <option value="Boisar">Boisar</option>
                   <option value="Virar">Virar</option>
-                  <option value="Palghar">Palghar</option>
                   <option value="Saphale">Saphale</option>
+                  <option value="Head Office">Head Office</option>
                 </select>
               </Field>
               <Field label="Account Status">
@@ -670,7 +721,7 @@ export function UsersTab({ allStaff = [], onAddStaff, onUpdateStaff, onDeleteSta
 }
 
 function TeamsTab({ allStaff = [] }: { allStaff?: Staff[] }) {
-  const staffList = allStaff.length > 0 ? allStaff : MOCK_USERS;
+  const staffList = (allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(s => s && !isStaffDeleted(s) && s.status !== 'Inactive');
 
   const [branches, setBranches] = useState(() => {
     try {
@@ -781,7 +832,7 @@ function TeamsTab({ allStaff = [] }: { allStaff?: Staff[] }) {
         </div>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-slate-800">Branch Teams & Regional Offices</h3>
           <p className="text-xs text-slate-500">Manage all four company branch teams (Boisar, Palghar, Virar, Saphale) and staff allocation.</p>
@@ -789,7 +840,7 @@ function TeamsTab({ allStaff = [] }: { allStaff?: Staff[] }) {
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 px-3.5 py-2 bg-[#00AFD1] text-white rounded-xl text-xs font-bold hover:bg-[#0098b8] cursor-pointer shadow-sm"
+          className="flex items-center gap-1.5 px-3.5 py-2 bg-[#00AFD1] text-white rounded-xl text-xs font-bold hover:bg-[#0098b8] cursor-pointer shadow-sm self-start sm:self-auto shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           New Branch Team
@@ -1450,6 +1501,27 @@ function PermissionsTab() {
   const [maskingConfig, setMaskingConfig] = useState<PhoneMaskingConfig>(getStoredPhoneMaskingConfig);
   const [newCampaignInput, setNewCampaignInput] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
+  const [permMatrix, setPermMatrix] = useState<Record<string, Record<string, boolean>>>(() => getStoredRolePermissions());
+  const [matrixNotice, setMatrixNotice] = useState('');
+
+  const handleToggleMatrixPermission = (role: string, mod: string) => {
+    const updated = toggleRolePermission(permMatrix, role, mod);
+    setPermMatrix(updated);
+    saveStoredRolePermissions(updated);
+    const enabled = Boolean(updated[role]?.[mod]);
+    appendAuditLog('Super Admin', `${enabled ? 'Enabled' : 'Disabled'} ${mod} module access for ${role}`, 'Permissions');
+    setMatrixNotice(`${role} → ${mod} access ${enabled ? 'enabled' : 'disabled'} & saved.`);
+    setTimeout(() => setMatrixNotice(''), 3000);
+  };
+
+  const handleResetMatrixDefaults = () => {
+    const reset = { ...DEFAULT_PERM_MATRIX };
+    setPermMatrix(reset);
+    saveStoredRolePermissions(reset);
+    appendAuditLog('Super Admin', 'Reset module permission matrix to default configuration', 'Permissions');
+    setMatrixNotice('Module permissions reset to factory defaults.');
+    setTimeout(() => setMatrixNotice(''), 3000);
+  };
 
   const updateConfig = (newConfig: PhoneMaskingConfig) => {
     setMaskingConfig(newConfig);
@@ -1605,7 +1677,7 @@ function PermissionsTab() {
           </div>
 
           {/* Custom Campaign Masking Form */}
-          <form onSubmit={handleAddCustomCampaignMask} className="flex gap-2 pt-2">
+          <form onSubmit={handleAddCustomCampaignMask} className="flex flex-col sm:flex-row gap-2 pt-2">
             <input
               type="text"
               value={newCampaignInput}
@@ -1616,7 +1688,7 @@ function PermissionsTab() {
             <button
               type="submit"
               disabled={!newCampaignInput.trim()}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs rounded-xl shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs rounded-xl shadow-2xs transition-colors disabled:opacity-50 cursor-pointer shrink-0"
             >
               + Mask Campaign Phone
             </button>
@@ -1625,10 +1697,26 @@ function PermissionsTab() {
         </div>
       </div>
 
-      <div className="space-y-2">
-        <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">Module Access Permissions</h4>
-        <p className="text-xs text-slate-500">Configure which roles have access to each CRM module. Changes apply immediately.</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="space-y-1">
+          <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">Module Access Permissions</h4>
+          <p className="text-xs text-slate-500">Click any cell below to toggle module access by role. Changes persist immediately.</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleResetMatrixDefaults}
+          className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-600 cursor-pointer self-start sm:self-auto shrink-0"
+        >
+          Reset Defaults
+        </button>
       </div>
+
+      {matrixNotice && (
+        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold animate-in fade-in duration-200">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{matrixNotice}</span>
+        </div>
+      )}
 
       <div className="rounded-2xl border border-slate-200 overflow-auto">
         <table className="text-xs min-w-full">
@@ -1644,19 +1732,25 @@ function PermissionsTab() {
             {PERM_MODULES.map(mod => (
               <tr key={mod} className="hover:bg-slate-50">
                 <td className="px-4 py-3 font-semibold text-slate-700 sticky left-0 bg-white">{mod}</td>
-                {PERM_ROLES.map(role => (
-                  <td key={role} className="px-3 py-3 text-center">
-                    <button
-                      type="button"
-                      className={`w-6 h-6 rounded-md flex items-center justify-center mx-auto cursor-pointer transition-all ${PERM_MATRIX[role]?.[mod]
-                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-600'
-                          : 'bg-slate-50 border border-slate-200 text-slate-300'
-                        }`}
-                    >
-                      {PERM_MATRIX[role]?.[mod] ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
-                    </button>
-                  </td>
-                ))}
+                {PERM_ROLES.map(role => {
+                  const allowed = Boolean(permMatrix[role]?.[mod]);
+                  return (
+                    <td key={role} className="px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMatrixPermission(role, mod)}
+                        aria-label={`Toggle ${mod} for ${role}`}
+                        title={`Toggle ${mod} for ${role}`}
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center mx-auto cursor-pointer transition-all ${allowed
+                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-600 hover:bg-emerald-100'
+                            : 'bg-slate-50 border border-slate-200 text-slate-300 hover:bg-slate-100 hover:text-slate-500'
+                          }`}
+                      >
+                        {allowed ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+                      </button>
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -1838,14 +1932,14 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
         </div>
       )}
 
-      <div className="flex justify-between items-center bg-slate-50 p-3 px-4 rounded-xl border border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-slate-50 p-3.5 px-4 rounded-xl border border-slate-200">
         <div>
           <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider block">
             {stages.length} Configured Pipeline Stages (Live Synchronized)
           </span>
           <span className="text-[11px] text-slate-400 font-medium">Add, reorder, or customize rotting thresholds for your CRM sales pipeline</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleMigrateAllLeads}
@@ -1888,7 +1982,7 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
           const isSharedColor = (colorOwnersMap[stageHex]?.length || 0) > 1;
 
           return (
-            <div key={stage.id || idx} className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between hover:shadow-md transition-all">
+            <div key={stage.id || idx} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:shadow-md transition-all">
               <div className="flex items-center gap-3">
                 <span className="text-xs text-slate-400 w-6 font-mono font-bold">{idx + 1}.</span>
                 <div className="w-4 h-4 rounded-full shrink-0 shadow-2xs border border-black/10" style={{ backgroundColor: stageHex }} />
@@ -2124,11 +2218,29 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
 }
 
 function IntegrationsTab() {
-  const [states, setStates] = useState<Record<string, boolean>>(
-    Object.fromEntries(INTEGRATIONS.map(i => [i.name, i.status]))
-  );
+  const [states, setStates] = useState<Record<string, boolean>>(() => getStoredIntegrationStates());
+  const [toastMsg, setToastMsg] = useState('');
+
+  const handleToggleIntegration = (name: string) => {
+    setStates(prev => {
+      const next = { ...prev, [name]: !prev[name] };
+      saveStoredIntegrationStates(next);
+      appendAuditLog('Super Admin', `${next[name] ? 'Connected' : 'Disconnected'} integration: ${name}`, 'Integrations');
+      setToastMsg(`${name} ${next[name] ? 'connected' : 'disconnected'} & saved.`);
+      setTimeout(() => setToastMsg(''), 3000);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-6 max-w-3xl">
+      {toastMsg && (
+        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold animate-in fade-in duration-200">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
       <div>
         <h4 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2">Meta Ads Graph API & System User Health</h4>
         <MetaTokenHealthBanner variant="full" />
@@ -2137,19 +2249,24 @@ function IntegrationsTab() {
       <div className="space-y-3">
         <h4 className="text-xs font-black uppercase tracking-wider text-slate-500">Connected Services & Webhook Gateways</h4>
         {INTEGRATIONS.map(intg => (
-        <div key={intg.name} className="bg-white rounded-xl border border-slate-200 px-5 py-4 flex items-center justify-between hover:shadow-sm transition-all">
+        <div key={intg.name} className="bg-white rounded-xl border border-slate-200 px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:shadow-sm transition-all">
           <div className="flex items-center gap-3">
-            <span className="text-2xl">{intg.icon}</span>
+            <span className="text-2xl shrink-0">{intg.icon}</span>
             <div>
               <p className="text-sm font-semibold text-slate-800">{intg.name}</p>
               <p className="text-xs text-slate-500 mt-0.5">{intg.description}</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
             <span className={`text-[10.5px] font-bold ${states[intg.name] ? 'text-emerald-600' : 'text-slate-400'}`}>
               {states[intg.name] ? 'Connected' : 'Disconnected'}
             </span>
-            <button type="button" onClick={() => setStates(prev => ({ ...prev, [intg.name]: !prev[intg.name] }))} className="cursor-pointer">
+            <button
+              type="button"
+              onClick={() => handleToggleIntegration(intg.name)}
+              aria-label={`Toggle ${intg.name}`}
+              className="cursor-pointer"
+            >
               {states[intg.name]
                 ? <ToggleRight className="w-8 h-8 text-[#00AFD1]" />
                 : <ToggleLeft className="w-8 h-8 text-slate-300" />
@@ -2251,7 +2368,7 @@ function LeadSourcesTab() {
         </div>
       )}
 
-      <div className="flex items-center justify-between bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
         <div>
           <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Configured Lead Sources ({sources.length})</h3>
           <p className="text-[11px] text-slate-400 font-medium">Add, edit or organize lead origin channels for attribution tracking</p>
@@ -2259,7 +2376,7 @@ function LeadSourcesTab() {
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-[#0098b8] shadow-xs active:scale-95 transition-all"
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] text-white rounded-xl text-xs font-bold cursor-pointer hover:bg-[#0098b8] shadow-xs active:scale-95 transition-all self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4" />
           Add Source
@@ -2451,7 +2568,7 @@ function TagsTab() {
         </div>
       )}
 
-      <div className="flex items-center justify-between bg-slate-50 border border-slate-200 p-4 rounded-2xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 p-4 rounded-2xl">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">CRM Tag Management</h3>
           <p className="text-xs text-slate-500">Create, edit and organize tags for lead classification across Growmore CRM</p>
@@ -2459,7 +2576,7 @@ function TagsTab() {
         <button
           type="button"
           onClick={handleOpenAddModal}
-          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-xs active:scale-95 transition-all"
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-xs active:scale-95 transition-all self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add Tag</span>
@@ -2658,7 +2775,7 @@ function UnqualifiedReasonsTab() {
         </div>
       )}
 
-      <div className="flex items-center justify-between bg-slate-50 border border-slate-200 p-4 rounded-2xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 p-4 rounded-2xl">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">Lead Unqualified Reasons Config</h3>
           <p className="text-xs text-slate-500">Configure custom drop-down options when staff mark leads as Unqualified</p>
@@ -2666,7 +2783,7 @@ function UnqualifiedReasonsTab() {
         <button
           type="button"
           onClick={handleOpenAddModal}
-          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-xs active:scale-95 transition-all"
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-xs active:scale-95 transition-all self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add Unqualified Reason</span>
@@ -2743,33 +2860,679 @@ function UnqualifiedReasonsTab() {
   );
 }
 
-function AuditLogsTab() {
+function LostReasonsTab() {
+  const [reasons, setReasons] = useState<string[]>(() => getStoredLostReasons());
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [reasonInput, setReasonInput] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+
+  const persistReasons = (updated: string[]) => {
+    setReasons(updated);
+    saveStoredLostReasons(updated);
+  };
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3500);
+  };
+
+  const handleOpenAdd = () => {
+    setEditingIndex(null);
+    setReasonInput('');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (idx: number) => {
+    setEditingIndex(idx);
+    setReasonInput(reasons[idx] || '');
+    setIsModalOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = reasonInput.trim();
+    if (!clean) return;
+    if (editingIndex === null) {
+      if (reasons.some(r => r.toLowerCase() === clean.toLowerCase())) {
+        alert(`Reason "${clean}" already exists.`);
+        return;
+      }
+      persistReasons([...reasons, clean]);
+      appendAuditLog('Super Admin', `Added lead lost reason "${clean}"`, 'Lost Reasons');
+      showToast(`Added lead lost reason "${clean}".`);
+    } else {
+      const updated = reasons.map((r, i) => (i === editingIndex ? clean : r));
+      persistReasons(updated);
+      appendAuditLog('Super Admin', `Updated lead lost reason to "${clean}"`, 'Lost Reasons');
+      showToast(`Updated lead lost reason to "${clean}".`);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleDelete = (idx: number) => {
+    const target = reasons[idx];
+    if (!target) return;
+    if (!window.confirm(`Remove lost reason "${target}"?`)) return;
+    const updated = reasons.filter((_, i) => i !== idx);
+    persistReasons(updated);
+    appendAuditLog('Super Admin', `Removed lead lost reason "${target}"`, 'Lost Reasons');
+    showToast(`Removed lead lost reason "${target}".`);
+  };
+
   return (
-    <div className="space-y-3">
-      <div className="flex justify-end">
-        <button type="button" className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
-          <Download className="w-3.5 h-3.5" />
-          Export Logs
+    <div className="space-y-4 max-w-2xl font-sans">
+      {toastMsg && (
+        <div className="flex items-center gap-2 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold shadow-sm animate-in fade-in">
+          <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 p-4 rounded-2xl">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900">Lead Lost Reasons ({reasons.length})</h3>
+          <p className="text-xs text-slate-500">Standardized reasons recorded when opportunities or deals are marked Lost</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenAdd}
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-xs self-start sm:self-auto shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Add Lost Reason
         </button>
       </div>
-      <div className="rounded-2xl border border-slate-200 overflow-hidden">
-        <table className="w-full text-xs">
+
+      <div className="space-y-2">
+        {reasons.map((reason, idx) => (
+          <div key={`${reason}-${idx}`} className="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 hover:shadow-sm transition-all">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-6 text-xs font-mono font-bold text-slate-400 shrink-0">{idx + 1}.</span>
+              <span className="text-xs font-extrabold text-slate-800 break-words">{reason}</span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleOpenEdit(idx)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer"
+                title="Edit lost reason"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(idx)}
+                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                title="Delete lost reason"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {isModalOpen && (
+        <Modal
+          isOpen={isModalOpen}
+          title={editingIndex === null ? 'Add Lead Lost Reason' : 'Edit Lead Lost Reason'}
+          subtitle="Saved choices persist immediately across your organization."
+          onClose={() => setIsModalOpen(false)}
+        >
+          <form onSubmit={handleSave} className="space-y-4 text-xs">
+            <Field label="Reason Label">
+              <input
+                className={inputCls}
+                value={reasonInput}
+                onChange={e => setReasonInput(e.target.value)}
+                placeholder="e.g. Pricing above budget"
+                required
+              />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-5 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold rounded-xl cursor-pointer">
+                Save Reason
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function CustomFieldsTab() {
+  const [fields, setFields] = useState<CustomFieldConfig[]>(() => getStoredCustomFields());
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState('');
+  const [formState, setFormState] = useState<{
+    label: string;
+    key: string;
+    entity: 'Lead' | 'Booking' | 'Project';
+    type: 'text' | 'number' | 'select' | 'date';
+    optionsText: string;
+    required: boolean;
+  }>({
+    label: '',
+    key: '',
+    entity: 'Lead',
+    type: 'text',
+    optionsText: '',
+    required: false,
+  });
+
+  const persistFields = (updated: CustomFieldConfig[]) => {
+    setFields(updated);
+    saveStoredCustomFields(updated);
+  };
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3500);
+  };
+
+  const toSlugKey = (label: string) =>
+    label.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || `field_${Date.now()}`;
+
+  const handleOpenAdd = () => {
+    setEditingId(null);
+    setFormState({ label: '', key: '', entity: 'Lead', type: 'text', optionsText: '', required: false });
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (cf: CustomFieldConfig) => {
+    setEditingId(cf.id);
+    setFormState({
+      label: cf.label,
+      key: cf.key,
+      entity: cf.entity,
+      type: cf.type,
+      optionsText: (cf.options || []).join(', '),
+      required: cf.required,
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanLabel = formState.label.trim();
+    if (!cleanLabel) return;
+    const cleanKey = (formState.key.trim() || toSlugKey(cleanLabel));
+    const options = formState.type === 'select'
+      ? formState.optionsText.split(',').map(s => s.trim()).filter(Boolean)
+      : undefined;
+
+    if (editingId) {
+      const updated = fields.map(f => f.id === editingId ? {
+        ...f,
+        label: cleanLabel,
+        key: cleanKey,
+        entity: formState.entity,
+        type: formState.type,
+        options,
+        required: formState.required,
+      } : f);
+      persistFields(updated);
+      appendAuditLog('Super Admin', `Updated custom field "${cleanLabel}" (${formState.entity})`, 'Custom Fields');
+      showToast(`Updated custom field "${cleanLabel}".`);
+    } else {
+      const created: CustomFieldConfig = {
+        id: `cf_${Date.now()}`,
+        label: cleanLabel,
+        key: cleanKey,
+        entity: formState.entity,
+        type: formState.type,
+        options,
+        required: formState.required,
+        active: true,
+      };
+      persistFields([...fields, created]);
+      appendAuditLog('Super Admin', `Added custom field "${cleanLabel}" (${formState.entity})`, 'Custom Fields');
+      showToast(`Added custom field "${cleanLabel}".`);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleToggleActive = (id: string) => {
+    const updated = fields.map(f => f.id === id ? { ...f, active: !f.active } : f);
+    persistFields(updated);
+    const target = updated.find(f => f.id === id);
+    if (target) showToast(`Custom field "${target.label}" ${target.active ? 'enabled' : 'disabled'}.`);
+  };
+
+  const handleDelete = (id: string, label: string) => {
+    if (!window.confirm(`Delete custom field "${label}"?`)) return;
+    persistFields(fields.filter(f => f.id !== id));
+    appendAuditLog('Super Admin', `Deleted custom field "${label}"`, 'Custom Fields');
+    showToast(`Deleted custom field "${label}".`);
+  };
+
+  return (
+    <div className="space-y-4 max-w-3xl font-sans">
+      {toastMsg && (
+        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold animate-in fade-in duration-200">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 p-4 rounded-2xl">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900">Custom Fields Configuration ({fields.length})</h3>
+          <p className="text-xs text-slate-500">Define organization-specific capture fields for Leads, Bookings, and Projects</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenAdd}
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs self-start sm:self-auto shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Add Custom Field
+        </button>
+      </div>
+
+      <div className="space-y-2.5">
+        {fields.map(cf => (
+          <div key={cf.id} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:shadow-sm transition-all">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-slate-800">{cf.label}</span>
+                <span className="px-2 py-0.5 rounded bg-cyan-50 text-[#00AFD1] border border-cyan-200 text-[10px] font-bold uppercase">{cf.entity}</span>
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono uppercase">{cf.type}</span>
+                {cf.required && <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-bold">Required</span>}
+              </div>
+              <p className="text-[11px] text-slate-500 font-mono">
+                Key: {cf.key} {cf.options && cf.options.length > 0 ? `• Options: ${cf.options.join(', ')}` : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleActive(cf.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${cf.active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}
+              >
+                {cf.active ? 'Active' : 'Disabled'}
+              </button>
+              <button type="button" onClick={() => handleOpenEdit(cf)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer" title="Edit Custom Field">
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button type="button" onClick={() => handleDelete(cf.id, cf.label)} className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer" title="Delete Custom Field">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {isModalOpen && (
+        <Modal
+          isOpen={isModalOpen}
+          title={editingId ? 'Edit Custom Field' : 'Add Custom Field'}
+          subtitle="Custom fields are saved locally and available across lead & booking workflows."
+          onClose={() => setIsModalOpen(false)}
+        >
+          <form onSubmit={handleSave} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Field Label">
+                <input
+                  className={inputCls}
+                  value={formState.label}
+                  onChange={e => setFormState({
+                    ...formState,
+                    label: e.target.value,
+                    key: editingId ? formState.key : toSlugKey(e.target.value),
+                  })}
+                  placeholder="e.g. Occupation Type"
+                  required
+                />
+              </Field>
+              <Field label="Field Key">
+                <input
+                  className={inputCls}
+                  value={formState.key}
+                  onChange={e => setFormState({ ...formState, key: e.target.value })}
+                  placeholder="occupation_type"
+                  required
+                />
+              </Field>
+              <Field label="Module Entity">
+                <select className={selectCls} value={formState.entity} onChange={e => setFormState({ ...formState, entity: e.target.value as any })}>
+                  <option value="Lead">Lead</option>
+                  <option value="Booking">Booking</option>
+                  <option value="Project">Project</option>
+                </select>
+              </Field>
+              <Field label="Input Type">
+                <select className={selectCls} value={formState.type} onChange={e => setFormState({ ...formState, type: e.target.value as any })}>
+                  <option value="text">Text</option>
+                  <option value="number">Number</option>
+                  <option value="select">Dropdown Select</option>
+                  <option value="date">Date Picker</option>
+                </select>
+              </Field>
+            </div>
+            {formState.type === 'select' && (
+              <Field label="Dropdown Options (comma separated)">
+                <input
+                  className={inputCls}
+                  value={formState.optionsText}
+                  onChange={e => setFormState({ ...formState, optionsText: e.target.value })}
+                  placeholder="e.g. Salaried, Business, NRI"
+                />
+              </Field>
+            )}
+            <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formState.required}
+                onChange={e => setFormState({ ...formState, required: e.target.checked })}
+                className="w-4 h-4 accent-[#00AFD1]"
+              />
+              Mark as required field
+            </label>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-5 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold rounded-xl cursor-pointer">
+                Save Field
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function MessageTemplatesTab() {
+  const [templates, setTemplates] = useState<MessageTemplateConfig[]>(() => getStoredMessageTemplates());
+  const [channelFilter, setChannelFilter] = useState<'All' | 'WhatsApp' | 'Email' | 'SMS'>('All');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState('');
+  const [formState, setFormState] = useState<{
+    name: string;
+    channel: 'WhatsApp' | 'Email' | 'SMS';
+    category: string;
+    subject: string;
+    body: string;
+  }>({
+    name: '',
+    channel: 'WhatsApp',
+    category: 'Follow-up',
+    subject: '',
+    body: '',
+  });
+
+  const persistTemplates = (updated: MessageTemplateConfig[]) => {
+    setTemplates(updated);
+    saveStoredMessageTemplates(updated);
+  };
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3500);
+  };
+
+  const handleOpenAdd = () => {
+    setEditingId(null);
+    setFormState({ name: '', channel: 'WhatsApp', category: 'Follow-up', subject: '', body: '' });
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (tpl: MessageTemplateConfig) => {
+    setEditingId(tpl.id);
+    setFormState({
+      name: tpl.name,
+      channel: tpl.channel,
+      category: tpl.category,
+      subject: tpl.subject || '',
+      body: tpl.body,
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = formState.name.trim();
+    const cleanBody = formState.body.trim();
+    if (!cleanName || !cleanBody) return;
+    const today = new Date().toISOString().split('T')[0];
+
+    if (editingId) {
+      const updated = templates.map(t => t.id === editingId ? {
+        ...t,
+        name: cleanName,
+        channel: formState.channel,
+        category: formState.category.trim() || 'General',
+        subject: formState.channel === 'Email' ? formState.subject.trim() : undefined,
+        body: cleanBody,
+        updatedAt: today,
+      } : t);
+      persistTemplates(updated);
+      appendAuditLog('Super Admin', `Updated ${formState.channel} template "${cleanName}"`, 'Templates');
+      showToast(`Updated template "${cleanName}".`);
+    } else {
+      const created: MessageTemplateConfig = {
+        id: `tpl_${Date.now()}`,
+        name: cleanName,
+        channel: formState.channel,
+        category: formState.category.trim() || 'General',
+        subject: formState.channel === 'Email' ? formState.subject.trim() : undefined,
+        body: cleanBody,
+        active: true,
+        updatedAt: today,
+      };
+      persistTemplates([...templates, created]);
+      appendAuditLog('Super Admin', `Created ${formState.channel} template "${cleanName}"`, 'Templates');
+      showToast(`Added template "${cleanName}".`);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleDelete = (id: string, name: string) => {
+    if (!window.confirm(`Delete template "${name}"?`)) return;
+    persistTemplates(templates.filter(t => t.id !== id));
+    appendAuditLog('Super Admin', `Deleted message template "${name}"`, 'Templates');
+    showToast(`Deleted template "${name}".`);
+  };
+
+  const handleCopyBody = async (tpl: MessageTemplateConfig) => {
+    try {
+      await navigator.clipboard.writeText(tpl.body);
+      showToast(`Copied "${tpl.name}" template to clipboard.`);
+    } catch {
+      showToast(`Template "${tpl.name}" ready to copy.`);
+    }
+  };
+
+  const visibleTemplates = templates.filter(t => channelFilter === 'All' || t.channel === channelFilter);
+
+  return (
+    <div className="space-y-4 max-w-3xl font-sans">
+      {toastMsg && (
+        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold animate-in fade-in duration-200">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 p-4 rounded-2xl">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900">Message Templates ({templates.length})</h3>
+          <p className="text-xs text-slate-500">Reusable WhatsApp, Email, and SMS templates with dynamic lead variables ({'{{name}}'}, {'{{project}}'})</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenAdd}
+          className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs self-start sm:self-auto shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Add Template
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {(['All', 'WhatsApp', 'Email', 'SMS'] as const).map(ch => (
+          <button
+            key={ch}
+            type="button"
+            onClick={() => setChannelFilter(ch)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${channelFilter === ch ? 'bg-[#00AFD1] text-white border-[#00AFD1]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+          >
+            {ch}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        {visibleTemplates.map(tpl => (
+          <div key={tpl.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 hover:shadow-sm transition-all">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-slate-800">{tpl.name}</h4>
+                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">{tpl.channel}</span>
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">{tpl.category}</span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button type="button" onClick={() => handleCopyBody(tpl)} className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer">
+                  Copy
+                </button>
+                <button type="button" onClick={() => handleOpenEdit(tpl)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer" title="Edit template">
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button type="button" onClick={() => handleDelete(tpl.id, tpl.name)} className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer" title="Delete template">
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            {tpl.subject && <p className="text-xs font-semibold text-slate-700">Subject: {tpl.subject}</p>}
+            <p className="text-xs text-slate-600 whitespace-pre-line bg-slate-50 rounded-xl p-3 border border-slate-100">{tpl.body}</p>
+          </div>
+        ))}
+      </div>
+
+      {isModalOpen && (
+        <Modal
+          isOpen={isModalOpen}
+          title={editingId ? 'Edit Message Template' : 'Create Message Template'}
+          subtitle="Templates persist immediately and can be copied into WhatsApp or Email outreach."
+          onClose={() => setIsModalOpen(false)}
+        >
+          <form onSubmit={handleSave} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Template Name">
+                <input className={inputCls} value={formState.name} onChange={e => setFormState({ ...formState, name: e.target.value })} placeholder="e.g. Booking Reminder" required />
+              </Field>
+              <Field label="Channel">
+                <select className={selectCls} value={formState.channel} onChange={e => setFormState({ ...formState, channel: e.target.value as any })}>
+                  <option value="WhatsApp">WhatsApp</option>
+                  <option value="Email">Email</option>
+                  <option value="SMS">SMS</option>
+                </select>
+              </Field>
+              <Field label="Category">
+                <input className={inputCls} value={formState.category} onChange={e => setFormState({ ...formState, category: e.target.value })} placeholder="e.g. Follow-up, Site Visit" />
+              </Field>
+              {formState.channel === 'Email' && (
+                <Field label="Email Subject">
+                  <input className={inputCls} value={formState.subject} onChange={e => setFormState({ ...formState, subject: e.target.value })} placeholder="Email subject line" />
+                </Field>
+              )}
+            </div>
+            <Field label="Message Body">
+              <textarea className={textareaCls} rows={4} value={formState.body} onChange={e => setFormState({ ...formState, body: e.target.value })} placeholder="Use {{name}}, {{project}}, {{date}} placeholders..." required />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-5 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold rounded-xl cursor-pointer">
+                Save Template
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function AuditLogsTab() {
+  const [logs] = useState<AuditLogEntry[]>(() => getStoredAuditLogs());
+  const [search, setSearch] = useState('');
+
+  const filteredLogs = logs.filter(log => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      log.user.toLowerCase().includes(q) ||
+      log.action.toLowerCase().includes(q) ||
+      (log.category || '').toLowerCase().includes(q)
+    );
+  });
+
+  const handleExportLogs = () => {
+    exportDataToCSV(
+      'crm_audit_logs',
+      ['User', 'Category', 'Action', 'Timestamp', 'Source / IP'],
+      filteredLogs.map(log => [log.user, log.category || 'Settings', log.action, log.time, log.ip]),
+      search.trim() ? `Filtered: ${search.trim()}` : 'All Audit Logs'
+    );
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="relative flex-1 max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search audit logs by user, action, or module..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-[#00AFD1] bg-slate-50"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleExportLogs}
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer self-start sm:self-auto shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export Logs ({filteredLogs.length})
+        </button>
+      </div>
+      <div className="rounded-2xl border border-slate-200 overflow-x-auto">
+        <table className="w-full text-xs min-w-[600px]">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-100">
-              {['User', 'Action', 'Timestamp', 'IP Address'].map(h => (
+              {['User', 'Action', 'Timestamp', 'Source / IP'].map(h => (
                 <th key={h} className="text-left px-4 py-2.5 font-bold text-slate-500 uppercase tracking-wide text-[9.5px]">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
-            {AUDIT_LOGS.map(log => (
-              <tr key={log.id} className="hover:bg-slate-50">
-                <td className="px-4 py-3 font-semibold text-slate-700 whitespace-nowrap">{log.user}</td>
-                <td className="px-4 py-3 text-slate-600">{log.action}</td>
-                <td className="px-4 py-3 text-slate-400 whitespace-nowrap font-mono text-[10.5px]">{log.time}</td>
-                <td className="px-4 py-3 text-slate-400 font-mono text-[10.5px]">{log.ip}</td>
+            {filteredLogs.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-4 py-8 text-center text-slate-400">No audit log entries match your search.</td>
               </tr>
-            ))}
+            ) : (
+              filteredLogs.map(log => (
+                <tr key={log.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-semibold text-slate-700 whitespace-nowrap">{log.user}</td>
+                  <td className="px-4 py-3 text-slate-600">{log.action}</td>
+                  <td className="px-4 py-3 text-slate-400 whitespace-nowrap font-mono text-[10.5px]">{log.time}</td>
+                  <td className="px-4 py-3 text-slate-400 font-mono text-[10.5px] whitespace-nowrap">{log.ip}</td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -2777,18 +3540,46 @@ function AuditLogsTab() {
   );
 }
 
-function GenericConfigTab({ title }: { title: string }) {
-  return (
-    <div className="bg-slate-50 rounded-2xl border border-slate-200 p-8 text-center">
-      <Settings2 className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-      <h3 className="text-sm font-bold text-slate-600">{title} Configuration</h3>
-      <p className="text-xs text-slate-400 mt-1">Configure {title.toLowerCase()} settings for your organisation.</p>
-    </div>
-  );
-}
-
 // ── Sell.Do Inspired Settings Management Overview Hub ──────────────────────────
-function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) => void; leads?: Lead[]; allStaff?: Staff[] }) {
+function SettingsOverviewHub({
+  onNavigate,
+  onOpenAppView,
+  leads = [],
+  allStaff = [],
+}: {
+  onNavigate: (tab: SettingsTab) => void;
+  onOpenAppView?: (view: string) => void;
+  leads?: Lead[];
+  allStaff?: Staff[];
+}) {
+  const [activeHubModal, setActiveHubModal] = useState<'billing' | 'notifications' | 'import' | 'tour' | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferencesConfig>(() => getStoredNotificationPreferences());
+  const [notifSavedMsg, setNotifSavedMsg] = useState('');
+
+  const activeUsersCount = (allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(
+    s => s && !isStaffDeleted(s) && s.status !== 'Inactive'
+  ).length;
+
+  const handleSaveNotifPrefs = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveStoredNotificationPreferences(notifPrefs);
+    appendAuditLog('Super Admin', 'Updated Notification Settings preferences', 'Notifications');
+    setNotifSavedMsg('Notification preferences saved successfully.');
+    setTimeout(() => setNotifSavedMsg(''), 3000);
+  };
+
+  const handleDownloadBillingCSV = () => {
+    exportDataToCSV(
+      'growmore_billing_invoices',
+      ['Invoice No', 'Billing Period', 'Amount (INR)', 'Status', 'Issue Date'],
+      [
+        ['INV-GM-2026-02', 'Feb 2026 Enterprise CRM Suite', formatINR(11076), 'Paid', formatDate('2026-02-14T09:44:00+05:30')],
+        ['INV-GM-2026-01', 'Jan 2026 Enterprise CRM Suite', formatINR(11076), 'Paid', formatDate('2026-01-14T09:44:00+05:30')],
+      ],
+      'Growmore CRM Account Billing'
+    );
+  };
+
   const cards: { id: string; title: string; description: string; badge?: string; icon: React.ReactNode; action: () => void }[] = [
     {
       id: 'users',
@@ -2802,7 +3593,7 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
       title: 'Billing',
       description: 'Download your Invoices & check your dues.',
       icon: <CreditCard className="w-8 h-8 text-[#00AFD1]" />,
-      action: () => alert(`💳 Billing & Invoices: Your last invoice for ${formatINR(11076)} was raised on ${formatDate('2026-02-14T09:44:00+05:30')}.`)
+      action: () => setActiveHubModal('billing')
     },
     {
       id: 'lead-settings',
@@ -2814,23 +3605,23 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
     {
       id: 'import',
       title: 'Import',
-      description: 'Import your data in bulk.',
+      description: 'Import your data in bulk & map Meta lead forms.',
       icon: <ArrowDownLeft className="w-8 h-8 text-[#00AFD1]" />,
-      action: () => alert('📥 Bulk Lead Import Engine ready.')
+      action: () => setActiveHubModal('import')
     },
     {
       id: 'export',
       title: 'Export',
       description: 'Download your leads, calls, activities & more.',
       icon: <ArrowUpRight className="w-8 h-8 text-[#00AFD1]" />,
-      action: () => alert('📤 CSV Data Export Engine active.')
+      action: () => onNavigate('download-leads')
     },
     {
       id: 'notifications',
       title: 'Notification Settings',
       description: 'Manage your Notification Settings.',
       icon: <Bell className="w-8 h-8 text-[#00AFD1]" />,
-      action: () => alert('🔔 Real-time Browser & Email Notifications enabled.')
+      action: () => setActiveHubModal('notifications')
     },
     {
       id: 'custom-fields',
@@ -2849,9 +3640,15 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
     {
       id: 'booking-lists',
       title: 'Booking Lists',
-      description: 'Smart Lists for your customers.',
+      description: 'Smart Lists for your customers & confirmed bookings.',
       icon: <FileText className="w-8 h-8 text-[#00AFD1]" />,
-      action: () => alert('📋 Smart Lists for Customers & Bookings loaded.')
+      action: () => {
+        if (onOpenAppView) {
+          onOpenAppView('bookings');
+        } else {
+          onNavigate('download-leads');
+        }
+      }
     },
     {
       id: 'routing',
@@ -2864,7 +3661,7 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
     {
       id: 'field-audit',
       title: 'Field View Audit',
-      description: 'Field View Audit',
+      description: 'Review system change history and export audit logs.',
       icon: <Eye className="w-8 h-8 text-[#00AFD1]" />,
       action: () => onNavigate('audit-logs')
     }
@@ -2880,11 +3677,30 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
           <span className="font-bold text-slate-800">Settings Management</span>
         </div>
         <button
-          onClick={() => alert('🚀 Welcome Admin Sandeep Sharma! This is your complete Sell.Do Settings Management Hub.')}
+          type="button"
+          onClick={() => setActiveHubModal('tour')}
           className="px-4 py-2 bg-[#00AFD1] hover:bg-[#009bb8] text-white font-bold rounded-xl shadow-xs transition-colors cursor-pointer text-xs self-start sm:self-auto"
         >
           Take a tour
         </button>
+      </div>
+
+      {/* Quick Module Directory */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Quick Jump to All Configuration Sections</span>
+        <div className="flex flex-wrap gap-1.5">
+          {SETTINGS_TABS.filter(t => t.key !== 'overview').map(tab => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => onNavigate(tab.key)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-cyan-50 hover:text-[#00AFD1] hover:border-cyan-200 border border-slate-200 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer"
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Split View (Left: 4x4 Cards Grid, Right: Status & App Widgets) */}
@@ -2924,11 +3740,11 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
           {/* Activity Widget */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              ACTIVITY IN THE LAST 7 DAYS
+              LIVE SYSTEM SNAPSHOT
             </span>
             <div className="space-y-1 font-bold text-slate-800 text-xs">
-              <p className="text-sm font-black text-slate-900">12 Active Users</p>
-              <p className="text-sm font-black text-emerald-600">356 Leads Added</p>
+              <p className="text-sm font-black text-slate-900">{activeUsersCount} Active Users</p>
+              <p className="text-sm font-black text-emerald-600">{leads.length.toLocaleString('en-IN')} Total Leads</p>
             </div>
           </div>
 
@@ -2940,6 +3756,13 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
             <p className="text-[11.5px] text-slate-600 font-medium leading-normal">
               Your Last Invoice For {formatINR(11076)} Was Raised On {formatDate('2026-02-14T09:44:00+05:30')}.
             </p>
+            <button
+              type="button"
+              onClick={() => setActiveHubModal('billing')}
+              className="text-[11px] font-bold text-[#00AFD1] hover:underline cursor-pointer"
+            >
+              View Invoices & Billing →
+            </button>
           </div>
 
           {/* Our Sales Apps Widget */}
@@ -2948,21 +3771,198 @@ function SettingsOverviewHub({ onNavigate }: { onNavigate: (tab: SettingsTab) =>
               OUR SALES APPS
             </span>
             <p className="text-[11px] text-slate-500 font-medium">
-              Get Our Apps From Play Store And App Store.
+              Mobile-ready web CRM works seamlessly on Android & iOS browsers.
             </p>
             <div className="space-y-2 pt-1">
-              <button className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors">
+              <a
+                href="https://apps.apple.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
+              >
                 <span>🍎</span> App Store
-              </button>
-              <button className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors">
+              </a>
+              <a
+                href="https://play.google.com/store"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
+              >
                 <span>▶</span> Google Play
-              </button>
+              </a>
             </div>
           </div>
 
         </div>
 
       </div>
+
+      {activeHubModal === 'billing' && (
+        <Modal
+          isOpen
+          title="Billing & Subscription Invoices"
+          subtitle="Growmore CRM Enterprise Plan — Active Subscription"
+          onClose={() => setActiveHubModal(null)}
+        >
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 flex items-center justify-between">
+              <div>
+                <p className="font-bold text-emerald-900">Account Status: Paid & Active</p>
+                <p className="text-emerald-700 text-[11px]">Next renewal on {formatDate('2027-02-14T09:44:00+05:30')}</p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-white text-emerald-700 font-black border border-emerald-200">₹0 Due</span>
+            </div>
+            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Invoice #</th>
+                    <th className="px-3 py-2">Description</th>
+                    <th className="px-3 py-2">Amount</th>
+                    <th className="px-3 py-2">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  <tr>
+                    <td className="px-3 py-2.5 font-mono font-bold">INV-GM-2026-02</td>
+                    <td className="px-3 py-2.5">Enterprise CRM Suite</td>
+                    <td className="px-3 py-2.5 font-bold">{formatINR(11076)}</td>
+                    <td className="px-3 py-2.5 text-slate-500">{formatDate('2026-02-14T09:44:00+05:30')}</td>
+                  </tr>
+                  <tr>
+                    <td className="px-3 py-2.5 font-mono font-bold">INV-GM-2026-01</td>
+                    <td className="px-3 py-2.5">Enterprise CRM Suite</td>
+                    <td className="px-3 py-2.5 font-bold">{formatINR(11076)}</td>
+                    <td className="px-3 py-2.5 text-slate-500">{formatDate('2026-01-14T09:44:00+05:30')}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setActiveHubModal(null)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 cursor-pointer">
+                Close
+              </button>
+              <button type="button" onClick={handleDownloadBillingCSV} className="flex items-center gap-1.5 px-4 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold rounded-xl cursor-pointer">
+                <Download className="w-3.5 h-3.5" />
+                Download Invoice CSV
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {activeHubModal === 'notifications' && (
+        <Modal
+          isOpen
+          title="Notification Settings"
+          subtitle="Configure real-time alerts and reminder timing for CRM activity"
+          onClose={() => setActiveHubModal(null)}
+        >
+          <form onSubmit={handleSaveNotifPrefs} className="space-y-3 text-xs">
+            {notifSavedMsg && (
+              <div className="flex items-center gap-2 p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl font-semibold">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{notifSavedMsg}</span>
+              </div>
+            )}
+            {[
+              { key: 'newLeadBrowserAlert', label: 'New Lead Arrival Desktop/Mobile Alert' },
+              { key: 'missedFollowupAlert', label: 'Overdue & Missed Follow-up Alerts' },
+              { key: 'whatsappInstantAlert', label: 'WhatsApp Incoming Message Alerts' },
+              { key: 'dailyDigestEmail', label: 'Daily Evening Summary Email' },
+              { key: 'soundEnabled', label: 'Play Subtle Alert Sound' },
+            ].map(item => {
+              const checked = Boolean(notifPrefs[item.key as keyof NotificationPreferencesConfig]);
+              return (
+                <label key={item.key} className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/50 cursor-pointer">
+                  <span className="font-semibold text-slate-800">{item.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={e => setNotifPrefs(prev => ({ ...prev, [item.key]: e.target.checked }))}
+                    className="w-4 h-4 accent-[#00AFD1] cursor-pointer"
+                  />
+                </label>
+              );
+            })}
+            <Field label="Site Visit Reminder Before Scheduled Time">
+              <select
+                className={selectCls}
+                value={notifPrefs.siteVisitReminderMinutes}
+                onChange={e => setNotifPrefs(prev => ({ ...prev, siteVisitReminderMinutes: Number(e.target.value) }))}
+              >
+                <option value={15}>15 Minutes Before</option>
+                <option value={30}>30 Minutes Before</option>
+                <option value={60}>1 Hour Before</option>
+              </select>
+            </Field>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setActiveHubModal(null)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 cursor-pointer">
+                Close
+              </button>
+              <button type="submit" className="px-5 py-2 bg-[#00AFD1] hover:bg-[#0098b8] text-white font-bold rounded-xl cursor-pointer">
+                Save Preferences
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {activeHubModal === 'import' && (
+        <Modal
+          isOpen
+          title="Import & Data Sync Tools"
+          subtitle="Choose how you want to bring leads and Meta campaigns into Growmore CRM"
+          onClose={() => setActiveHubModal(null)}
+        >
+          <div className="space-y-3 text-xs">
+            <button
+              type="button"
+              onClick={() => { setActiveHubModal(null); onNavigate('form-mapping'); }}
+              className="w-full p-3.5 rounded-xl border border-slate-200 hover:border-[#00AFD1] bg-slate-50/70 text-left space-y-1 cursor-pointer transition-colors"
+            >
+              <p className="font-bold text-slate-800">Meta Form ID & Project Mapping →</p>
+              <p className="text-slate-500">Map Facebook/Instagram lead forms automatically to CRM projects & clean old records.</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveHubModal(null);
+                if (onOpenAppView) onOpenAppView('leads');
+              }}
+              className="w-full p-3.5 rounded-xl border border-slate-200 hover:border-[#00AFD1] bg-slate-50/70 text-left space-y-1 cursor-pointer transition-colors"
+            >
+              <p className="font-bold text-slate-800">Upload Bulk Leads CSV (Leads View) →</p>
+              <p className="text-slate-500">Open Leads Manager and use “Upload Bulk Leads” to import spreadsheets with instant validation.</p>
+            </button>
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setActiveHubModal(null)} className="px-4 py-2 border border-slate-200 rounded-xl font-semibold text-slate-600 cursor-pointer">
+                Close
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {activeHubModal === 'tour' && (
+        <Modal
+          isOpen
+          title="Growmore CRM Settings Guide"
+          subtitle="Everything in your Settings Management Hub saves live and works across desktop & mobile"
+          onClose={() => setActiveHubModal(null)}
+        >
+          <div className="space-y-2.5 text-xs text-slate-600">
+            <p><strong className="text-slate-800">• Organisation:</strong> Configure Company Profile, Users, Branch Teams, Roles, and interactive Module Permissions.</p>
+            <p><strong className="text-slate-800">• Pipeline & Data Config:</strong> Customize Pipeline Stages & distinct filter colors, Lead Sources, Tags, Unqualified & Lost Reasons, Custom Fields, and Message Templates.</p>
+            <p><strong className="text-slate-800">• Automation & Audits:</strong> Tune staggered Lead Routing, Meta Form ID Mapping, Integrations, Export Center, and searchable Audit Logs.</p>
+            <div className="flex justify-end pt-3 border-t border-slate-100">
+              <button type="button" onClick={() => setActiveHubModal(null)} className="px-5 py-2 bg-[#00AFD1] text-white font-bold rounded-xl cursor-pointer">
+                Got it
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -3256,8 +4256,10 @@ const parseSettingsTabFromRoute = (viewStr?: string): SettingsTab => {
     if (sub === 'lead-sources' || sub === 'lead_sources') return 'lead-sources';
     if (sub === 'tags') return 'tags';
     if (sub === 'pipeline-stages' || sub === 'pipeline_config' || sub === 'pipeline') return 'pipeline-stages';
+    if (sub === 'unqualified-reasons' || sub === 'unqualified_reasons') return 'unqualified-reasons';
+    if (sub === 'lost-reasons' || sub === 'lost_reasons' || sub === 'lead-lost-reasons') return 'lost-reasons';
     if (sub === 'templates' || sub === 'message-templates') return 'templates';
-    if (sub === 'api' || sub === 'webhooks') return 'api';
+    if (sub === 'api' || sub === 'webhooks' || sub === 'integrations') return 'api';
     if (sub === 'audit-logs' || sub === 'audit') return 'audit-logs';
   }
 
@@ -3286,19 +4288,26 @@ export default function SettingsView({
 
   const handleTabSelect = (tabKey: SettingsTab) => {
     setActiveTab(tabKey);
+    const targetRoute = tabKey === 'overview' ? 'settings' : `settings/${tabKey}`;
     if (onViewChange) {
-      onViewChange(`settings/${tabKey}`);
+      onViewChange(targetRoute);
     } else if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', `?view=settings/${tabKey}`);
+      window.history.pushState({}, '', `?view=${targetRoute}`);
       window.dispatchEvent(new Event('popstate'));
     }
   };
 
-  const groups = Array.from(new Set(SETTINGS_TABS.map(t => t.group)));
-
   const renderTab = () => {
     switch (activeTab) {
-      case 'overview': return <SettingsOverviewHub onNavigate={handleTabSelect} leads={leads} allStaff={allStaff} />;
+      case 'overview':
+        return (
+          <SettingsOverviewHub
+            onNavigate={handleTabSelect}
+            onOpenAppView={onViewChange}
+            leads={leads}
+            allStaff={allStaff}
+          />
+        );
       case 'company': return <CompanyTab />;
       case 'users': return <UsersTab allStaff={allStaff} onAddStaff={onAddStaff} onUpdateStaff={onUpdateStaff} onDeleteStaff={onDeleteStaff} />;
       case 'roles': return <RolesTab />;
@@ -3307,6 +4316,7 @@ export default function SettingsView({
       case 'form-mapping': return <FormProjectMappingTable leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'download-leads': return <DownloadLeadsTab leads={leads} />;
       case 'unqualified-reasons': return <UnqualifiedReasonsTab />;
+      case 'lost-reasons': return <LostReasonsTab />;
       case 'lead-sources': return <LeadSourcesTab />;
       case 'tags': return <TagsTab />;
       case 'audit-logs': return <AuditLogsTab />;
@@ -3327,15 +4337,47 @@ export default function SettingsView({
           </ReactSuspense>
         );
       case 'teams': return <TeamsTab allStaff={allStaff} />;
-      case 'custom-fields': return <GenericConfigTab title="Custom Fields" />;
-      case 'templates': return <GenericConfigTab title="Message Templates" />;
-      case 'api': return <GenericConfigTab title="API & Webhooks" />;
-      default: return <GenericConfigTab title={activeTab} />;
+      case 'custom-fields': return <CustomFieldsTab />;
+      case 'templates': return <MessageTemplatesTab />;
+      case 'api': return <IntegrationsTab />;
+      default: return <SettingsOverviewHub onNavigate={handleTabSelect} onOpenAppView={onViewChange} leads={leads} allStaff={allStaff} />;
     }
   };
 
   return (
-    <div className="animate-in fade-in duration-200 font-sans">
+    <div className="animate-in fade-in duration-200 font-sans space-y-4">
+      {activeTab !== 'overview' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-2.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => handleTabSelect('overview')}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer shrink-0 transition-colors"
+            >
+              ← Settings Hub
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-xs font-extrabold text-slate-900 truncate">
+              {SETTINGS_TABS.find(t => t.key === activeTab)?.label || activeTab}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Switch Settings Section"
+              value={activeTab}
+              onChange={e => handleTabSelect(e.target.value as SettingsTab)}
+              className="w-full sm:w-56 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#00AFD1] cursor-pointer"
+            >
+              {SETTINGS_TABS.map(tab => (
+                <option key={tab.key} value={tab.key}>
+                  {tab.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       {/* Content Area */}
       <div className="w-full min-w-0">
         {activeTab === 'auto-assignment' || activeTab === 'overview' ? (

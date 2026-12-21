@@ -15,6 +15,7 @@ import { getRealCrmLeads } from '../leads/LeadsPages';
 import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState, completePriorPendingFollowUps } from '../../services/crmMetricsService';
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
+import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
 
 export interface CallLogItem {
   id: string;
@@ -1384,9 +1385,13 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           bookedAt: (extraProps as any)?.bookingDate || targetLead.bookedAt || new Date().toISOString(),
           bookingDate: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
           bookingStatus: 'Pending Approval',
-          bookingApprovalStatus: 'Pending Approval',
           bookingConfirmationStage: 'Pending Admin Approval',
           bookedBy: currentUser?.name || record.activityOwner || targetLead.assignedTo || 'Sales Staff',
+          ...buildBookingSubmissionMetadata({
+            existingLead: targetLead,
+            submittedBy: currentUser?.name || record.activityOwner || targetLead.assignedTo || 'Sales Staff',
+            nowIso: new Date().toISOString(),
+          }),
           ...((extraProps as any)?.projectName ? { projectInterested: (extraProps as any).projectName } : {}),
           ...((extraProps as any)?.towerWing ? { towerWing: (extraProps as any).towerWing } : {}),
           ...((extraProps as any)?.floorNumber ? { floorNumber: (extraProps as any).floorNumber } : {}),

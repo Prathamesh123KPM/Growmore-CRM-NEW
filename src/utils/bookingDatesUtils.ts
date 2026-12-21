@@ -1,0 +1,195 @@
+import { Lead } from '../types';
+
+function nonEmptyString(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Resolves the canonical Booking Submitted Date & Time (ISO string or stored timestamp)
+ * from a lead or booking record.
+ */
+export function resolveBookingSubmittedAt(
+  lead?: Partial<Lead> | { bookingSubmittedAt?: string; bookingApprovalRequestedAt?: string; bookedAt?: string; createdDate?: string } | null
+): string | undefined {
+  if (!lead) return undefined;
+  return (
+    nonEmptyString((lead as any).bookingSubmittedAt) ||
+    nonEmptyString((lead as any).bookingApprovalRequestedAt) ||
+    nonEmptyString((lead as any).bookedAt)
+  );
+}
+
+/**
+ * Resolves the Booking Approved Date & Time only when the booking is not currently
+ * pending approval or rejected.
+ */
+export function resolveBookingApprovedAt(
+  lead?: Partial<Lead> | { bookingApprovedAt?: string; bookingApprovalStatus?: string } | null
+): string | undefined {
+  if (!lead) return undefined;
+  const statusLower = String((lead as any).bookingApprovalStatus || '').toLowerCase().trim();
+  if (statusLower === 'pending approval' || statusLower === 'pending' || statusLower === 'rejected') {
+    return undefined;
+  }
+  return nonEmptyString((lead as any).bookingApprovedAt);
+}
+
+/**
+ * Builds consistent metadata when an employee marks a lead as Booking Done / submits a booking.
+ * Always records bookingSubmittedAt & bookingApprovalRequestedAt and resets any prior approval timestamp.
+ */
+export function buildBookingSubmissionMetadata(params: {
+  existingLead?: Partial<Lead> | null;
+  submittedBy?: string;
+  nowIso?: string;
+}) {
+  const nowIso = params.nowIso || new Date().toISOString();
+  const existing = params.existingLead;
+  const requester =
+    nonEmptyString(params.submittedBy) ||
+    nonEmptyString(existing?.bookingApprovalRequestedBy) ||
+    nonEmptyString(existing?.assignedTo) ||
+    'Staff';
+
+  return {
+    bookingSubmittedAt: nowIso,
+    bookingApprovalRequestedAt: nowIso,
+    bookingApprovalRequestedBy: requester,
+    bookedAt: nonEmptyString(existing?.bookedAt) || nowIso,
+    bookingApprovalStatus: 'Pending Approval' as const,
+    bookingApprovedAt: undefined,
+    bookingApprovedBy: undefined,
+  };
+}
+
+/**
+ * Builds consistent metadata when an admin approves a booking.
+ * Preserves the original bookingSubmittedAt while recording the exact approval timestamp.
+ */
+export function buildBookingApprovalMetadata(params: {
+  existingLead?: Partial<Lead> | null;
+  approvedBy?: string;
+  nowIso?: string;
+}) {
+  const nowIso = params.nowIso || new Date().toISOString();
+  const existing = params.existingLead;
+  const submittedAt = resolveBookingSubmittedAt(existing) || nowIso;
+
+  return {
+    bookingApprovalStatus: 'Approved' as const,
+    bookingConfirmationStage: 'Confirmed' as const,
+    bookingStatus: 'Conducted',
+    bookingSubmittedAt: submittedAt,
+    bookingApprovalRequestedAt: nonEmptyString(existing?.bookingApprovalRequestedAt) || submittedAt,
+    bookedAt: nonEmptyString(existing?.bookedAt) || submittedAt,
+    bookingApprovedAt: nowIso,
+    bookingApprovedBy: nonEmptyString(params.approvedBy) || 'Sandeep Sharma',
+  };
+}
+
+export interface BookingTimelineSummary {
+  submittedAt?: string;
+  approvedAt?: string;
+  turnaroundLabel: string;
+  isDelayedAdminSide: boolean;
+  responsibility: 'Approved' | 'Admin Pending' | 'Admin Delayed' | 'Rejected' | 'Cancelled';
+}
+
+function formatDurationMs(diffMs: number): string {
+  const safeMs = Math.max(0, diffMs);
+  const totalMinutes = Math.round(safeMs / 60000);
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (totalHours < 24) {
+    return mins > 0 ? `${totalHours}h ${mins}m` : `${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+/**
+ * Computes Booking Submitted Date, Booking Approved Date, and turnaround accountability
+ * so delayed admin approvals can be distinguished from on-time employee submissions.
+ */
+export function getBookingTimelineSummary(
+  lead?: Partial<Lead> | null,
+  referenceNowMs: number = Date.now(),
+  delayThresholdHours: number = 24
+): BookingTimelineSummary {
+  const submittedAt = resolveBookingSubmittedAt(lead);
+  const approvedAt = resolveBookingApprovedAt(lead);
+  const statusLower = String((lead as any)?.bookingApprovalStatus || '').toLowerCase().trim();
+  const leadStLower = String((lead as any)?.status || '').toLowerCase().trim();
+
+  if (statusLower === 'cancelled' || leadStLower === 'booking cancelled') {
+    return {
+      submittedAt,
+      approvedAt: undefined,
+      turnaroundLabel: 'Cancelled',
+      isDelayedAdminSide: false,
+      responsibility: 'Cancelled',
+    };
+  }
+
+  if (statusLower === 'rejected') {
+    return {
+      submittedAt,
+      approvedAt: undefined,
+      turnaroundLabel: 'Rejected by Admin',
+      isDelayedAdminSide: false,
+      responsibility: 'Rejected',
+    };
+  }
+
+  const submittedMs = submittedAt ? new Date(submittedAt).getTime() : NaN;
+  const approvedMs = approvedAt ? new Date(approvedAt).getTime() : NaN;
+  const thresholdMs = delayThresholdHours * 60 * 60 * 1000;
+
+  if (approvedAt) {
+    if (!Number.isNaN(submittedMs) && !Number.isNaN(approvedMs)) {
+      const diffMs = Math.max(0, approvedMs - submittedMs);
+      const isDelayed = diffMs > thresholdMs;
+      return {
+        submittedAt,
+        approvedAt,
+        turnaroundLabel: `Approved in ${formatDurationMs(diffMs)}${isDelayed ? ' (Admin Delay)' : ''}`,
+        isDelayedAdminSide: isDelayed,
+        responsibility: isDelayed ? 'Admin Delayed' : 'Approved',
+      };
+    }
+    return {
+      submittedAt,
+      approvedAt,
+      turnaroundLabel: 'Approved',
+      isDelayedAdminSide: false,
+      responsibility: 'Approved',
+    };
+  }
+
+  if (!Number.isNaN(submittedMs)) {
+    const waitingMs = Math.max(0, referenceNowMs - submittedMs);
+    const isDelayed = waitingMs > thresholdMs;
+    return {
+      submittedAt,
+      approvedAt: undefined,
+      turnaroundLabel: isDelayed
+        ? `Admin Pending ${formatDurationMs(waitingMs)} (Delayed)`
+        : `Pending Admin (${formatDurationMs(waitingMs)})`,
+      isDelayedAdminSide: isDelayed,
+      responsibility: isDelayed ? 'Admin Delayed' : 'Admin Pending',
+    };
+  }
+
+  return {
+    submittedAt,
+    approvedAt: undefined,
+    turnaroundLabel: 'Pending Admin Approval',
+    isDelayedAdminSide: false,
+    responsibility: 'Admin Pending',
+  };
+}
+

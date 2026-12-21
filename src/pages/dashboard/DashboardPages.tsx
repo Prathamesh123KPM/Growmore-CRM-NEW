@@ -25,6 +25,7 @@ import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue } from '../../utils/formatUtils';
+import { buildBookingApprovalMetadata } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
   getNewEnquiries24h,
@@ -162,14 +163,18 @@ export function DashboardPage({
 
 
   const handleDashboardApproveBooking = (lead: Lead) => {
-    const nowStr = formatDate(new Date());
+    const approvalNowIso = new Date().toISOString();
+    const nowStr = formatDate(approvalNowIso);
+    const approvalPatch = buildBookingApprovalMetadata({
+      existingLead: lead,
+      approvedBy: currentUser?.name || 'Sandeep Sharma',
+      nowIso: approvalNowIso,
+    });
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
       stage: 'Booked',
-      bookingApprovalStatus: 'Approved',
-      bookingConfirmationStage: 'Confirmed',
-      bookingStatus: 'Conducted',
+      ...approvalPatch,
       changeLogs: [
         ...(lead.changeLogs || []),
         {
@@ -178,7 +183,7 @@ export function DashboardPage({
           user: currentUser?.name || 'Sandeep Sharma',
           role: currentUser?.role || 'Super Admin',
           action: 'Booking Approved by Admin',
-          details: `Booking for ${lead.bookingCustomerName || lead.name} approved by ${currentUser?.name || 'Sandeep Sharma'}`
+          details: `Booking for ${lead.bookingCustomerName || lead.name} approved by ${currentUser?.name || 'Sandeep Sharma'} on ${nowStr}`
         }
       ]
     };
