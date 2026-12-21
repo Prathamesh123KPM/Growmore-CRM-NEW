@@ -1127,8 +1127,18 @@ export default function App() {
 
     setLeads(prev => {
       const exists = prev.some(l => l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId);
+      const mergeWithClearedFields = (existingLead: Lead) => {
+        const merged: any = preservePermanentBookingTimestamps(existingLead, { ...existingLead, ...guardedLead });
+        if (!('nextFollowUpDate' in guardedLead) || !guardedLead.nextFollowUpDate) {
+          delete merged.nextFollowUpDate;
+        }
+        if (!('followUpNotificationStoppedAt' in guardedLead) || !guardedLead.followUpNotificationStoppedAt) {
+          delete merged.followUpNotificationStoppedAt;
+        }
+        return merged as Lead;
+      };
       const updated = exists
-        ? prev.map(l => (l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId) ? preservePermanentBookingTimestamps(l, { ...l, ...guardedLead }) : l)
+        ? prev.map(l => (l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId) ? mergeWithClearedFields(l) : l)
         : [guardedLead, ...prev];
       debounceSaveLeads(updated);
       return updated;
@@ -1181,7 +1191,12 @@ export default function App() {
     setLeads(prev => {
       const nextList = prev.map(l => {
         const found = updateMap.get(l.id) || ((l as any).displayId ? updateMap.get((l as any).displayId) : undefined);
-        return found ? { ...l, ...found } : l;
+        if (!found) return l;
+        const merged: any = { ...l, ...found };
+        if (!('nextFollowUpDate' in found) || !found.nextFollowUpDate) {
+          delete merged.nextFollowUpDate;
+        }
+        return merged;
       });
 
       debounceSaveLeads(nextList);

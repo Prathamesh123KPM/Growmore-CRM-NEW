@@ -95,6 +95,12 @@ import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../ut
 import { getBranchChipClasses } from '../utils/branchTokens';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, getStageBadgeStyle, PipelineStageConfig } from '../services/pipelineStagesService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../auth/permissionService';
+import {
+  buildLeadFollowUpStoppedFields,
+  isCallOutcomeConnected,
+  stopScheduledFollowUpReminders,
+  upsertScheduledFollowUpReminder,
+} from '../utils/followUpNotificationUtils';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
@@ -1263,18 +1269,15 @@ export default function LeadsView({
       window.dispatchEvent(new Event('storage'));
     } catch (e) {}
 
-    // 2. Remove reminder from boss_crm_scheduled_reminders
-    try {
-      const existingRemStr = localStorage.getItem('boss_crm_scheduled_reminders');
-      if (existingRemStr) {
-        const rems = JSON.parse(existingRemStr);
-        const filtered = rems.filter((r: any) => {
-          const rLeadClean = String(r.leadId || '').replace('#', '').trim();
-          return !(rLeadClean === cleanId && (r.followUpType === 'Site Visit' || r.type === 'Site Visit'));
-        });
-        localStorage.setItem('boss_crm_scheduled_reminders', JSON.stringify(filtered));
-      }
-    } catch (e) {}
+    // 2. Stop reminder in boss_crm_scheduled_reminders
+    stopScheduledFollowUpReminders({
+      leadId: activeDetailLead.id,
+      displayId,
+      phone: activeDetailLead.phone,
+      leadName: activeDetailLead.name,
+      followUpType: 'Site Visit',
+      reason: `Site visit cancelled: ${finalReason}`,
+    });
 
     // 3. Update followUpHistory
     const updatedFollowUpHistory = (activeDetailLead.followUpHistory || []).map(f => {
@@ -4437,20 +4440,11 @@ export default function LeadsView({
 
   const handleMarkExistingFollowUpCompleted = (targetLead: Lead) => {
     const nowStr = formatDate(new Date());
-
-    const updatedHistory = (targetLead.followUpHistory || []).map((f: any) => {
-      const st = String(f.status || '').toLowerCase().trim();
-      const isDone = st === 'completed' || st === 'conducted' || st === 'cancelled';
-      if (!isDone) {
-        return {
-          ...f,
-          status: 'Completed',
-          completed: true,
-          completedAt: nowStr,
-          completedBy: currentUser.name
-        };
-      }
-      return f;
+    const stoppedFields = buildLeadFollowUpStoppedFields(targetLead, {
+      completedAt: nowStr,
+      completedBy: currentUser.name,
+      status: 'Completed',
+      isSiteVisitCategory: String(targetLead.lastFollowUp?.type || '').toLowerCase() === 'site visit',
     });
 
     const completionLog = {
@@ -4464,15 +4458,21 @@ export default function LeadsView({
 
     const updatedLead: Lead = {
       ...targetLead,
-      followUpHistory: updatedHistory,
+      ...stoppedFields,
       changeLogs: [completionLog, ...(targetLead.changeLogs || [])]
     };
     delete updatedLead.nextFollowUpDate;
-    if (targetLead.lastFollowUp) {
-      updatedLead.lastFollowUp = { ...targetLead.lastFollowUp, status: 'Completed', completed: true };
-    } else {
+    if (!stoppedFields.lastFollowUp) {
       delete updatedLead.lastFollowUp;
     }
+
+    stopScheduledFollowUpReminders({
+      leadId: targetLead.id,
+      displayId: (targetLead as any).displayId,
+      phone: targetLead.phone,
+      leadName: targetLead.name,
+      reason: `Follow-up completed by ${currentUser.name}`,
+    });
 
     onUpdateLead(updatedLead);
     if (activeDetailLead && (activeDetailLead.id === targetLead.id || (activeDetailLead as any).displayId === targetLead.id)) {
@@ -4489,7 +4489,16 @@ export default function LeadsView({
       const saved = localStorage.getItem('growmore_followup_records_v1');
       const map = saved ? JSON.parse(saved) : {};
       const cleanId = (targetLead.id || '').replace('#', '').trim();
-      map[cleanId] = { ...(map[cleanId] || {}), status: 'Completed', followupStatus: 'Conducted', completedAt: nowStr };
+      map[cleanId] = {
+        ...(map[cleanId] || {}),
+        status: 'Completed',
+        followupStatus: 'Conducted',
+        resolved: true,
+        isMissed: false,
+        notificationStatus: 'Stopped',
+        notificationStoppedAt: stoppedFields.followUpNotificationStoppedAt,
+        completedAt: nowStr,
+      };
       if (targetLead.id) map[targetLead.id] = map[cleanId];
       if (targetLead.phone) map[targetLead.phone] = map[cleanId];
       localStorage.setItem('growmore_followup_records_v1', JSON.stringify(map));
@@ -4499,20 +4508,11 @@ export default function LeadsView({
 
   const handleCancelExistingFollowUp = (targetLead: Lead) => {
     const nowStr = formatDate(new Date());
-
-    const updatedHistory = (targetLead.followUpHistory || []).map((f: any) => {
-      const st = String(f.status || '').toLowerCase().trim();
-      const isDone = st === 'completed' || st === 'conducted' || st === 'cancelled';
-      if (!isDone) {
-        return {
-          ...f,
-          status: 'Cancelled',
-          cancelled: true,
-          cancelledAt: nowStr,
-          cancelledBy: currentUser.name
-        };
-      }
-      return f;
+    const stoppedFields = buildLeadFollowUpStoppedFields(targetLead, {
+      completedAt: nowStr,
+      completedBy: currentUser.name,
+      status: 'Cancelled',
+      isSiteVisitCategory: String(targetLead.lastFollowUp?.type || '').toLowerCase() === 'site visit',
     });
 
     const cancellationLog = {
@@ -4526,15 +4526,21 @@ export default function LeadsView({
 
     const updatedLead: Lead = {
       ...targetLead,
-      followUpHistory: updatedHistory,
+      ...stoppedFields,
       changeLogs: [cancellationLog, ...(targetLead.changeLogs || [])]
     };
     delete updatedLead.nextFollowUpDate;
-    if (targetLead.lastFollowUp) {
-      updatedLead.lastFollowUp = { ...targetLead.lastFollowUp, status: 'Cancelled', cancelled: true };
-    } else {
+    if (!stoppedFields.lastFollowUp) {
       delete updatedLead.lastFollowUp;
     }
+
+    stopScheduledFollowUpReminders({
+      leadId: targetLead.id,
+      displayId: (targetLead as any).displayId,
+      phone: targetLead.phone,
+      leadName: targetLead.name,
+      reason: `Follow-up cancelled by ${currentUser.name}`,
+    });
 
     onUpdateLead(updatedLead);
     if (activeDetailLead && (activeDetailLead.id === targetLead.id || (activeDetailLead as any).displayId === targetLead.id)) {
@@ -4551,7 +4557,16 @@ export default function LeadsView({
       const saved = localStorage.getItem('growmore_followup_records_v1');
       const map = saved ? JSON.parse(saved) : {};
       const cleanId = (targetLead.id || '').replace('#', '').trim();
-      map[cleanId] = { ...(map[cleanId] || {}), status: 'Cancelled', followupStatus: 'Cancelled', cancelledAt: nowStr };
+      map[cleanId] = {
+        ...(map[cleanId] || {}),
+        status: 'Cancelled',
+        followupStatus: 'Cancelled',
+        resolved: true,
+        isMissed: false,
+        notificationStatus: 'Stopped',
+        notificationStoppedAt: stoppedFields.followUpNotificationStoppedAt,
+        cancelledAt: nowStr,
+      };
       if (targetLead.id) map[targetLead.id] = map[cleanId];
       if (targetLead.phone) map[targetLead.phone] = map[cleanId];
       localStorage.setItem('growmore_followup_records_v1', JSON.stringify(map));
@@ -4653,6 +4668,7 @@ export default function LeadsView({
       conductedBy: currentUser.name,
       siteVisitConfirmation: followUpType === 'Site Visit' ? siteVisitConfirmation : undefined,
       status: 'Scheduled',
+      notificationStatus: 'Pending',
       targetTimestamp: targetTs,
       ...(wasAlreadyFollowUpLead ? { rescheduledFromExisting: true } : {}),
     };
@@ -4681,6 +4697,8 @@ export default function LeadsView({
         ...(wasAlreadyFollowUpLead ? { rescheduled: true } : {}),
       } as any,
       nextFollowUpDate: scheduledDateTimeStr,
+      followUpNotificationStatus: 'Pending',
+      followUpNotificationStoppedAt: undefined,
       siteVisitScheduledAt: followUpType === 'Site Visit' ? scheduledDateTimeStr : followUpLead.siteVisitScheduledAt,
       followUpHistory: updatedFollowUpHistory,
       changeLogs: [{
@@ -4720,12 +4738,8 @@ export default function LeadsView({
       notified: false
     };
 
-    // Save reminder into persistent storage for precision timer
-    try {
-      const existingStr = localStorage.getItem('boss_crm_scheduled_reminders');
-      const existing = existingStr ? JSON.parse(existingStr) : [];
-      localStorage.setItem('boss_crm_scheduled_reminders', JSON.stringify([...existing, reminderPayload]));
-    } catch (err) { }
+    // Save reminder into persistent storage after stopping superseded reminders for this lead
+    upsertScheduledFollowUpReminder(reminderPayload);
 
     // Save followup record directly into growmore_followup_records_v1 for instant conversations reflection
     try {
@@ -4843,6 +4857,8 @@ export default function LeadsView({
       status: targetStatus,
       stage: targetStatus,
       unqualifiedReason: finalReason,
+      followUpNotificationStatus: 'Stopped',
+      followUpNotificationStoppedAt: new Date().toISOString(),
       notes: updatedNotes,
       bookedAt: undefined,
       bookingSubmittedAt: undefined,
@@ -5006,14 +5022,42 @@ export default function LeadsView({
       ? `${logHeader}\n\n${stageNotesTargetLead.notes}` 
       : logHeader;
 
-    // If nextFollowUpDate was in the past, clear it because the lead has now been worked on and progressed
+    // Stop prior pending follow-up if overdue OR when staff contacted the lead before scheduled date and moved stage away from follow-up/visit-scheduled
+    const targetStageLower = String(targetStatus || '').toLowerCase().trim();
+    const keepsFollowUpStage =
+      targetStageLower.includes('follow') ||
+      targetStageLower === 'visit scheduled' ||
+      targetStageLower === 'site visit' ||
+      targetStageLower === 'site visit scheduled';
     const hasOverdueFollowup = stageNotesTargetLead.nextFollowUpDate && isDateExceeded(stageNotesTargetLead.nextFollowUpDate);
-    const resolvedNextDate = hasOverdueFollowup ? undefined : stageNotesTargetLead.nextFollowUpDate;
+    const shouldStopScheduledFollowUp = Boolean(
+      hasOverdueFollowup ||
+      (!keepsFollowUpStage && (isCallOutcomeConnected(stageNotesCallOutcome) || stageNotesTargetLead.nextFollowUpDate))
+    );
+    const resolvedNextDate = shouldStopScheduledFollowUp ? undefined : stageNotesTargetLead.nextFollowUpDate;
+    const stoppedFollowUpFields = shouldStopScheduledFollowUp
+      ? buildLeadFollowUpStoppedFields(stageNotesTargetLead, {
+          completedAt: nowStr,
+          completedBy: currentUser.name,
+          status: 'Completed',
+        })
+      : null;
+
+    if (shouldStopScheduledFollowUp) {
+      stopScheduledFollowUpReminders({
+        leadId: stageNotesTargetLead.id,
+        displayId: (stageNotesTargetLead as any).displayId,
+        phone: stageNotesTargetLead.phone,
+        leadName: stageNotesTargetLead.name,
+        reason: `Stage changed to ${targetStatus} after call logged`,
+      });
+    }
 
     const updatedLead: Lead = {
       ...stageNotesTargetLead,
       status: targetStatus,
       stage: targetStatus,
+      ...(stoppedFollowUpFields ? stoppedFollowUpFields : {}),
       nextFollowUpDate: resolvedNextDate,
       notes: updatedNotes,
       requirement: notesText || stageNotesTargetLead.requirement,
@@ -5032,9 +5076,10 @@ export default function LeadsView({
         {
           date: new Date().toISOString().split('T')[0],
           notes: `[Stage Change: ${targetStatus} (${newScore}%)] ${callDetailsSummary}. Notes: ${notesText}`,
-          status: 'Call Completed & Stage Changed'
+          status: 'Call Completed & Stage Changed',
+          notificationStatus: shouldStopScheduledFollowUp ? 'Stopped' : undefined,
         },
-        ...(stageNotesTargetLead.followUpHistory || [])
+        ...(stoppedFollowUpFields ? stoppedFollowUpFields.followUpHistory : (stageNotesTargetLead.followUpHistory || []))
       ],
       changeLogs: [
         {

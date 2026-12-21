@@ -4,6 +4,11 @@ import { Lead } from '../types';
 import { openWhatsAppSelection } from '../utils/whatsappUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { isMobileClient } from '../utils/crmStorage';
+import {
+  getPendingFollowUpHistoryForNotification,
+  isLeadEligibleForFollowUpNotification,
+  shouldTriggerScheduledReminder,
+} from '../utils/followUpNotificationUtils';
 
 export interface FollowUpReminderData {
   id?: string;
@@ -16,6 +21,10 @@ export interface FollowUpReminderData {
   projectName?: string;
   targetTimestamp?: number;
   notified?: boolean;
+  status?: string;
+  notificationStatus?: string;
+  completed?: boolean;
+  cancelled?: boolean;
 }
 
 interface FollowUpReminderToastProps {
@@ -80,10 +89,10 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     [leads]
   );
 
-  // Direct trigger listener
+  // Direct trigger listener & auto-dismiss if active reminder is completed/stopped
   useEffect(() => {
     const handleTriggerReminder = (e: CustomEvent<FollowUpReminderData>) => {
-      if (e.detail) {
+      if (e.detail && shouldTriggerScheduledReminder(e.detail, leads)) {
         setActiveReminder(e.detail);
       }
     };
@@ -92,7 +101,13 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     return () => {
       window.removeEventListener('TRIGGER_FOLLOWUP_REMINDER' as any, handleTriggerReminder);
     };
-  }, []);
+  }, [leads]);
+
+  useEffect(() => {
+    if (activeReminder && !shouldTriggerScheduledReminder(activeReminder, leads)) {
+      setActiveReminder(null);
+    }
+  }, [activeReminder, leads]);
 
   // Periodic scanner against leads with scheduled follow-ups and localStorage
   useEffect(() => {
@@ -107,13 +122,13 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
       }
       const notifiedIds = new Set<string>(notifiedArray);
 
-      // Source 1: Check pre-filtered leads with follow-up timestamps
+      // Source 1: Check pre-filtered leads with genuinely pending follow-ups
       if (leadsWithFollowUps.length > 0) {
         for (const lead of leadsWithFollowUps) {
-
-          if (lead.followUpHistory && lead.followUpHistory.length > 0) {
-            for (const fup of lead.followUpHistory) {
-              const fupTimeStr = fup.nextFollowUpDate || fup.date;
+          const pendingHistory = getPendingFollowUpHistoryForNotification(lead);
+          if (pendingHistory.length > 0) {
+            for (const fup of pendingHistory) {
+              const fupTimeStr = fup.nextFollowUpDate || fup.scheduledTime;
               if (!fupTimeStr) continue;
 
               const itemKey = `fup_hist_${lead.id}_${fupTimeStr}_${fup.notes || ''}`;
@@ -124,6 +139,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
               if (targetTs && now >= targetTs && (now - targetTs) <= 90000) {
                 setActiveReminder({
                   id: itemKey,
+                  leadId: lead.id,
                   leadName: lead.name,
                   leadPhone: lead.phone,
                   followUpType: fup.type || 'Call',
@@ -138,7 +154,12 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
             }
           }
 
-          if (lead.nextFollowUpDate) {
+          if (
+            lead.nextFollowUpDate &&
+            isLeadEligibleForFollowUpNotification(lead, lead.nextFollowUpDate, {
+              followUpType: lead.lastFollowUp?.type || 'Call',
+            })
+          ) {
             const itemKey = `lead_next_${lead.id}_${lead.nextFollowUpDate}`;
             if (!notifiedIds.has(itemKey)) {
               const targetTs = parseDateStringToTs(lead.nextFollowUpDate);
@@ -146,6 +167,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
               if (targetTs && now >= targetTs && (now - targetTs) <= 90000) {
                 setActiveReminder({
                   id: itemKey,
+                  leadId: lead.id,
                   leadName: lead.name,
                   leadPhone: lead.phone,
                   followUpType: lead.lastFollowUp?.type || 'Call',
@@ -162,7 +184,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
         }
       }
 
-      // Source 2: Check boss_crm_scheduled_reminders
+      // Source 2: Check boss_crm_scheduled_reminders, cross-checked against live leads DB state
       try {
         const savedRemindersStr = localStorage.getItem('boss_crm_scheduled_reminders');
         if (savedRemindersStr) {
@@ -171,6 +193,16 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
 
           for (const item of reminders) {
             const itemKey = item.id || `rem_${item.leadName}_${item.scheduledTime}`;
+            if (!shouldTriggerScheduledReminder(item, leads)) {
+              if (!item.notified || item.notificationStatus !== 'Stopped') {
+                item.status = 'Stopped';
+                item.notificationStatus = 'Stopped';
+                item.completed = true;
+                item.notified = true;
+                updated = true;
+              }
+              continue;
+            }
             if (notifiedIds.has(itemKey)) continue;
 
             const targetTs = item.targetTimestamp || parseDateStringToTs(item.scheduledTime);
@@ -200,7 +232,7 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
     checkScheduledTimings();
 
     return () => clearInterval(interval);
-  }, [leadsWithFollowUps]);
+  }, [leads, leadsWithFollowUps]);
 
   if (!activeReminder) return null;
 

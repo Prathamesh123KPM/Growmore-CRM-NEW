@@ -61,6 +61,7 @@ import {
   buildBulkTransferLeadUpdates,
   BulkLeadTransferMode
 } from '../../utils/bulkLeadTransferUtils';
+import { upsertScheduledFollowUpReminder } from '../../utils/followUpNotificationUtils';
 
 export interface SearchableDropdownOption {
   id: string;
@@ -1885,6 +1886,7 @@ export function DuplicateLeadsPage({
       conductedBy: execName,
       ...(isVisit ? { siteVisitConfirmation: quickScheduleConfirmation } : {}),
       status: 'Scheduled',
+      notificationStatus: 'Pending',
       targetTimestamp: targetTs,
     };
 
@@ -1898,6 +1900,8 @@ export function DuplicateLeadsPage({
       status: nextStage as any,
       stage: nextStage,
       nextFollowUpDate: scheduledDateTimeStr,
+      followUpNotificationStatus: 'Pending',
+      followUpNotificationStoppedAt: undefined,
       ...(isVisit ? {
         siteVisitScheduledAt: scheduledDateTimeStr,
         visitHistory: [
@@ -1974,6 +1978,23 @@ export function DuplicateLeadsPage({
         if (lead.phone) map[lead.phone] = rec;
         localStorage.setItem('growmore_followup_records_v1', JSON.stringify(map));
       }
+      upsertScheduledFollowUpReminder({
+        id: `rem_${Date.now()}`,
+        leadId: lead.id,
+        leadName: lead.name,
+        leadPhone: lead.phone,
+        user: execName,
+        assignedTo: execName,
+        initiatedBy: execName,
+        activityOwner: execName,
+        conductedBy: execName,
+        followUpType: isVisit ? 'Site Visit' : 'Call',
+        scheduledTime: scheduledDateTimeStr,
+        nextFollowUpDate: scheduledDateTimeStr,
+        notes: newEntry.notes,
+        projectName: lead.projectInterested || lead.project,
+        targetTimestamp: targetTs,
+      });
       window.dispatchEvent(new Event('storage'));
       window.dispatchEvent(new CustomEvent('leads_updated'));
     } catch (err) {}

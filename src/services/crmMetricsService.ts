@@ -15,6 +15,10 @@ import { getCloudLeads } from './cloudLeadState';
 
 import { computeReengagedConflicts } from '../utils/reengagedUtils';
 import { formatDate, formatINR, formatINRCompact, parseRupees, getBookingRevenue } from '../utils/formatUtils';
+import {
+  isLeadBookedOrTerminalForFollowUp,
+  stopScheduledFollowUpReminders,
+} from '../utils/followUpNotificationUtils';
 import { isDateExceeded, isDueBeforeNowIST, parseLeadArrivalDate, parseDateSafe, isLeadReceivedLast24Hours, isLeadWorkedOnOrContacted, isLeadToday, isLeadYesterdayOnwards, isFutureDateIST, isScheduledForTargetDate, getAsiaKolkataDayBoundaries } from '../utils/dateUtils';
 export { isLeadYesterdayOnwards, isFutureDateIST, isScheduledForTargetDate };
 
@@ -132,45 +136,61 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
   if (!lead) return lead;
   const finalStatus = targetStatus || lead.status;
   const isTargetMissed = finalStatus === 'Missed Followup' || finalStatus === 'Missed' || finalStatus === 'Missed Site Visit' || finalStatus === 'Overdue';
+  const isTerminalStage = isLeadBookedOrTerminalForFollowUp({ ...lead, status: finalStatus });
 
   if (!isTargetMissed) {
     const nowStr = formatDate(new Date());
     let updatedHistory = Array.isArray(lead.followUpHistory) ? [...lead.followUpHistory] : [];
     
-    // Mark prior pending/missed followups in history as resolved/completed
+    // Mark prior pending/missed followups in history as resolved/completed (and all pending items when lead enters a terminal stage)
     updatedHistory = updatedHistory.map((item: any) => {
       const fSt = String(item.status || '').toLowerCase();
       const dt = item.nextFollowUpDate || item.date || item.dueOn || item.rawDate;
       const isPastOrMissed = fSt === 'missed' || fSt === 'overdue' || ((fSt === 'pending' || fSt === 'scheduled') && dt && isDueBeforeNowIST(dt));
-      if (isPastOrMissed && !item.resolved) {
+      const isPendingOnTerminal = isTerminalStage && !item.resolved && !item.completed && !item.cancelled && (fSt === 'pending' || fSt === 'scheduled' || fSt === 'upcoming' || fSt === 'rescheduled' || fSt === '');
+      if ((isPastOrMissed && !item.resolved) || isPendingOnTerminal) {
         return {
           ...item,
           status: 'Completed',
+          completed: true,
           resolved: true,
-          completedAt: nowStr
+          notificationStatus: 'Stopped',
+          completedAt: item.completedAt || nowStr
         };
       }
       return item;
     });
 
-    // If nextFollowUpDate on the lead is in the past or on today, clear it because the lead has progressed to an active stage
+    // Clear nextFollowUpDate if terminal stage or already overdue/exceeded
     let resolvedNextFollowUpDate = lead.nextFollowUpDate;
-    if (resolvedNextFollowUpDate && (isDueBeforeNowIST(resolvedNextFollowUpDate) || isDateExceeded(resolvedNextFollowUpDate))) {
+    if (isTerminalStage || (resolvedNextFollowUpDate && (isDueBeforeNowIST(resolvedNextFollowUpDate) || isDateExceeded(resolvedNextFollowUpDate)))) {
       resolvedNextFollowUpDate = undefined;
     }
 
-    // Resolve lastFollowUp if it was missed / overdue
+    // Resolve lastFollowUp if terminal stage or missed / overdue
     let resolvedLastFollowUp = lead.lastFollowUp;
     if (resolvedLastFollowUp) {
       const lfSt = String(resolvedLastFollowUp.status || '').toLowerCase();
-      if (lfSt === 'missed' || lfSt === 'overdue' || (resolvedLastFollowUp.nextFollowUpDate && isDueBeforeNowIST(resolvedLastFollowUp.nextFollowUpDate))) {
+      if (isTerminalStage || lfSt === 'missed' || lfSt === 'overdue' || (resolvedLastFollowUp.nextFollowUpDate && isDueBeforeNowIST(resolvedLastFollowUp.nextFollowUpDate))) {
         resolvedLastFollowUp = {
           ...resolvedLastFollowUp,
           status: 'Completed',
           completed: true,
-          resolved: true
+          resolved: true,
+          notificationStatus: 'Stopped',
+          nextFollowUpDate: undefined,
         };
       }
+    }
+
+    if (isTerminalStage && typeof window !== 'undefined') {
+      stopScheduledFollowUpReminders({
+        leadId: lead.id,
+        displayId: lead.displayId,
+        phone: lead.phone,
+        leadName: lead.name,
+        reason: `Lead transitioned to ${finalStatus}`,
+      });
     }
 
     // Resolve site visit history if it had a past missed visit
@@ -246,6 +266,10 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
       status: finalStatus,
       lastFollowUp: resolvedLastFollowUp,
       followUpHistory: updatedHistory,
+      ...(isTerminalStage ? {
+        followUpNotificationStatus: 'Stopped',
+        followUpNotificationStoppedAt: lead.followUpNotificationStoppedAt || new Date().toISOString(),
+      } : {}),
       ...(updatedVisitHistory ? { visitHistory: updatedVisitHistory } : {})
     };
     if (resolvedNextFollowUpDate) {
@@ -1546,6 +1570,7 @@ export function completePriorPendingFollowUps(
       completed: true,
       resolved: true,
       isMissed: false,
+      notificationStatus: 'Stopped',
       completedAt,
     };
   });

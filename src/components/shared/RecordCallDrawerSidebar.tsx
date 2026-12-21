@@ -7,6 +7,11 @@ import { syncLeadToFirebase } from '../../firebaseSync';
 import { formatDate, formatTimeOnly } from '../../utils/formatUtils';
 import { isDateExceeded } from '../../utils/dateUtils';
 import { completePriorPendingFollowUps, hasPriorFollowUpActivity } from '../../services/crmMetricsService';
+import {
+  buildLeadFollowUpStoppedFields,
+  isCallOutcomeConnected,
+  stopScheduledFollowUpReminders,
+} from '../../utils/followUpNotificationUtils';
 
 export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
   direction: 'Inbound' | 'Outbound';
@@ -60,11 +65,22 @@ export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
           ...newLog,
           nextFollowUpDate: callDetails.nextFollowupDate,
           outcome: callDetails.outcome,
-          status: isSiteVisit ? 'Scheduled' : 'Scheduled',
+          status: 'Scheduled',
+          notificationStatus: 'Pending',
           ...(wasAlreadyFollowUp ? { rescheduledFromExisting: true } : {}),
         };
         targetLead.followUpHistory = [scheduledLog, ...cleanedHistory];
         targetLead.nextFollowUpDate = callDetails.nextFollowupDate;
+        targetLead.followUpNotificationStatus = 'Pending';
+        delete targetLead.followUpNotificationStoppedAt;
+        stopScheduledFollowUpReminders({
+          leadId: targetLead.id,
+          displayId: (targetLead as any).displayId,
+          phone: targetLead.phone,
+          leadName: targetLead.name,
+          followUpType: isSiteVisit ? 'Site Visit' : 'Call',
+          reason: 'Superseded by new scheduled follow-up from call drawer',
+        });
         if (isSiteVisit) {
           targetLead.status = 'Visit Scheduled';
           targetLead.stage = 'Visit Scheduled';
@@ -78,12 +94,39 @@ export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
           } as any;
         }
       } else {
-        targetLead.followUpHistory = [{ ...newLog, resolved: true }, ...existingFollowups];
+        const isConnectedCall = isWa || isCallOutcomeConnected(callDetails.outcome);
+        const stoppedFields = isConnectedCall
+          ? buildLeadFollowUpStoppedFields(targetLead, {
+              completedAt: nowStr,
+              status: 'Completed',
+              isSiteVisitCategory: isSiteVisit,
+            })
+          : null;
+        const baseHistory = stoppedFields ? stoppedFields.followUpHistory : existingFollowups;
+        targetLead.followUpHistory = [
+          { ...newLog, resolved: true, notificationStatus: isConnectedCall ? 'Stopped' : undefined },
+          ...baseHistory,
+        ];
         if (isSiteVisit) {
           targetLead.status = 'Visit Scheduled';
           targetLead.stage = 'Visit Scheduled';
         } else {
-          if (targetLead.nextFollowUpDate && isDateExceeded(targetLead.nextFollowUpDate)) {
+          if (isConnectedCall && stoppedFields) {
+            delete targetLead.nextFollowUpDate;
+            targetLead.followUpNotificationStatus = 'Stopped';
+            targetLead.followUpNotificationStoppedAt = stoppedFields.followUpNotificationStoppedAt;
+            if (stoppedFields.lastFollowUp) {
+              targetLead.lastFollowUp = stoppedFields.lastFollowUp;
+            }
+            stopScheduledFollowUpReminders({
+              leadId: targetLead.id,
+              displayId: (targetLead as any).displayId,
+              phone: targetLead.phone,
+              leadName: targetLead.name,
+              followUpType: 'Call',
+              reason: 'Lead contacted before scheduled follow-up date',
+            });
+          } else if (targetLead.nextFollowUpDate && isDateExceeded(targetLead.nextFollowUpDate)) {
             delete targetLead.nextFollowUpDate;
           }
           if (targetLead.status === 'Missed Followup' || targetLead.status === 'Missed') {

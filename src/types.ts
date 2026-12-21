@@ -102,6 +102,8 @@ export interface FollowUpItem {
   starred?: boolean;
   completed?: boolean;
   cancelled?: boolean;
+  resolved?: boolean;
+  notificationStatus?: 'Pending' | 'Stopped' | 'Completed' | 'Cancelled' | string;
   timestamp?: string;
   scheduledTime?: string;
   assignedTo?: string;
@@ -253,6 +255,8 @@ export interface Lead {
   followUpHistory: FollowUpItem[];
   nextFollowUpDate?: string;
   lastFollowUp?: FollowUpItem;
+  followUpNotificationStatus?: 'Pending' | 'Stopped' | 'Completed' | 'Cancelled' | string;
+  followUpNotificationStoppedAt?: string;
 
   // Continuous Ringing Algorithm & Escalation Tracking (3-4 Days, 9-10 Calls)
   callCount?: number; // Total unanswered call attempts (e.g. 9-10 calls)

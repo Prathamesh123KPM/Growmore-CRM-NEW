@@ -16,6 +16,7 @@ import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveM
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
+import { stopScheduledFollowUpReminders } from '../../utils/followUpNotificationUtils';
 
 export interface CallLogItem {
   id: string;
@@ -3199,8 +3200,15 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       const existingHistory = Array.isArray(targetLead.followUpHistory) ? targetLead.followUpHistory : [];
       const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
       const isRescheduling = newStatus === 'Pending' || newStatus === 'Rescheduled';
+      const isCompletingOrClosing =
+        newStatus === 'Conducted' ||
+        newStatus === 'Completed' ||
+        newStatus === 'Booked' ||
+        newStatus === 'Lost' ||
+        newStatus === 'Unqualified' ||
+        newStatus === 'Did Not Respond';
 
-      const cleanedHistory = isRescheduling
+      const cleanedHistory = (isRescheduling || isCompletingOrClosing)
         ? completePriorPendingFollowUps(existingHistory, {
             isSiteVisitCategory: String(record.type || '').toLowerCase() === 'site visit',
             completedAt: nowStr,
@@ -3216,13 +3224,27 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         rawDate: extraProps?.rawDate || record.rawDate || new Date().toISOString(),
         notes: extraProps?.notes || record.notes || actionTitle,
         type: record.type || 'Call',
+        notificationStatus: resolvedNextFollowUpDate ? 'Pending' : 'Stopped',
+        ...(isCompletingOrClosing && !resolvedNextFollowUpDate ? { completed: true, resolved: true, completedAt: nowStr } : {}),
         ...(isRescheduling ? { rescheduledFromExisting: true } : {}),
       };
+
+      const shouldStopNotification = !resolvedNextFollowUpDate && isCompletingOrClosing;
+      stopScheduledFollowUpReminders({
+        leadId: targetLead.id || record.leadId,
+        displayId: (targetLead as any).displayId || record.leadId,
+        phone: targetLead.phone || record.phone,
+        leadName: targetLead.name || record.leadName,
+        followUpType: String(record.type || '').toLowerCase() === 'site visit' ? 'Site Visit' : 'Call',
+        reason: isRescheduling ? 'Follow-up rescheduled' : `Follow-up marked ${newStatus}`,
+      });
 
       const rawDateVal = extraProps?.rawDate || (resolvedNextFollowUpDate ? targetLead.rawDate : '');
       const initialUpdatedLead: Lead = {
         ...targetLead,
         status: resolvedLeadStatus,
+        followUpNotificationStatus: resolvedNextFollowUpDate ? 'Pending' : (shouldStopNotification ? 'Stopped' : targetLead.followUpNotificationStatus),
+        ...(shouldStopNotification ? { followUpNotificationStoppedAt: new Date().toISOString() } : { followUpNotificationStoppedAt: undefined }),
         ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : {}),
         ...(rawDateVal ? { rawDate: rawDateVal } : {}),
         ...(isRescheduling ? {
@@ -3232,12 +3254,14 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
             rescheduled: true,
           } as any
         } : {}),
-        ...(newStatus === 'Conducted' || newStatus === 'Completed' ? {
+        ...(isCompletingOrClosing ? {
           lastFollowUp: {
             ...(targetLead.lastFollowUp || {}),
-            status: 'Conducted',
+            status: newStatus === 'Completed' ? 'Completed' : (newStatus === 'Conducted' ? 'Conducted' : newStatus),
+            completed: true,
             resolved: true,
             isMissed: false,
+            notificationStatus: resolvedNextFollowUpDate ? 'Pending' : 'Stopped',
             completedAt: nowStr,
             ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : { nextFollowUpDate: undefined })
           } as any
@@ -3251,6 +3275,14 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
 
       const updatedLead = resolveMissedLeadState(initialUpdatedLead, resolvedLeadStatus);
       onUpdateLead(updatedLead);
+    } else if (newStatus === 'Conducted' || newStatus === 'Completed' || newStatus === 'Booked' || newStatus === 'Lost' || newStatus === 'Unqualified') {
+      stopScheduledFollowUpReminders({
+        leadId: record.leadId,
+        phone: record.phone,
+        leadName: record.leadName,
+        followUpType: String(record.type || '').toLowerCase() === 'site visit' ? 'Site Visit' : 'Call',
+        reason: `Follow-up marked ${newStatus}`,
+      });
     }
 
     try {
