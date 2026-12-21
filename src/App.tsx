@@ -40,6 +40,7 @@ import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries2
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, preservePermanentBookingTimestamps } from './utils/bookingDatesUtils';
+import { preserveBookingTokenAmountOnMerge } from './utils/bookingValidationUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
 import { cleanExistingLeadRecords } from './services/formProjectMappingService';
 import { ensureLeadDisplayIds } from './services/displayIdService';
@@ -1123,12 +1124,18 @@ export default function App() {
     const existingForGuard = leads.find(
       l => l.id === sanitizedLead.id || (l as any).displayId === sanitizedLead.id || l.id === (sanitizedLead as any).displayId
     );
-    const guardedLead = preservePermanentBookingTimestamps(existingForGuard, sanitizedLead);
+    const guardedLead = preserveBookingTokenAmountOnMerge(
+      existingForGuard,
+      preservePermanentBookingTimestamps(existingForGuard, sanitizedLead)
+    );
 
     setLeads(prev => {
       const exists = prev.some(l => l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId);
       const mergeWithClearedFields = (existingLead: Lead) => {
-        const merged: any = preservePermanentBookingTimestamps(existingLead, { ...existingLead, ...guardedLead });
+        const merged: any = preserveBookingTokenAmountOnMerge(
+          existingLead,
+          preservePermanentBookingTimestamps(existingLead, { ...existingLead, ...guardedLead })
+        );
         if (!('nextFollowUpDate' in guardedLead) || !guardedLead.nextFollowUpDate) {
           delete merged.nextFollowUpDate;
         }

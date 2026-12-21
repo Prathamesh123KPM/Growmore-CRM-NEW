@@ -43,8 +43,8 @@ export function parseRupees(val?: number | string | null | any): number {
   let s = String(val).trim().toLowerCase();
   if (s.includes('[object') || s.includes('object]')) return 0;
 
-  // Strip currency prefixes and symbols (e.g. "Rs.", "RS. ", "Rs ", "INR ", "₹") first
-  s = s.replace(/\b(rs\.?|inr|₹)\s*/gi, '').replace(/^[₹rs\.\s]+/i, '').trim();
+  // Strip currency prefixes and symbols (e.g. "Rs.", "RS. ", "Rs ", "INR ", "₹") while preserving leading decimal points (e.g. ".5")
+  s = s.replace(/^(?:rs\.?|inr|₹)+\s*/gi, '').replace(/\b(rs\.?|inr|₹)\s*/gi, '').trim();
 
   if (s.includes('cr')) {
     const num = parseFloat(s.replace(/[^0-9.]/g, '')) || 0;

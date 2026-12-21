@@ -27,6 +27,7 @@ import { Badge } from '../../components/shared/Badge';
 import { SelectedEmployeeBookingOverviewCard } from '../../components/shared/SelectedEmployeeBookingOverviewCard';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly, formatNumber, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { getBookingTimelineSummary } from '../../utils/bookingDatesUtils';
+import { extractBookingTokenAmount, formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
@@ -8722,6 +8723,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Booking Stage / Offer',
       'Carpet Area',
       'Other Charges / Things',
+      'Token Amount',
       'Agreement Value',
     ];
     const rows = filteredReportBookingLeads.map(lead => {
@@ -8742,6 +8744,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         resolveLeadBookingStage(lead),
         lead.carpetAreaSqft || (lead as any).carpetArea || '—',
         lead.otherCharges || (lead as any).otherThings || '—',
+        formatBookingTokenDisplay(lead),
         val > 0 ? formatINR(val) : '—',
       ];
     });
@@ -9480,10 +9483,15 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                             {lead.bookingProjectName || lead.projectInterested || 'Growmore Project'}
                             {(lead.bookingUnitNo || lead.unitNumber) ? ` · Unit ${lead.bookingUnitNo || lead.unitNumber}` : ''}
                           </span>
-                          {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings) && (
+                          {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings || extractBookingTokenAmount(lead)) && (
                             <span className="block text-[10px] text-slate-500 mt-0.5">
-                              Carpet: <strong className="font-mono">{lead.carpetAreaSqft || (lead as any).carpetArea || '—'}</strong>
-                              {' · '}Other Charges: <strong>{lead.otherCharges || (lead as any).otherThings || '—'}</strong>
+                              {(lead.carpetAreaSqft || (lead as any).carpetArea) && (
+                                <>Carpet: <strong className="font-mono">{lead.carpetAreaSqft || (lead as any).carpetArea}</strong>{' · '}</>
+                              )}
+                              {(lead.otherCharges || (lead as any).otherThings) && (
+                                <>Other Charges: <strong>{lead.otherCharges || (lead as any).otherThings}</strong>{' · '}</>
+                              )}
+                              Token: <strong className="font-mono text-emerald-700">{formatBookingTokenDisplay(lead)}</strong>
                             </span>
                           )}
                         </td>
@@ -9987,7 +9995,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       const resolvedTarget = resolveEmployeeTarget(st, getStoredEmployeeTargets());
       const targetSales = resolvedTarget.salesTarget || st.salesTarget || 0;
       const collectedAmount = staffBookedLeads.reduce((acc, l) => {
-        return acc + (getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || (l as any).tokenAmount || 0));
+        return acc + (getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || l.bookingTokenAmount || (l as any).tokenAmount || 0));
       }, 0);
       const pendingDues = Math.max(0, achievedSales - collectedAmount);
       const gstAmount = Math.round(collectedAmount * 0.05);
@@ -10050,7 +10058,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       projMap[pName].count += 1;
       const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || (l as any).propertyValue || 0) || 0;
       projMap[pName].value += val;
-      const rev = getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || (l as any).tokenAmount || 0);
+      const rev = getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || l.bookingTokenAmount || (l as any).tokenAmount || 0);
       projMap[pName].collected += rev;
     });
 

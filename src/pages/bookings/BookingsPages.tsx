@@ -45,8 +45,13 @@ import { isDemoModeAllowed } from '../../utils/envUtils';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import {
   applyCanonicalBookingDetailAliases,
+  applyCanonicalTokenAmountFields,
   extractBookingCarpetArea,
   extractBookingOtherCharges,
+  extractBookingTokenAmount,
+  extractBookingTokenNumeric,
+  formatBookingTokenDisplay,
+  parseTokenAmountValue,
   validateBookingMandatoryFields,
 } from '../../utils/bookingValidationUtils';
 import {
@@ -83,6 +88,8 @@ export interface BookingItem {
   amountNumber?: number;
   bookingRevenue?: number;
   revenueNumber?: number;
+  bookingTokenAmount?: string | number;
+  tokenAmount?: number;
   idempotencyKey?: string;
 }
 
@@ -155,12 +162,12 @@ function FullBookingModal({
   const [editCarpetArea, setEditCarpetArea] = useState(extractBookingCarpetArea(lead));
   const [editOtherCharges, setEditOtherCharges] = useState(extractBookingOtherCharges(lead));
   const [editBookingStage, setEditBookingStage] = useState(resolveLeadBookingStage(lead));
-  const [editValidationErrors, setEditValidationErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [editValidationErrors, setEditValidationErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const initialValNum = safeGetAgreementValue(lead);
   const [editAgreementValue, setEditAgreementValue] = useState(initialValNum > 0 ? String(initialValNum) : '');
   const initialRevNum = getBookingRevenue(lead);
   const [editRevenue, setEditRevenue] = useState(initialRevNum > 0 ? String(initialRevNum) : '');
-  const [editTokenAmount, setEditTokenAmount] = useState(lead.bookingTokenAmount || '');
+  const [editTokenAmount, setEditTokenAmount] = useState(extractBookingTokenAmount(lead));
   const [editBasicCost, setEditBasicCost] = useState(lead.basicPropertyCost || '');
   const [editLoanStatus, setEditLoanStatus] = useState(lead.loanStatus || '');
   const [editBankName, setEditBankName] = useState(lead.bankName || '');
@@ -171,6 +178,10 @@ function FullBookingModal({
     if (isEditing) return;
     const rev = getBookingRevenue(lead);
     setEditRevenue(rev > 0 ? String(rev) : '');
+    setEditTokenAmount(extractBookingTokenAmount(lead));
+    setEditCarpetArea(extractBookingCarpetArea(lead));
+    setEditOtherCharges(extractBookingOtherCharges(lead));
+    setEditBookingStage(resolveLeadBookingStage(lead));
   }, [lead, isEditing]);
 
   const isApproved = lead.bookingApprovalStatus === 'Approved';
@@ -201,8 +212,17 @@ function FullBookingModal({
       carpetArea: editCarpetArea,
       otherCharges: editOtherCharges,
     });
-    if (!mandatoryCheck.valid) {
-      setEditValidationErrors(mandatoryCheck.errors);
+    const hadStoredToken = Boolean(extractBookingTokenAmount(lead));
+    const tokenTrimmed = String(editTokenAmount ?? '').trim();
+    const tokenCheck =
+      tokenTrimmed !== '' || hadStoredToken
+        ? parseTokenAmountValue(tokenTrimmed, { required: true })
+        : parseTokenAmountValue(undefined, { required: false });
+    if (!mandatoryCheck.valid || !tokenCheck.valid) {
+      setEditValidationErrors({
+        ...mandatoryCheck.errors,
+        ...(tokenCheck.error ? { tokenAmount: tokenCheck.error } : {}),
+      });
       return;
     }
     setEditValidationErrors({});
@@ -236,7 +256,9 @@ function FullBookingModal({
       revenueAmount: revValue,
       bookingBrokerageEarned: revValue,
       brokerageAmount: revValue !== undefined ? String(revValue) : undefined,
-      bookingTokenAmount: String(editTokenAmount).trim(),
+      ...(tokenCheck.numericValue !== null
+        ? applyCanonicalTokenAmountFields({}, tokenCheck.numericValue)
+        : {}),
       basicPropertyCost: editBasicCost.trim(),
       loanStatus: editLoanStatus as any,
       bankName: editBankName.trim(),
@@ -384,8 +406,8 @@ function FullBookingModal({
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
             <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Token Paid</span>
             <p className="text-xl font-black text-slate-900 font-mono mt-0.5 flex items-center gap-1.5">
-              {lead.bookingTokenAmount || '—'}
-              {lead.bookingTokenAmount && (
+              {formatBookingTokenDisplay(lead)}
+              {extractBookingTokenAmount(lead) && (
                 <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">Received</span>
               )}
             </p>
@@ -571,11 +593,23 @@ function FullBookingModal({
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Token Paid *</label>
                   <input
                     type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 100000 or 50000.50"
                     required
                     value={editTokenAmount}
-                    onChange={(e) => setEditTokenAmount(e.target.value)}
-                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono text-slate-900 focus:outline-none focus:border-purple-600"
+                    onChange={(e) => {
+                      setEditTokenAmount(e.target.value);
+                      if (editValidationErrors.tokenAmount) {
+                        setEditValidationErrors(prev => ({ ...prev, tokenAmount: undefined }));
+                      }
+                    }}
+                    className={`w-full p-2.5 bg-white border rounded-xl font-mono text-slate-900 focus:outline-none ${
+                      editValidationErrors.tokenAmount ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-purple-600'
+                    }`}
                   />
+                  {editValidationErrors.tokenAmount && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{editValidationErrors.tokenAmount}</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Booking Stage *</label>
@@ -791,7 +825,7 @@ function FullBookingModal({
 
                     <div className="flex justify-between items-center text-xs px-1">
                       <span className="text-slate-500 font-medium">Token Received:</span>
-                      <span className="font-mono font-bold text-slate-900">{lead.bookingTokenAmount || '—'}</span>
+                      <span className="font-mono font-bold text-slate-900">{formatBookingTokenDisplay(lead)}</span>
                     </div>
 
                     <div className="flex justify-between items-center text-xs px-1">
@@ -1007,7 +1041,7 @@ export function AdminBookingsPage({
   const [newConfig, setNewConfig] = useState('2BHK');
   const [newCarpetArea, setNewCarpetArea] = useState('');
   const [newOtherCharges, setNewOtherCharges] = useState('');
-  const [newBookingFieldErrors, setNewBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [newBookingFieldErrors, setNewBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [newBookingStage, setNewBookingStage] = useState('Confirmed');
   const [newAgreementValue, setNewAgreementValue] = useState('4500000');
   const [newTokenPaid, setNewTokenPaid] = useState('100000');
@@ -1257,9 +1291,13 @@ export function AdminBookingsPage({
       carpetArea: newCarpetArea,
       otherCharges: newOtherCharges,
     });
-    if (!mandatoryCheck.valid) {
-      setNewBookingFieldErrors(mandatoryCheck.errors);
-      alert(mandatoryCheck.message);
+    const tokenCheck = parseTokenAmountValue(newTokenPaid, { required: true });
+    if (!mandatoryCheck.valid || !tokenCheck.valid) {
+      setNewBookingFieldErrors({
+        ...mandatoryCheck.errors,
+        ...(tokenCheck.error ? { tokenAmount: tokenCheck.error } : {}),
+      });
+      alert([mandatoryCheck.message, tokenCheck.error].filter(Boolean).join(' '));
       return;
     }
     setNewBookingFieldErrors({});
@@ -1271,7 +1309,7 @@ export function AdminBookingsPage({
       !newUnitNumber.trim() ||
       parseAgreementValue(newAgreementValue) <= 0
     ) {
-      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Carpet Area, Other Charges, and Agreement Value) before submitting.');
+      alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Carpet Area, Other Charges, Token Paid, and Agreement Value) before submitting.');
       return;
     }
 
@@ -1308,7 +1346,6 @@ export function AdminBookingsPage({
       const valStr = rawAgreement 
         ? formatINR(rawAgreement) 
         : (valNum > 0 ? formatINRCompact(valNum) : '—');
-      const tokenStr = newTokenPaid ? formatINR(newTokenPaid) : '—';
       const nowStr = formatDate(new Date());
 
       const newStageFields = buildBookingStageFields(newBookingStage);
@@ -1318,12 +1355,12 @@ export function AdminBookingsPage({
         bookingCustomerPhone: newApplicantPhone.trim() || targetLead.bookingCustomerPhone || targetLead.phone,
         projectInterested: newProject || targetLead.projectInterested,
         bookingProjectName: newProject || targetLead.bookingProjectName,
+        bookingUnitNo: newUnitNumber.trim() || targetLead.bookingUnitNo || targetLead.unitNumber || '',
         unitNumber: newUnitNumber.trim() || targetLead.unitNumber || '',
-        bookingUnitNo: newUnitNumber.trim() || targetLead.bookingUnitNo || '',
         unitType: newConfig || targetLead.unitType || '',
         bookingAgreementValue: valStr,
         bookingValue: valStr,
-        bookingTokenAmount: tokenStr,
+        ...applyCanonicalTokenAmountFields({}, tokenCheck.numericValue),
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
         ...buildBookingSubmissionMetadata({
@@ -1354,6 +1391,7 @@ export function AdminBookingsPage({
       setNewUnitNumber('');
       setNewCarpetArea('');
       setNewOtherCharges('');
+      setNewTokenPaid('100000');
       setNewBookingFieldErrors({});
       setNewNotes('');
       setFilter('Pending');
@@ -1406,6 +1444,7 @@ export function AdminBookingsPage({
       bookingAgreementValue: valStr,
       bookingValue: valStr,
       bookingTokenAmount: '₹1,00,000',
+      tokenAmount: 100000,
       basicPropertyCost: formatINR(valNum * 0.9),
       loanStatus: 'Applied',
       bankName: 'HDFC Bank',
@@ -1659,9 +1698,9 @@ export function AdminBookingsPage({
                               return valNum > 0 ? formatINR(valNum) : '—';
                             })()}
                           </div>
-                          {lead.bookingTokenAmount && (
+                          {extractBookingTokenAmount(lead) && (
                             <span className="text-[10px] font-bold text-slate-500 block">
-                              Token: {typeof lead.bookingTokenAmount === 'number' || (typeof lead.bookingTokenAmount === 'string' && !String(lead.bookingTokenAmount).startsWith('₹')) ? formatINR(lead.bookingTokenAmount) : String(lead.bookingTokenAmount)}
+                              Token: {formatBookingTokenDisplay(lead)}
                             </span>
                           )}
                           {getBookingRevenue(lead) > 0 && (
@@ -1862,8 +1901,10 @@ export function AdminBookingsPage({
                       if (found.propertyType) setNewConfig(found.propertyType as string);
                       const preCarpet = extractBookingCarpetArea(found);
                       const preOther = extractBookingOtherCharges(found);
+                      const preToken = extractBookingTokenAmount(found);
                       if (preCarpet) setNewCarpetArea(preCarpet);
                       if (preOther) setNewOtherCharges(preOther);
+                      if (preToken) setNewTokenPaid(preToken);
                     }
                   }}
                   options={leads.map(l => ({
@@ -1964,14 +2005,26 @@ export function AdminBookingsPage({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Token Paid (₹) *</label>
+                  <label className="block text-slate-700 font-bold mb-1">Token Paid (₹) <span className="text-rose-500">*</span></label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 100000 or 50000.50"
                     required
                     value={newTokenPaid}
-                    onChange={(e) => setNewTokenPaid(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                    onChange={(e) => {
+                      setNewTokenPaid(e.target.value);
+                      if (newBookingFieldErrors.tokenAmount) {
+                        setNewBookingFieldErrors(prev => ({ ...prev, tokenAmount: undefined }));
+                      }
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-mono text-slate-900 focus:outline-none ${
+                      newBookingFieldErrors.tokenAmount ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-indigo-500'
+                    }`}
                   />
+                  {newBookingFieldErrors.tokenAmount && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{newBookingFieldErrors.tokenAmount}</p>
+                  )}
                 </div>
               </div>
 
@@ -2294,6 +2347,8 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
           amountNumber: valNum,
           bookingRevenue: revNum > 0 ? revNum : undefined,
           revenueNumber: revNum,
+          bookingTokenAmount: formatBookingTokenDisplay(l) !== '—' ? formatBookingTokenDisplay(l) : undefined,
+          tokenAmount: extractBookingTokenAmount(l) ? extractBookingTokenNumeric(l) : undefined,
           idempotencyKey: typeof l.bookingIdempotencyKey === 'string' ? l.bookingIdempotencyKey : undefined
         });
       }
@@ -2376,7 +2431,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
   const [configuration, setConfiguration] = useState('');
   const [carpetAreaInput, setCarpetAreaInput] = useState('');
   const [otherChargesInput, setOtherChargesInput] = useState('');
-  const [addBookingErrors, setAddBookingErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [addBookingErrors, setAddBookingErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [dealValue, setDealValue] = useState('3500000');
   const [bookingRevenueInput, setBookingRevenueInput] = useState('');
   const [tokenPaid, setTokenPaid] = useState('100000');
@@ -2409,9 +2464,13 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       carpetArea: carpetAreaInput,
       otherCharges: otherChargesInput,
     });
-    if (!mandatoryCheck.valid) {
-      setAddBookingErrors(mandatoryCheck.errors);
-      alert(mandatoryCheck.message);
+    const tokenCheck = parseTokenAmountValue(tokenPaid, { required: true });
+    if (!mandatoryCheck.valid || !tokenCheck.valid) {
+      setAddBookingErrors({
+        ...mandatoryCheck.errors,
+        ...(tokenCheck.error ? { tokenAmount: tokenCheck.error } : {}),
+      });
+      alert([mandatoryCheck.message, tokenCheck.error].filter(Boolean).join(' '));
       return;
     }
     setAddBookingErrors({});
@@ -2423,8 +2482,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       !projectName.trim() ||
       !unitNumber.trim() ||
       !configuration.trim() ||
-      parseAgreementValue(dealValue) <= 0 ||
-      !tokenPaid.trim()
+      parseAgreementValue(dealValue) <= 0
     ) {
       alert('Please fill in all required booking fields (Linked Lead, Applicant Name, Contact Phone, Project, Unit/Flat No, Config, Carpet Area, Other Charges, Total Deal Value, and Token Paid) before submitting.');
       return;
@@ -2453,7 +2511,6 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       const valStr = rawDeal 
         ? formatINR(rawDeal) 
         : (valNum > 0 ? formatINRCompact(valNum) : '—');
-      const tokenStr = tokenPaid ? formatINR(tokenPaid) : '—';
       const parsedAddRev = parseRupees(bookingRevenueInput);
       const revValue = parsedAddRev > 0 ? parsedAddRev : undefined;
       const nowStr = formatDate(new Date());
@@ -2489,7 +2546,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         revenueAmount: revValue ?? (targetLead as any).revenueAmount,
         bookingBrokerageEarned: revValue ?? (targetLead as any).bookingBrokerageEarned,
         brokerageAmount: revValue !== undefined ? String(revValue) : targetLead.brokerageAmount,
-        bookingTokenAmount: tokenStr,
+        ...applyCanonicalTokenAmountFields({}, tokenCheck.numericValue),
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
         ...submissionPatch,
@@ -2532,6 +2589,8 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         amountNumber: valNum,
         bookingRevenue: finalRev > 0 ? finalRev : undefined,
         revenueNumber: finalRev,
+        bookingTokenAmount: tokenCheck.formatted,
+        tokenAmount: tokenCheck.numericValue ?? undefined,
         idempotencyKey: idemKey
       };
 
@@ -2550,6 +2609,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       setUnitNumber('');
       setCarpetAreaInput('');
       setOtherChargesInput('');
+      setTokenPaid('100000');
       setAddBookingErrors({});
       setBookingRevenueInput('');
     } finally {
@@ -3038,7 +3098,12 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                           )}
                         </td>
                         <td className="p-3 font-extrabold text-emerald-700 font-mono">
-                          {agreementValueStr}
+                          <span>{agreementValueStr}</span>
+                          {extractBookingTokenAmount(matchedLead || row) && (
+                            <span className="block text-[10px] font-bold text-slate-500 mt-0.5">
+                              Token: {formatBookingTokenDisplay(matchedLead || row)}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3 font-extrabold text-purple-700 font-mono">
                           {rowRevenue > 0 ? formatINR(rowRevenue) : '—'}
@@ -3156,8 +3221,10 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                       if (found.propertyType) setConfiguration(found.propertyType as string);
                       const preCarpet = extractBookingCarpetArea(found);
                       const preOther = extractBookingOtherCharges(found);
+                      const preToken = extractBookingTokenAmount(found);
                       if (preCarpet) setCarpetAreaInput(preCarpet);
                       if (preOther) setOtherChargesInput(preOther);
+                      if (preToken) setTokenPaid(preToken);
                     }
                   }}
                   options={scopedAssignableLeads.map(l => ({
@@ -3272,13 +3339,24 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     Token Paid (₹) <span className="text-rose-500">*</span>
                   </label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     required
-                    placeholder="100000"
+                    placeholder="e.g. 100000 or 50000.50"
                     value={tokenPaid}
-                    onChange={(e) => setTokenPaid(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono text-slate-900 focus:outline-none focus:border-emerald-500"
+                    onChange={(e) => {
+                      setTokenPaid(e.target.value);
+                      if (addBookingErrors.tokenAmount) {
+                        setAddBookingErrors(prev => ({ ...prev, tokenAmount: undefined }));
+                      }
+                    }}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 font-mono text-slate-900 focus:outline-none ${
+                      addBookingErrors.tokenAmount ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-500'
+                    }`}
                   />
+                  {addBookingErrors.tokenAmount && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{addBookingErrors.tokenAmount}</p>
+                  )}
                 </div>
               </div>
 
@@ -3413,7 +3491,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         const ld = resolveBookingLead(bk, leads) || selectedBookingForView.lead;
         const phoneStr = ld?.bookingCustomerPhone || ld?.phone || 'N/A';
         const emailStr = ld?.bookingCustomerEmail || ld?.email || 'N/A';
-        const tokenStr = ld?.bookingTokenAmount || '—';
+        const tokenStr = formatBookingTokenDisplay(ld || bk);
         const revNum = Math.max(getBookingRevenue(ld), getBookingRevenue(bk), Number(bk.revenueNumber) || 0);
         const revStr = revNum > 0 ? formatINR(revNum) : '—';
         const brokerageStr = ld?.brokerageAmount || ld?.brokerageReceivedAmount || revStr;

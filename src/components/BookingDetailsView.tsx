@@ -43,6 +43,10 @@ import {
   matchesBookingStageFilter,
   resolveLeadBookingStage,
 } from '../utils/bookingStageUtils';
+import {
+  extractBookingTokenAmount,
+  formatBookingTokenDisplay,
+} from '../utils/bookingValidationUtils';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -497,7 +501,7 @@ export default function BookingDetailsView({
   const handleExportCSV = () => {
     const headers = [
       'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No', 'Booking Stage', 'Carpet Area', 'Other Charges / Things',
-      'Agreement Value', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
+      'Agreement Value', 'Token Amount', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
       'Loan Status', 'Bank Name', 'Loan Sanction Amount',
       'Agreement Status', 'Agreement Reg No', 'Brokerage Status',
       'Invoice Number', 'Invoice Date',
@@ -519,6 +523,7 @@ export default function BookingDetailsView({
           const num = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
           return num > 0 ? formatINR(num) : '';
         })(),
+        formatBookingTokenDisplay(l),
         timeline.submittedAt ? formatDate(timeline.submittedAt) : (l.createdDate ? formatDate(l.createdDate) : ''),
         l.bookingApprovalRequestedBy || l.assignedTo || 'Unassigned',
         timeline.approvedAt ? formatDate(timeline.approvedAt) : (l.bookingApprovalStatus || 'Pending Approval'),
@@ -1162,10 +1167,15 @@ export default function BookingDetailsView({
                     <p className="text-[11px] font-bold text-slate-800 mt-1">
                       {lead.unitType || 'Flat'} {lead.unitNumber ? `· Unit ${lead.unitNumber}` : ''} {lead.buildingName ? `(${lead.buildingName})` : ''}
                     </p>
-                    {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings) && (
+                    {(lead.carpetAreaSqft || (lead as any).carpetArea || lead.otherCharges || (lead as any).otherThings || extractBookingTokenAmount(lead)) && (
                       <p className="text-[10px] font-semibold text-slate-600">
-                        Carpet: <span className="font-mono font-bold text-slate-800">{lead.carpetAreaSqft || (lead as any).carpetArea || '—'}</span>
-                        {' · '}Other Charges: <span className="font-bold text-slate-800">{lead.otherCharges || (lead as any).otherThings || '—'}</span>
+                        {(lead.carpetAreaSqft || (lead as any).carpetArea) && (
+                          <>Carpet: <span className="font-mono font-bold text-slate-800">{lead.carpetAreaSqft || (lead as any).carpetArea}</span>{' · '}</>
+                        )}
+                        {(lead.otherCharges || (lead as any).otherThings) && (
+                          <>Other Charges: <span className="font-bold text-slate-800">{lead.otherCharges || (lead as any).otherThings}</span>{' · '}</>
+                        )}
+                        Token: <span className="font-mono font-bold text-emerald-700">{formatBookingTokenDisplay(lead)}</span>
                       </p>
                     )}
                     <div className="space-y-0.5 pt-1 text-[10px] font-mono">
@@ -1313,10 +1323,17 @@ export default function BookingDetailsView({
                       )}
                     </td>
                     <td className="p-4 font-bold text-emerald-700 font-mono">
-                      {(() => {
-                        const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
-                        return valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : '-');
-                      })()}
+                      <div>
+                        {(() => {
+                          const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
+                          return valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : '-');
+                        })()}
+                      </div>
+                      {extractBookingTokenAmount(lead) && (
+                        <span className="block text-[10px] font-bold text-slate-500 mt-0.5">
+                          Token: {formatBookingTokenDisplay(lead)}
+                        </span>
+                      )}
                     </td>
                     <td className="p-4 font-bold text-indigo-700 font-mono">
                       {(() => {

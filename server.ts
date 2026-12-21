@@ -56,8 +56,12 @@ import {
 import { filterSSEEventForRecipient } from './src/utils/leadNotificationRouting';
 import {
   applyCanonicalBookingDetailAliases,
+  applyCanonicalTokenAmountFields,
+  parseTokenAmountValue,
+  preserveBookingTokenAmountOnMerge,
   shouldEnforceBookingMandatoryValidationOnUpdate,
   validateBookingMandatoryFields,
+  validateBookingTokenFieldsIfPresent,
 } from './src/utils/bookingValidationUtils';
 import { buildBookingStageFields } from './src/utils/bookingStageUtils';
 import {
@@ -1747,11 +1751,15 @@ app.post('/api/bookings', (req, res) => {
     }
 
     const validation = validateBookingMandatoryFields(payload);
-    if (!validation.valid) {
+    const tokenValidation = validateBookingTokenFieldsIfPresent(payload, { required: false });
+    if (!validation.valid || !tokenValidation.valid) {
       return res.status(400).json({
         error: 'Validation Error',
-        message: validation.message,
-        fieldErrors: validation.errors,
+        message: [validation.message, tokenValidation.error].filter(Boolean).join(' '),
+        fieldErrors: {
+          ...validation.errors,
+          ...(tokenValidation.error ? { tokenAmount: tokenValidation.error } : {}),
+        },
         code: 400,
       });
     }
@@ -1772,8 +1780,12 @@ app.post('/api/bookings', (req, res) => {
     const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
     const requestedStage = payload.bookingStage || payload.bookingOfferCategory || payload.bookingConfirmationStage || payload.bookingStatus;
     const stagePatch = requestedStage ? buildBookingStageFields(requestedStage) : {};
+    const tokenAppliedPayload =
+      tokenValidation.numericValue !== null
+        ? applyCanonicalTokenAmountFields(payload, tokenValidation.numericValue)
+        : preserveBookingTokenAmountOnMerge(existingLead, payload);
     const mergedCandidate = applyCanonicalBookingDetailAliases(
-      { ...(existingLead || {}), ...payload, ...stagePatch, status: payload.status || 'Booked' },
+      { ...(existingLead || {}), ...tokenAppliedPayload, ...stagePatch, status: payload.status || 'Booked' },
       validation.carpetArea,
       validation.otherCharges
     );
@@ -1852,11 +1864,15 @@ app.post('/api/leads/update', (req, res) => {
         carpetArea: lead.carpetAreaSqft ?? lead.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
         otherCharges: lead.otherCharges ?? lead.otherThings ?? existingLead?.otherCharges ?? existingLead?.otherThings,
       });
-      if (!bookingValidation.valid) {
+      const tokenValidation = validateBookingTokenFieldsIfPresent(lead, { required: false });
+      if (!bookingValidation.valid || !tokenValidation.valid) {
         return res.status(400).json({
           error: 'Validation Error',
-          message: bookingValidation.message,
-          fieldErrors: bookingValidation.errors,
+          message: [bookingValidation.message, tokenValidation.error].filter(Boolean).join(' '),
+          fieldErrors: {
+            ...bookingValidation.errors,
+            ...(tokenValidation.error ? { tokenAmount: tokenValidation.error } : {}),
+          },
           code: 400,
         });
       }
@@ -1864,11 +1880,27 @@ app.post('/api/leads/update', (req, res) => {
         lead,
         applyCanonicalBookingDetailAliases({}, bookingValidation.carpetArea, bookingValidation.otherCharges)
       );
+      if (tokenValidation.numericValue !== null) {
+        Object.assign(lead, applyCanonicalTokenAmountFields({}, tokenValidation.numericValue));
+      }
+    } else if ('bookingTokenAmount' in lead || 'tokenAmount' in lead || 'tokenPaid' in lead) {
+      const tokenValidation = validateBookingTokenFieldsIfPresent(lead, { required: false });
+      if (!tokenValidation.valid) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: tokenValidation.error || 'Invalid Token Amount.',
+          fieldErrors: { tokenAmount: tokenValidation.error },
+          code: 400,
+        });
+      }
+      if (tokenValidation.numericValue !== null) {
+        Object.assign(lead, applyCanonicalTokenAmountFields({}, tokenValidation.numericValue));
+      }
     }
 
     let updatedLead: any;
     if (idx !== -1) {
-      updatedLead = { ...currentServerLeads[idx], ...lead };
+      updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead });
       currentServerLeads[idx] = updatedLead;
     } else {
       updatedLead = lead;
@@ -1933,11 +1965,15 @@ app.put('/api/leads/:id', (req, res) => {
         carpetArea: updateData.carpetAreaSqft ?? updateData.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
         otherCharges: updateData.otherCharges ?? updateData.otherThings ?? existingLead?.otherCharges ?? existingLead?.otherThings,
       });
-      if (!bookingValidation.valid) {
+      const tokenValidation = validateBookingTokenFieldsIfPresent(updateData, { required: false });
+      if (!bookingValidation.valid || !tokenValidation.valid) {
         return res.status(400).json({
           error: 'Validation Error',
-          message: bookingValidation.message,
-          fieldErrors: bookingValidation.errors,
+          message: [bookingValidation.message, tokenValidation.error].filter(Boolean).join(' '),
+          fieldErrors: {
+            ...bookingValidation.errors,
+            ...(tokenValidation.error ? { tokenAmount: tokenValidation.error } : {}),
+          },
           code: 400,
         });
       }
@@ -1945,11 +1981,27 @@ app.put('/api/leads/:id', (req, res) => {
         updateData,
         applyCanonicalBookingDetailAliases({}, bookingValidation.carpetArea, bookingValidation.otherCharges)
       );
+      if (tokenValidation.numericValue !== null) {
+        Object.assign(updateData, applyCanonicalTokenAmountFields({}, tokenValidation.numericValue));
+      }
+    } else if ('bookingTokenAmount' in updateData || 'tokenAmount' in updateData || 'tokenPaid' in updateData) {
+      const tokenValidation = validateBookingTokenFieldsIfPresent(updateData, { required: false });
+      if (!tokenValidation.valid) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: tokenValidation.error || 'Invalid Token Amount.',
+          fieldErrors: { tokenAmount: tokenValidation.error },
+          code: 400,
+        });
+      }
+      if (tokenValidation.numericValue !== null) {
+        Object.assign(updateData, applyCanonicalTokenAmountFields({}, tokenValidation.numericValue));
+      }
     }
 
     let updatedLead: any;
     if (idx !== -1) {
-      updatedLead = { ...currentServerLeads[idx], ...updateData };
+      updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...updateData });
       currentServerLeads[idx] = updatedLead;
     } else {
       updatedLead = { id: leadId, ...updateData };

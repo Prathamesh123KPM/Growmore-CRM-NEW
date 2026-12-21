@@ -198,6 +198,8 @@ export interface Lead {
   bookingAgreementValue?: string | number | Record<string, any>;
   bookingBrokerageEarned?: string | number;
   bookingTokenAmount?: string | number;
+  tokenAmount?: number | string;
+  tokenPaid?: string | number;
   agreementValue?: string | number | Record<string, any>;
   propertyValue?: string | number;
   bookingRevenue?: number | string;

@@ -105,8 +105,11 @@ import {
 } from '../utils/followUpNotificationUtils';
 import {
   applyCanonicalBookingDetailAliases,
+  applyCanonicalTokenAmountFields,
   extractBookingCarpetArea,
   extractBookingOtherCharges,
+  extractBookingTokenAmount,
+  parseTokenAmountValue,
   validateBookingMandatoryFields,
 } from '../utils/bookingValidationUtils';
 import {
@@ -723,7 +726,7 @@ export default function LeadsView({
   const [bookingCarpetArea, setBookingCarpetArea] = useState('');
   const [bookingSaleableArea, setBookingSaleableArea] = useState('');
   const [bookingOtherCharges, setBookingOtherCharges] = useState('');
-  const [bookingFieldErrors, setBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [bookingFieldErrors, setBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [bookingBasicCost, setBookingBasicCost] = useState('');
   const [bookingAllInclusive, setBookingAllInclusive] = useState('');
   const [bookingOffer, setBookingOffer] = useState('');
@@ -5376,7 +5379,8 @@ export default function LeadsView({
 
     // Save exact entered amount without budget fallback like "25 L"
     setBookingAgreementValue(lead.bookingAgreementValue ? String(lead.bookingAgreementValue) : (lead.bookingValue && !lead.bookingValue.includes('-') ? String(lead.bookingValue) : ''));
-    setBookingTokenAmount(String(lead.bookingTokenAmount || '100000'));
+    const existingToken = extractBookingTokenAmount(lead);
+    setBookingTokenAmount(existingToken || '100000');
     setBookingUnitNumber(lead.unitNumber || '');
     setBookingPropertyType(lead.propertyType || '2 BHK');
     setBookingUnitType(lead.unitType || 'Flat');
@@ -5422,21 +5426,24 @@ export default function LeadsView({
     const cleanPhoneDigits = bookingCustomerPhone.replace(/\D/g, '');
     const resolvedProject = (isCustomProjectMode ? customProjectInput : bookingProject).trim();
     const cleanUnit = bookingUnitNumber.trim();
-    const cleanToken = bookingTokenAmount.trim();
+    const tokenCheck = parseTokenAmountValue(bookingTokenAmount, { required: true });
     const cleanBrokerage = bookingBrokerageAmount.trim();
     const mandatoryCheck = validateBookingMandatoryFields({
       carpetArea: bookingCarpetArea,
       otherCharges: bookingOtherCharges,
     });
 
-    if (!mandatoryCheck.valid) {
-      setBookingFieldErrors(mandatoryCheck.errors);
-      alert(mandatoryCheck.message);
+    if (!mandatoryCheck.valid || !tokenCheck.valid) {
+      setBookingFieldErrors({
+        ...mandatoryCheck.errors,
+        ...(tokenCheck.error ? { tokenAmount: tokenCheck.error } : {}),
+      });
+      alert([mandatoryCheck.message, tokenCheck.error].filter(Boolean).join(' '));
       return;
     }
     setBookingFieldErrors({});
 
-    if (!cleanName || cleanPhoneDigits.length < 7 || !resolvedProject || !cleanUnit || !cleanToken || !cleanBrokerage) {
+    if (!cleanName || cleanPhoneDigits.length < 7 || !resolvedProject || !cleanUnit || !cleanBrokerage) {
       alert('Please fill in all required booking details (Customer Name, valid Contact Phone, Project, Unit/Flat No, Carpet Area, Other Charges, Token Amount, and Brokerage Amount) before submitting.');
       return;
     }
@@ -5579,6 +5586,7 @@ export default function LeadsView({
         saleableAreaSqft: bookingSaleableArea.trim(),
         basicPropertyCost: bookingBasicCost.trim(),
         allInclusivePackage: bookingAllInclusive.trim(),
+        ...applyCanonicalTokenAmountFields({}, tokenCheck.numericValue),
         offerApplied: bookingOffer.trim(),
         brokerageAmount: bookingBrokerageAmount.trim(),
         brokeragePercent: bookingBrokeragePercent.trim(),
@@ -5598,7 +5606,7 @@ export default function LeadsView({
           user: currentUser.name,
           role: currentUser.role,
           action: `Property Booked Stage Set to [${bookingConfirmationStage}]`,
-          details: `${logDetails} | Carpet Area: ${mandatoryCheck.carpetArea} | Other Charges: ${mandatoryCheck.otherCharges}`
+          details: `${logDetails} | Token Amount: ${tokenCheck.formatted} | Carpet Area: ${mandatoryCheck.carpetArea} | Other Charges: ${mandatoryCheck.otherCharges}`
         }, ...(bookingTargetLead.changeLogs || [])]
       };
       const updatedLead = applyCanonicalBookingDetailAliases(
@@ -5628,6 +5636,8 @@ export default function LeadsView({
           bookedOn: nowStr,
           agreementValue: formattedAgreementValue,
           amountNumber: valNum,
+          bookingTokenAmount: tokenCheck.formatted,
+          tokenAmount: tokenCheck.numericValue ?? undefined,
           idempotencyKey: idemKey
         };
 
@@ -14871,12 +14881,23 @@ export default function LeadsView({
                     </label>
                     <input
                       type="text"
+                      inputMode="decimal"
                       required
-                      placeholder="e.g. ₹ 1,00,000"
+                      placeholder="e.g. 100000 or 50000.50"
                       value={bookingTokenAmount}
-                      onChange={(e) => setBookingTokenAmount(e.target.value)}
-                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-600 focus:outline-none"
+                      onChange={(e) => {
+                        setBookingTokenAmount(e.target.value);
+                        if (bookingFieldErrors.tokenAmount) {
+                          setBookingFieldErrors(prev => ({ ...prev, tokenAmount: undefined }));
+                        }
+                      }}
+                      className={`w-full bg-white border rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:outline-none ${
+                        bookingFieldErrors.tokenAmount ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-emerald-300 focus:border-emerald-600'
+                      }`}
                     />
+                    {bookingFieldErrors.tokenAmount && (
+                      <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingFieldErrors.tokenAmount}</p>
+                    )}
                   </div>
 
                   <div>
@@ -15025,7 +15046,6 @@ export default function LeadsView({
                     bookingCustomerPhone.replace(/\D/g, '').length < 7 ||
                     !(isCustomProjectMode ? customProjectInput.trim() : bookingProject.trim()) ||
                     !bookingUnitNumber.trim() ||
-                    !bookingTokenAmount.trim() ||
                     !bookingBrokerageAmount.trim()
                   }
                   className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-extrabold shadow-md shadow-emerald-600/20 cursor-pointer transition-all flex items-center gap-1.5 font-sans"

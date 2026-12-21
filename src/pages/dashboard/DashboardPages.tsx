@@ -26,6 +26,7 @@ import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
+import { formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
@@ -4435,7 +4436,7 @@ export function AccountsDashboardPage({
             0;
           const collected =
             rawCollected !== undefined && rawCollected !== null && rawCollected !== ''
-              ? Math.max(0, parseAgreementValue(rawCollected) || 0)
+              ? Math.max(0, parseRupees(rawCollected) || 0)
               : 0;
           bAgreement += val;
           bCollected += collected;
@@ -4538,7 +4539,7 @@ export function AccountsDashboardPage({
         resolveBookingEmployeeName(u, liveStaff),
         resolveAccountantBookingBranch(u, liveStaff),
         val > 0 ? formatINR(val) : '—',
-        u.bookingTokenAmount || '—',
+        formatBookingTokenDisplay(u),
         isCancelled ? 'Cancelled' : (u.bookingApprovalStatus || u.status || 'Booked'),
         subAt ? formatDate(subAt) : (u.createdDate || '—'),
         appAt ? formatDate(appAt) : (isCancelled ? 'Cancelled' : 'Pending Approval'),
@@ -5073,7 +5074,7 @@ export function AccountsDashboardPage({
                     unit.bookingTokenAmount ??
                     (unit as any).tokenAmount ??
                     0;
-                  const token = Math.max(0, parseAgreementValue(rawReceived) || 0);
+                  const token = Math.max(0, parseRupees(rawReceived) || 0);
                   const isCancelled = isCancelledBookingRecord(unit);
                   const isPendingApprove = unit.bookingApprovalStatus === 'Pending Approval';
                   const staffName = resolveBookingEmployeeName(unit, liveStaff);
@@ -5147,7 +5148,7 @@ export function AccountsDashboardPage({
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">
-                        {token > 0 ? formatINR(token) : '—'}
+                        {formatBookingTokenDisplay(unit)}
                       </td>
 
                       <td className="px-4 py-3 text-center">
@@ -5249,6 +5250,9 @@ export function AccountsDashboardPage({
             <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 font-mono">
               Agreement: {formatINR(reportSummary.totalAgreementValue)}
             </span>
+            <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
+              Token Paid: {formatINR(reportSummary.totalTokenPaid)}
+            </span>
           </div>
         </div>
 
@@ -5262,12 +5266,13 @@ export function AccountsDashboardPage({
                 <th className="px-4 py-3 text-center">Cancelled</th>
                 <th className="px-4 py-3 text-center">Brokerage Yes / No</th>
                 <th className="px-4 py-3 text-right">Active Agreement Value</th>
+                <th className="px-4 py-3 text-right">Token Paid</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {reportSummary.employeeBreakdown.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400 font-medium">
+                  <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-400 font-medium">
                     No employee booking report rows match your current filters.
                   </td>
                 </tr>
@@ -5297,6 +5302,9 @@ export function AccountsDashboardPage({
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
                         {formatINR(row.agreementValue)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">
+                        {formatINR(row.tokenPaid)}
                       </td>
                     </tr>
                   );
@@ -5391,7 +5399,7 @@ export function AccountsDashboardPage({
                     <p className="text-slate-700">
                       Brokerage Status: <strong>{bk.brokerageStatus || 'Pending'}</strong> · Received: <strong>{brokerageYesNo}</strong>{bk.brokerageReceivedAmount ? ` (${formatINR(bk.brokerageReceivedAmount)})` : ''}
                     </p>
-                    <p className="text-slate-700">Token Paid: <strong>{bk.bookingTokenAmount || '—'}</strong></p>
+                    <p className="text-slate-700">Token Paid: <strong>{formatBookingTokenDisplay(bk)}</strong></p>
                     <p className="text-slate-700">Loan: <strong>{bk.loanStatus || 'Self Funded'}</strong>{bk.bankName ? ` (${bk.bankName})` : ''}</p>
                     <p className="text-slate-700">Agreement Status: <strong>{bk.agreementStatus || 'Pending'}</strong>{bk.agreementNumber ? ` (#${bk.agreementNumber})` : ''}</p>
                   </div>

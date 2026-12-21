@@ -1,3 +1,5 @@
+import { formatINR, parseRupees } from './formatUtils';
+
 export interface BookingMandatoryFieldsInput {
   carpetArea?: string | number | null;
   carpetAreaSqft?: string | number | null;
@@ -143,4 +145,306 @@ export function shouldEnforceBookingMandatoryValidationOnUpdate(
   }
 
   return false;
+}
+
+export interface TokenAmountParseResult {
+  valid: boolean;
+  isEmpty: boolean;
+  numericValue: number | null;
+  formatted: string;
+  error?: string;
+}
+
+function isEmptyTokenRaw(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  if (typeof raw === 'number') return Number.isNaN(raw);
+  const str = String(raw).trim();
+  return str === '' || str === '—' || str === '-' || str.toLowerCase() === 'n/a';
+}
+
+/**
+ * Validates and parses numeric and decimal Token Amount entries across all booking forms and APIs.
+ * Accepts numbers ("50000", 50000.75, "50,000.50", "₹ 1,00,000.25", "1.5 L", "50 K")
+ * while rejecting negative or non-numeric strings without scaling small numbers up to Lakhs.
+ */
+export function parseTokenAmountValue(
+  raw: unknown,
+  options: { required?: boolean; allowZero?: boolean } = {}
+): TokenAmountParseResult {
+  const { required = true, allowZero = true } = options;
+
+  if (isEmptyTokenRaw(raw)) {
+    return {
+      valid: !required,
+      isEmpty: true,
+      numericValue: null,
+      formatted: '',
+      ...(required
+        ? { error: 'Token Amount is required. Please enter a valid amount (e.g. 50000 or 50000.50).' }
+        : {}),
+    };
+  }
+
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) {
+      return {
+        valid: false,
+        isEmpty: false,
+        numericValue: null,
+        formatted: '',
+        error: 'Please enter a valid numeric Token Amount.',
+      };
+    }
+    if (raw < 0) {
+      return {
+        valid: false,
+        isEmpty: false,
+        numericValue: null,
+        formatted: '',
+        error: 'Token Amount cannot be negative.',
+      };
+    }
+    if (!allowZero && raw === 0) {
+      return {
+        valid: false,
+        isEmpty: false,
+        numericValue: null,
+        formatted: '',
+        error: 'Token Amount must be greater than 0.',
+      };
+    }
+    const cleanNum = Math.round(raw * 100) / 100;
+    return {
+      valid: true,
+      isEmpty: false,
+      numericValue: cleanNum,
+      formatted: formatINR(cleanNum),
+    };
+  }
+
+  const trimmed = String(raw).trim();
+  const stripped = trimmed
+    .replace(/^(?:rs\.?|inr|₹)+\s*/gi, '')
+    .replace(/\b(?:rs\.?|inr)\s*/gi, '')
+    .replace(/₹/g, '')
+    .replace(/\/-\s*$/g, '')
+    .trim();
+
+  if (!stripped) {
+    return {
+      valid: !required,
+      isEmpty: true,
+      numericValue: null,
+      formatted: '',
+      ...(required
+        ? { error: 'Token Amount is required. Please enter a valid amount (e.g. 50000 or 50000.50).' }
+        : {}),
+    };
+  }
+
+  if (stripped.startsWith('-')) {
+    return {
+      valid: false,
+      isEmpty: false,
+      numericValue: null,
+      formatted: '',
+      error: 'Token Amount cannot be negative.',
+    };
+  }
+
+  const compactPattern = /^(?:\d[\d,]*\.?\d*|\.\d+)\s*(?:cr|crore|crores|l|lac|lakh|lakhs|k)$/i;
+  const plainNumericPattern = /^(?:\d[\d,]*\.?\d*|\.\d+)$/;
+
+  if (!compactPattern.test(stripped) && !plainNumericPattern.test(stripped)) {
+    return {
+      valid: false,
+      isEmpty: false,
+      numericValue: null,
+      formatted: '',
+      error: 'Please enter a valid numeric or decimal Token Amount (e.g. 50000 or 50000.50).',
+    };
+  }
+
+  const parsed = parseRupees(stripped);
+  if (!Number.isFinite(parsed) || Number.isNaN(parsed)) {
+    return {
+      valid: false,
+      isEmpty: false,
+      numericValue: null,
+      formatted: '',
+      error: 'Please enter a valid numeric Token Amount.',
+    };
+  }
+
+  if (parsed < 0) {
+    return {
+      valid: false,
+      isEmpty: false,
+      numericValue: null,
+      formatted: '',
+      error: 'Token Amount cannot be negative.',
+    };
+  }
+
+  if (!allowZero && parsed === 0) {
+    return {
+      valid: false,
+      isEmpty: false,
+      numericValue: null,
+      formatted: '',
+      error: 'Token Amount must be greater than 0.',
+    };
+  }
+
+  const cleanNum = Math.round(parsed * 100) / 100;
+  return {
+    valid: true,
+    isEmpty: false,
+    numericValue: cleanNum,
+    formatted: formatINR(cleanNum),
+  };
+}
+
+/**
+ * Extracts raw token amount value from a lead or booking object (checking canonical & alias keys).
+ */
+export function extractBookingTokenRaw(record: any): unknown {
+  if (!record || typeof record !== 'object') return undefined;
+  const candidates = [
+    record.bookingTokenAmount,
+    record.tokenAmount,
+    record.tokenPaid,
+    record.rawLead?.bookingTokenAmount,
+    record.rawLead?.tokenAmount,
+    record.rawLead?.tokenPaid,
+  ];
+  for (const cand of candidates) {
+    if (!isEmptyTokenRaw(cand)) {
+      return cand;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns an editable string representation of the stored token amount (or '' if unset).
+ */
+export function extractBookingTokenAmount(record: any): string {
+  const raw = extractBookingTokenRaw(record);
+  if (raw === undefined) return '';
+  if (typeof raw === 'number') return String(raw);
+  return String(raw).trim();
+}
+
+/**
+ * Extracts exact numeric (including decimal) Token Amount value without scaling < 100 up to Lakhs.
+ */
+export function extractBookingTokenNumeric(record: any): number {
+  const raw = extractBookingTokenRaw(record);
+  if (raw === undefined) return 0;
+  const parsed = parseTokenAmountValue(raw, { required: false });
+  return parsed.valid && parsed.numericValue !== null ? parsed.numericValue : 0;
+}
+
+/**
+ * Formats Token Amount consistently across booking details, summaries, tables, and CSV reports.
+ */
+export function formatBookingTokenDisplay(recordOrValue: any): string {
+  const raw =
+    recordOrValue && typeof recordOrValue === 'object'
+      ? extractBookingTokenRaw(recordOrValue)
+      : recordOrValue;
+  if (isEmptyTokenRaw(raw)) return '—';
+  const parsed = parseTokenAmountValue(raw, { required: false });
+  if (parsed.valid && parsed.numericValue !== null) {
+    return parsed.formatted;
+  }
+  return String(raw).trim() || '—';
+}
+
+/**
+ * Persists both formatted (`bookingTokenAmount`) and numeric (`tokenAmount`) fields without clearing existing values on invalid input.
+ */
+export function applyCanonicalTokenAmountFields<T extends Record<string, any>>(
+  record: T,
+  tokenInput: unknown
+): T & { bookingTokenAmount?: string; tokenAmount?: number } {
+  const parsed = parseTokenAmountValue(tokenInput, { required: false });
+  if (!parsed.valid || parsed.numericValue === null) {
+    return record;
+  }
+  return {
+    ...record,
+    bookingTokenAmount: parsed.formatted,
+    tokenAmount: parsed.numericValue,
+  };
+}
+
+/**
+ * Prevents accidental reset or overwriting of stored Token Amount during partial lead/booking updates,
+ * approvals, or edits where Token Amount was omitted or left unchanged.
+ */
+export function preserveBookingTokenAmountOnMerge<T extends Record<string, any>>(
+  existingLead: Record<string, any> | null | undefined,
+  incomingLead: T
+): T {
+  if (!incomingLead || typeof incomingLead !== 'object') return incomingLead;
+
+  const incomingStatus = String(incomingLead.status || incomingLead.stage || '').toLowerCase().trim();
+  const isUnbookedReset =
+    !incomingLead.bookingApprovalStatus &&
+    !incomingLead.bookedAt &&
+    !['booked', 'booking', 'booking done', 'bookings done', 'deal closed', 'won', 'booking cancelled'].includes(incomingStatus);
+
+  const incomingRaw = extractBookingTokenRaw(incomingLead);
+  if (incomingRaw !== undefined) {
+    const parsedIncoming = parseTokenAmountValue(incomingRaw, { required: false });
+    if (parsedIncoming.valid && parsedIncoming.numericValue !== null) {
+      return applyCanonicalTokenAmountFields(incomingLead, parsedIncoming.numericValue);
+    }
+  }
+
+  if (existingLead && !isUnbookedReset) {
+    const existingRaw = extractBookingTokenRaw(existingLead);
+    if (existingRaw !== undefined) {
+      const parsedExisting = parseTokenAmountValue(existingRaw, { required: false });
+      if (parsedExisting.valid && parsedExisting.numericValue !== null) {
+        return {
+          ...incomingLead,
+          bookingTokenAmount: parsedExisting.formatted,
+          tokenAmount: parsedExisting.numericValue,
+        };
+      }
+      return {
+        ...incomingLead,
+        ...(existingLead.bookingTokenAmount !== undefined ? { bookingTokenAmount: existingLead.bookingTokenAmount } : {}),
+        ...(existingLead.tokenAmount !== undefined ? { tokenAmount: existingLead.tokenAmount } : {}),
+      };
+    }
+  }
+
+  return incomingLead;
+}
+
+/**
+ * Validates token fields in API payloads when present (or required during booking submission).
+ */
+export function validateBookingTokenFieldsIfPresent(
+  payload: any,
+  options: { required?: boolean } = {}
+): TokenAmountParseResult {
+  if (!payload || typeof payload !== 'object') {
+    return parseTokenAmountValue(undefined, { required: options.required ?? false });
+  }
+  const hasExplicitTokenKey =
+    'bookingTokenAmount' in payload ||
+    'tokenAmount' in payload ||
+    'tokenPaid' in payload;
+  const raw =
+    payload.bookingTokenAmount ??
+    payload.tokenAmount ??
+    payload.tokenPaid;
+  return parseTokenAmountValue(raw, {
+    required: options.required ? true : hasExplicitTokenKey && !isEmptyTokenRaw(raw),
+  });
 }

@@ -1,7 +1,7 @@
 import { Lead, Staff } from '../types';
 import { getLeadBranch, isBookingConfirmed, isAdminStaff, parseAgreementValue } from '../leadRouting';
 import { isLeadBookingConfirmed } from '../services/crmMetricsService';
-import { getBookingRevenue } from './formatUtils';
+import { getBookingRevenue, parseRupees } from './formatUtils';
 import { isLeadMatchingReportDateFilter } from './dateUtils';
 import { isCancelledBookingRecord } from './accountantBookingUtils';
 import { matchesBookingStageFilter } from './bookingStageUtils';
@@ -204,7 +204,7 @@ export function extractBookingFinancialNumbers(lead: Partial<Lead>): BookingFina
     (lead as any).tokenAmount;
   const amountReceived =
     rawReceived !== undefined && rawReceived !== null && rawReceived !== ''
-      ? Math.max(0, parseAgreementValue(rawReceived) || 0)
+      ? Math.max(0, parseRupees(rawReceived) || 0)
       : 0;
 
   const carpetArea = Number((lead as any).carpetArea || (lead as any).area || (lead as any).sqft) || 0;

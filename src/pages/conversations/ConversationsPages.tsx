@@ -22,6 +22,8 @@ import {
 } from '../../utils/followUpNotificationUtils';
 import {
   applyCanonicalBookingDetailAliases,
+  applyCanonicalTokenAmountFields,
+  parseTokenAmountValue,
   validateBookingMandatoryFields,
 } from '../../utils/bookingValidationUtils';
 
@@ -1074,7 +1076,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const [bookingUnitInput, setBookingUnitInput] = React.useState('');
   const [bookingCarpetAreaInput, setBookingCarpetAreaInput] = React.useState('');
   const [bookingOtherChargesInput, setBookingOtherChargesInput] = React.useState('');
-  const [bookingModalErrors, setBookingModalErrors] = React.useState<{ carpetArea?: string; otherCharges?: string }>({});
+  const [bookingModalErrors, setBookingModalErrors] = React.useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [bookingAgreementValueInput, setBookingAgreementValueInput] = React.useState('');
   const [bookingTokenPaidInput, setBookingTokenPaidInput] = React.useState('');
   const [bookingDateInput, setBookingDateInput] = React.useState(() => new Date().toISOString().split('T')[0]);
@@ -1445,15 +1447,19 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           ...((extraProps as any)?.carpetArea ? { carpetArea: (extraProps as any).carpetArea, carpetAreaSqft: (extraProps as any).carpetArea } : {}),
           ...((extraProps as any)?.otherCharges ? { otherCharges: (extraProps as any).otherCharges, otherThings: (extraProps as any).otherCharges } : {}),
           ...((extraProps as any)?.agreementValue ? { bookingAgreementValue: (extraProps as any).agreementValue, bookingValue: (extraProps as any).agreementValue } : {}),
-          ...((extraProps as any)?.tokenPaid ? {
-            bookingPayments: [{
-              id: `pay_${Date.now()}`,
-              amount: Number((extraProps as any).tokenPaid) || 0,
-              date: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
-              mode: 'Booking Token',
-              status: 'Pending Approval'
-            }]
-          } : {})
+          ...((extraProps as any)?.tokenPaid ? (() => {
+            const parsedToken = parseTokenAmountValue((extraProps as any).tokenPaid, { required: false });
+            return {
+              ...(parsedToken.numericValue !== null ? applyCanonicalTokenAmountFields({}, parsedToken.numericValue) : {}),
+              bookingPayments: [{
+                id: `pay_${Date.now()}`,
+                amount: parsedToken.numericValue ?? 0,
+                date: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
+                mode: 'Booking Token',
+                status: 'Pending Approval'
+              }]
+            };
+          })() : {})
         } : {}),
         visitHistory: [newVisitEntry, ...existingHistory],
         changeLogs: [newLog, ...existingLogs]
@@ -1494,8 +1500,12 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       carpetArea: bookingCarpetAreaInput,
       otherCharges: bookingOtherChargesInput,
     });
-    if (!mandatoryCheck.valid) {
-      setBookingModalErrors(mandatoryCheck.errors);
+    const tokenCheck = parseTokenAmountValue(bookingTokenPaidInput, { required: false });
+    if (!mandatoryCheck.valid || !tokenCheck.valid) {
+      setBookingModalErrors({
+        ...mandatoryCheck.errors,
+        ...(tokenCheck.error ? { tokenAmount: tokenCheck.error } : {}),
+      });
       return;
     }
     setBookingModalErrors({});
@@ -1509,7 +1519,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       carpetArea: mandatoryCheck.carpetArea,
       otherCharges: mandatoryCheck.otherCharges,
       agreementValue: bookingAgreementValueInput.trim(),
-      tokenPaid: bookingTokenPaidInput.trim(),
+      tokenPaid: tokenCheck.numericValue !== null ? tokenCheck.formatted : '',
       bookingDate: bookingDateInput,
       notes: bookingNotesInput.trim()
         ? `[Booking Submitted for Sandeep Sharma Approval] Unit ${bookingUnitInput.trim()} · Carpet ${mandatoryCheck.carpetArea} · Other Charges ${mandatoryCheck.otherCharges} · ₹${bookingAgreementValueInput.trim()} — ${bookingNotesInput.trim()}`
@@ -2266,7 +2276,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
               This booking will be sent to <strong>Sandeep Sharma</strong> under <strong>Booking Approvals</strong>. It will reflect in Closed Bookings &amp; Targets only after he accepts it.
             </div>
 
-            <form onSubmit={handleSubmitBookingInfo} className="space-y-3.5 text-xs">
+            <form onSubmit={handleSubmitBookingInfo} noValidate className="space-y-3.5 text-xs">
               <div>
                 <label className="block text-slate-700 font-bold mb-1">Project Name *</label>
                 <input
@@ -2372,13 +2382,23 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Token Paid (₹)</label>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     value={bookingTokenPaidInput}
-                    onChange={e => setBookingTokenPaidInput(e.target.value)}
-                    placeholder="e.g. 100000"
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-semibold font-mono rounded-xl px-3 py-2 focus:border-emerald-600 focus:outline-none"
+                    onChange={e => {
+                      setBookingTokenPaidInput(e.target.value);
+                      if (bookingModalErrors.tokenAmount) {
+                        setBookingModalErrors(prev => ({ ...prev, tokenAmount: undefined }));
+                      }
+                    }}
+                    placeholder="e.g. 100000 or 50000.50"
+                    className={`w-full bg-slate-50 border text-slate-900 font-semibold font-mono rounded-xl px-3 py-2 focus:outline-none ${
+                      bookingModalErrors.tokenAmount ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-200 focus:border-emerald-600'
+                    }`}
                   />
+                  {bookingModalErrors.tokenAmount && (
+                    <p className="text-[10px] font-bold text-rose-600 mt-1">{bookingModalErrors.tokenAmount}</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Booking Date *</label>
