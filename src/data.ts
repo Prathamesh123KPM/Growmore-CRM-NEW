@@ -11,7 +11,7 @@ const nileshImg = new URL('./Nilesh.jpeg', import.meta.url).href;
 const naveenImg = new URL('./naveen.jpeg', import.meta.url).href;
 const vaibhaviImg = new URL('./vaibhavi.jpeg', import.meta.url).href;
 
-import { getInitialPasswordHash, migrateStaffMember, migrateStaffList } from './auth/passwordService';
+import { getInitialPasswordHash, migrateStaffMember, migrateStaffList, mergeStaffPreservingNewerPassword } from './auth/passwordService';
 import { isStaffDeleted } from './utils/deletedRecords';
 
 /**
@@ -543,7 +543,8 @@ export function updateStoredStaff(updated: Staff): void {
       .filter(s => s && !isStaffDeleted(s));
     const sIdx = staffList.findIndex(s => s.id === migrated.id || s.name.toLowerCase() === migrated.name.toLowerCase());
     if (sIdx !== -1) {
-      staffList[sIdx] = { ...staffList[sIdx], ...migrated };
+      const merged = mergeStaffPreservingNewerPassword(staffList[sIdx], { ...staffList[sIdx], ...migrated });
+      staffList[sIdx] = merged;
     } else {
       staffList.unshift(migrated);
     }

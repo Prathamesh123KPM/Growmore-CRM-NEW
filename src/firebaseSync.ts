@@ -4,6 +4,7 @@ import { Lead, Staff } from './types';
 import { validateAndNormalizeIndianPhone, resolveLeadPhone } from './utils/phoneValidation';
 import { db, doc, setDoc, deleteDoc, writeBatch, collection, getDocs, onSnapshot, query, where } from './firebase';
 import { pruneLegacyStorageKeys } from './utils/crmStorage';
+import { mergeStaffPreservingNewerPassword } from './auth/passwordService';
 import {
   isStaffDeleted,
   recordDeletedStaffTombstone,
@@ -365,6 +366,35 @@ export async function syncStaffToFirebase(staffList: Staff[]) {
   }
 }
 
+/** Direct one-shot cloud staff fetch for login verification across devices/sessions */
+export async function fetchCloudStaffNow(): Promise<Staff[]> {
+  const mergedMap = new Map<string, Staff>();
+
+  if (!isSupabaseQuotaBlocked()) {
+    try {
+      const { data, error } = await supabase.from('staff').select('id, name, email, phone, role, status, branch, data, updated_at');
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          const member = ((row as any).data || row) as Staff;
+          if (!member?.id || isStaffDeleted(member)) continue;
+          mergedMap.set(member.id, mergeStaffPreservingNewerPassword(mergedMap.get(member.id), member));
+        }
+      }
+    } catch {}
+  }
+
+  try {
+    const snap = await getDocs(collection(db, 'staff'));
+    snap.forEach((d) => {
+      const member = d.data() as Staff;
+      if (!member?.id || isStaffDeleted(member)) return;
+      mergedMap.set(member.id, mergeStaffPreservingNewerPassword(mergedMap.get(member.id), member));
+    });
+  } catch {}
+
+  return Array.from(mergedMap.values());
+}
+
 /** Shared employee updates via Firebase Firestore and Supabase Realtime */
 export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onError?: (error: any) => void) {
   let firestoreStaff: Staff[] | null = null;
@@ -393,7 +423,7 @@ export function subscribeToFirebaseStaff(onStaff: (staff: Staff[]) => void, onEr
           mergedMap.delete(member.id);
           continue;
         }
-        mergedMap.set(member.id, member);
+        mergedMap.set(member.id, mergeStaffPreservingNewerPassword(mergedMap.get(member.id), member));
       }
     }
     if (zombieDeleted.length > 0) {

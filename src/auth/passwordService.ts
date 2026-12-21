@@ -136,30 +136,34 @@ export function migrateStaffList(list: any[]): Staff[] {
 }
 
 /**
- * Admin action: sets a temporary password and forces change on next login
+ * Admin action: changes a staff member's password immediately (treating it as their new password),
+ * optionally requiring them to set a new password on next login. All prior/default passwords stop working.
  */
 export function adminResetStaffPassword(
   staff: Staff,
-  customTemporaryPassword?: string
+  customNewPassword?: string,
+  requirePasswordChange: boolean = false
 ): { updatedStaff: Staff; temporaryPassword: string } {
-  const tempPass = customTemporaryPassword && customTemporaryPassword.trim().length >= 6
-    ? customTemporaryPassword.trim()
+  const newPass = customNewPassword && customNewPassword.trim().length >= 6
+    ? customNewPassword.trim()
     : generateTemporaryPassword();
 
-  const hash = hashPassword(tempPass);
+  const hash = hashPassword(newPass);
+  const nowIso = new Date().toISOString();
 
   const updatedStaff: Staff = {
     ...staff,
     passwordHash: hash,
-    mustChangePassword: true,
-    temporaryPasswordIssuedAt: new Date().toISOString()
+    mustChangePassword: Boolean(requirePasswordChange),
+    temporaryPasswordIssuedAt: requirePasswordChange ? nowIso : undefined,
+    passwordUpdatedAt: nowIso
   };
 
   delete (updatedStaff as any).password;
 
   return {
     updatedStaff,
-    temporaryPassword: tempPass
+    temporaryPassword: newPass
   };
 }
 
@@ -175,12 +179,14 @@ export function forceChangeStaffPassword(
   }
 
   const hash = hashPassword(newPasswordPlain.trim());
+  const nowIso = new Date().toISOString();
 
   const updatedStaff: Staff = {
     ...staff,
     passwordHash: hash,
     mustChangePassword: false,
-    temporaryPasswordIssuedAt: undefined
+    temporaryPasswordIssuedAt: undefined,
+    passwordUpdatedAt: nowIso
   };
 
   delete (updatedStaff as any).password;
@@ -188,9 +194,42 @@ export function forceChangeStaffPassword(
   return updatedStaff;
 }
 
+function getPasswordTimestampMs(staff?: Partial<Staff> | null): number {
+  if (!staff) return 0;
+  const raw = staff.passwordUpdatedAt || staff.temporaryPasswordIssuedAt;
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Preserves the newest passwordHash / mustChangePassword / passwordUpdatedAt fields when merging two copies
+ * of the same staff member across localStorage, Firestore, or Supabase.
+ */
+export function mergeStaffPreservingNewerPassword(existing: Staff | undefined, incoming: Staff): Staff {
+  if (!existing) return incoming;
+  const existingTs = getPasswordTimestampMs(existing);
+  const incomingTs = getPasswordTimestampMs(incoming);
+
+  // Keep existing credentials if existing has a strictly newer password change timestamp,
+  // OR if existing has an explicit passwordUpdatedAt and incoming has none.
+  if (existingTs > incomingTs && existing.passwordHash && isBcryptHash(existing.passwordHash)) {
+    return {
+      ...incoming,
+      passwordHash: existing.passwordHash,
+      mustChangePassword: Boolean(existing.mustChangePassword),
+      temporaryPasswordIssuedAt: existing.temporaryPasswordIssuedAt,
+      passwordUpdatedAt: existing.passwordUpdatedAt,
+    };
+  }
+
+  return incoming;
+}
+
 /**
  * Verifies staff member login credentials using bcrypt.
- * Also handles transparent migration if an unmigrated legacy plain password was still in memory.
+ * Once a valid bcrypt passwordHash is present or password was changed/reset,
+ * NO old/initial/legacy passwords are ever accepted again.
  */
 export function verifyStaffCredentials(
   staff: Staff,
@@ -199,24 +238,37 @@ export function verifyStaffCredentials(
   if (!plainAttempt || !staff) return { isValid: false };
 
   const attempt = plainAttempt.trim();
+  const hasBcryptPassword = Boolean(staff.passwordHash && isBcryptHash(staff.passwordHash));
+  const initialHash = getInitialPasswordHash(staff.email || staff.id || staff.name);
+  const hasCustomHashDifferentFromInitial = Boolean(
+    hasBcryptPassword && initialHash && staff.passwordHash!.trim() !== initialHash.trim()
+  );
+  const wasExplicitlyChanged = Boolean(
+    staff.passwordUpdatedAt ||
+    staff.temporaryPasswordIssuedAt ||
+    staff.mustChangePassword ||
+    hasCustomHashDifferentFromInitial
+  );
 
   // 1. Direct bcrypt comparison against passwordHash
-  if (staff.passwordHash && isBcryptHash(staff.passwordHash)) {
-    if (verifyPassword(attempt, staff.passwordHash)) {
-      return { isValid: true };
-    }
+  if (hasBcryptPassword && verifyPassword(attempt, staff.passwordHash)) {
+    return { isValid: true };
   }
 
-  // 2. Check if this identifier matches a known initial hash
-  const initialHash = getInitialPasswordHash(staff.email || staff.id || staff.name);
+  // Once the password has been changed/reset (by Admin or user), or differs from the initial seed hash,
+  // STRICTLY reject all old, initial, and legacy default passwords!
+  if (wasExplicitlyChanged) {
+    return { isValid: false };
+  }
+
+  // 2. Unmigrated initial accounts only: check initial hash or legacy pattern
   if (initialHash && verifyPassword(attempt, initialHash)) {
-    // Migrate to this hash
     const migrated = { ...staff, passwordHash: initialHash };
     delete (migrated as any).password;
     return { isValid: true, updatedStaff: migrated };
   }
 
-  // 3. Fallback check for legacy first-name pattern during migration transition:
+  // 3. Fallback check for untouched initial accounts during migration transition:
   const firstWord = (staff.name.trim().split(' ')[0] || '').toLowerCase();
   const legacyFallback = `${firstWord}@123`;
   if (attempt.toLowerCase() === legacyFallback) {

@@ -23,6 +23,7 @@ export interface Staff {
   passwordHash?: string;
   mustChangePassword?: boolean;
   temporaryPasswordIssuedAt?: string;
+  passwordUpdatedAt?: string;
   password?: string;
 }
 

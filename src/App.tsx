@@ -16,7 +16,7 @@ import {
   INITIAL_BRANCHES
 } from './data';
 import { subscribeToFirebaseLeads, fetchFirebaseLeadsDirectly, syncLeadToFirebase, syncAllLeadsToFirebase, deleteLeadFromFirebase, deleteAllLeadsFromFirebase, subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncAllRoutingRulesToFirebase, deleteAllRoutingRulesFromFirebase, subscribeToFirebaseCampaignAssignments, syncStaffToFirebase, subscribeToFirebaseStaff, deleteStaffFromFirebase, syncAutomaticLeadUpdates } from './firebaseSync';
-import { migrateStaffList, migrateStaffMember } from './auth/passwordService';
+import { migrateStaffList, migrateStaffMember, mergeStaffPreservingNewerPassword } from './auth/passwordService';
 import { canAccessRevenueReports, canAccessModule, canAccessView } from './auth/permissionService';
 import { syncClientCredentials } from './auth/clientAuth';
 import { getMetaAccessToken, fetchLiveMetaLeadForms, fetchLiveLeadsFromForm, checkMetaTokenHealth } from './services/metaApiService';
@@ -489,6 +489,24 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user: Staff) => {
+    setStaff(prev => {
+      const idx = prev.findIndex(s => s.id === user.id);
+      const next = idx !== -1
+        ? prev.map(s => s.id === user.id ? mergeStaffPreservingNewerPassword(s, user) : s)
+        : [user, ...prev];
+      try {
+        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(next));
+      } catch {}
+      const prevExisting = idx !== -1 ? prev[idx] : undefined;
+      if (
+        user.passwordHash !== prevExisting?.passwordHash ||
+        user.passwordUpdatedAt !== prevExisting?.passwordUpdatedAt ||
+        user.mustChangePassword !== prevExisting?.mustChangePassword
+      ) {
+        syncStaffToFirebase(next).catch(() => {});
+      }
+      return next;
+    });
     setCurrentUserId(user.id);
     localStorage.setItem('boss_crm_user_id', user.id);
     setIsAuthenticated(true);
@@ -874,36 +892,45 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    // Keep staff directory (and password updates) synchronized even on the Login screen
+    // so Admin password changes apply immediately across devices/sessions.
     return subscribeToFirebaseStaff(cloudStaff => {
       if (!cloudStaff.length) return;
       const activeCloudStaff = cloudStaff.filter(member => member && !isStaffDeleted(member));
       const empTargets = getStoredEmployeeTargets();
       const now = new Date();
       const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const hydratedCloudStaff = activeCloudStaff.map(rawMember => {
-        const member = migrateStaffMember({
-          ...rawMember,
-          branch: rawMember.branch || rawMember.location
+      setStaff(prev => {
+        const prevById = new Map(prev.map(s => [s.id, s]));
+        const hydratedCloudStaff = activeCloudStaff.map(rawMember => {
+          const member = migrateStaffMember({
+            ...rawMember,
+            branch: rawMember.branch || rawMember.location
+          });
+          const mergedCreds = mergeStaffPreservingNewerPassword(prevById.get(member.id), member);
+          const resolvedTarget = resolveEmployeeTarget(mergedCreds, empTargets, curMonthKey);
+          return {
+            ...mergedCreds,
+            salesTarget: resolvedTarget.salesTarget,
+            siteVisitsCount: resolvedTarget.siteVisitsTarget,
+            targetLeads: resolvedTarget.bookingUnitsTarget,
+          };
         });
-        const resolvedTarget = resolveEmployeeTarget(member, empTargets, curMonthKey);
-        return {
-          ...member,
-          salesTarget: resolvedTarget.salesTarget,
-          siteVisitsCount: resolvedTarget.siteVisitsTarget,
-          targetLeads: resolvedTarget.bookingUnitsTarget,
-        };
+        try {
+          localStorage.setItem('boss_crm_staff_v4', JSON.stringify(hydratedCloudStaff));
+          window.dispatchEvent(new CustomEvent('growmore_staff_updated'));
+        } catch {}
+        return hydratedCloudStaff;
       });
-      setStaff(hydratedCloudStaff);
-      try {
-        localStorage.setItem('boss_crm_staff_v4', JSON.stringify(hydratedCloudStaff));
-        window.dispatchEvent(new CustomEvent('growmore_staff_updated'));
-      } catch {}
-      if (!activeCloudStaff.some(member => member.id === currentUserId)) {
+      if (isAuthenticated && !activeCloudStaff.some(member => member.id === currentUserId)) {
         setIsAuthenticated(false);
         localStorage.removeItem('boss_crm_authenticated');
       }
-    }, error => setLeadSyncError(`Employee synchronization failed: ${error.message}`));
+    }, error => {
+      if (isAuthenticated) {
+        setLeadSyncError(`Employee synchronization failed: ${error.message}`);
+      }
+    });
   }, [isAuthenticated, currentUserId]);
 
   // Cloud database is authoritative; do not resurrect stale IndexedDB cache on empty startup

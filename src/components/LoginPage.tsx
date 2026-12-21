@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import { getStoredStaffList, updateStoredStaff } from '../data';
 import { isStaffDeleted } from '../utils/deletedRecords';
+import { fetchCloudStaffNow } from '../firebaseSync';
 import { 
   verifyStaffCredentials, 
   forceChangeStaffPassword, 
-  migrateStaffMember 
+  migrateStaffMember,
+  mergeStaffPreservingNewerPassword
 } from '../auth/passwordService';
 
 interface LoginPageProps {
@@ -98,17 +100,36 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     setIsLoading(true);
 
-    setTimeout(() => {
-      // Find staff member by email (case-insensitive) across combinedStaffList
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
       const storedFallback = getStoredStaffList();
-      const targetUserRaw = combinedStaffList.find(s => s.email.toLowerCase() === email.trim().toLowerCase()) ||
-                            combinedStaffList.find(s => s.id === selectedStaffId) ||
-                            storedFallback.find(s => s.email.toLowerCase() === email.trim().toLowerCase());
+
+      // Pull latest cloud staff records (with short timeout) so Admin password changes apply immediately on any browser/device
+      let cloudStaff: Staff[] = [];
+      try {
+        cloudStaff = await Promise.race([
+          fetchCloudStaffNow().catch(() => [] as Staff[]),
+          new Promise<Staff[]>(resolve => setTimeout(() => resolve([]), 2500))
+        ]);
+      } catch {}
+
+      const mergedById = new Map<string, Staff>();
+      for (const list of [combinedStaffList, storedFallback, cloudStaff]) {
+        for (const member of list || []) {
+          if (!member?.id || isStaffDeleted(member)) continue;
+          mergedById.set(member.id, mergeStaffPreservingNewerPassword(mergedById.get(member.id), member));
+        }
+      }
+      const authoritativeList = Array.from(mergedById.values());
+
+      const targetUserRaw = normalizedEmail
+        ? authoritativeList.find(s => (s.email || '').trim().toLowerCase() === normalizedEmail)
+        : authoritativeList.find(s => s.id === selectedStaffId);
 
       if (!targetUserRaw) {
         setErrorMessage('Invalid Email Address. Please enter your valid registered staff email.');
@@ -124,7 +145,7 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
         return;
       }
 
-      // Verify credentials using bcrypt
+      // Verify credentials using bcrypt (old passwords never accepted after change)
       const verification = verifyStaffCredentials(targetUser, password);
       if (!verification.isValid) {
         setErrorMessage(`Incorrect password for ${targetUser.name}.`);
@@ -137,7 +158,7 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
         updateStoredStaff(verification.updatedStaff);
       }
 
-      // Check if user has a temporary password and must set a new permanent password
+      // Check if user must set a new password
       if (authenticatedUser.mustChangePassword) {
         setForceChangeUser(authenticatedUser);
         setIsLoading(false);
@@ -146,7 +167,10 @@ export default function LoginPage({ allStaff, onLoginSuccess }: LoginPageProps) 
 
       setIsLoading(false);
       onLoginSuccess(authenticatedUser);
-    }, 350);
+    } catch {
+      setErrorMessage('Unable to verify login credentials right now. Please try again.');
+      setIsLoading(false);
+    }
   };
 
   const handleForceChangeSubmit = (e: React.FormEvent) => {

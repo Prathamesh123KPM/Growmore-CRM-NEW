@@ -223,27 +223,40 @@ export default function StaffView({
     return rolesList.filter(r => r !== 'Super Admin' && r !== 'Director');
   }, [rolesList]);
 
-  // Admin Reset Password Modal state
+  // Admin Reset / Change Password Modal state
   const [resetModalStaff, setResetModalStaff] = useState<Staff | null>(null);
   const [generatedTempPass, setGeneratedTempPass] = useState<string>('');
   const [copiedTempPass, setCopiedTempPass] = useState<boolean>(false);
+  const [requireForceChange, setRequireForceChange] = useState<boolean>(false);
 
   const handleOpenResetPassword = (staff: Staff) => {
     setResetModalStaff(staff);
     const temp = generateTemporaryPassword();
     setGeneratedTempPass(temp);
     setCopiedTempPass(false);
+    setRequireForceChange(false);
   };
 
   const handleConfirmResetPassword = () => {
     if (!resetModalStaff || !generatedTempPass) return;
-    const { updatedStaff } = adminResetStaffPassword(resetModalStaff, generatedTempPass);
+    if (generatedTempPass.trim().length < 6) {
+      alert('New password must be at least 6 characters long.');
+      return;
+    }
+    const { updatedStaff, temporaryPassword } = adminResetStaffPassword(
+      resetModalStaff,
+      generatedTempPass,
+      requireForceChange
+    );
     updateStoredStaff(updatedStaff);
     onUpdateStaff(updatedStaff);
     const employeeName = updatedStaff.name;
-    const tempIssued = generatedTempPass;
     setResetModalStaff(null);
-    alert(`Temporary password successfully set for ${employeeName}.\n\nTemporary Password: ${tempIssued}\n\nPassword has been securely hashed with bcrypt. User will be forced to change it on next login.`);
+    alert(
+      requireForceChange
+        ? `Temporary password set for ${employeeName}.\n\nNew Password: ${temporaryPassword}\n\nAll old passwords have been disabled. User will be asked to choose a new password on next login.`
+        : `Password updated for ${employeeName}.\n\nNew Password: ${temporaryPassword}\n\nThis is now their active password and all previous/default passwords no longer work.`
+    );
   };
 
   // Lead Transfer Modal state (Item 11: Lead transfer for absent employee)
@@ -1718,8 +1731,8 @@ export default function StaffView({
                   <KeyRound className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900">Reset Staff Password</h3>
-                  <p className="text-xs text-slate-500 font-medium">Issue temporary password for <strong>{resetModalStaff.name}</strong></p>
+                  <h3 className="text-base font-black text-slate-900">Change / Reset Password</h3>
+                  <p className="text-xs text-slate-500 font-medium">Set new login password for <strong>{resetModalStaff.name}</strong></p>
                 </div>
               </div>
               <button 
@@ -1753,7 +1766,7 @@ export default function StaffView({
               <div className="flex items-center justify-between">
                 <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Lock className="w-3 h-3 text-indigo-600" />
-                  TEMPORARY PASSWORD (ONE-TIME)
+                  NEW PASSWORD
                 </label>
                 <button
                   type="button"
@@ -1806,6 +1819,18 @@ export default function StaffView({
               </div>
             </div>
 
+            <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={requireForceChange}
+                onChange={(e) => setRequireForceChange(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span className="text-xs font-semibold text-slate-700">
+                Require employee to choose a new password on next login
+              </span>
+            </label>
+
             {/* Security Explanation */}
             <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 text-xs text-indigo-950 space-y-1">
               <div className="flex items-center gap-1.5 font-bold text-indigo-900">
@@ -1813,9 +1838,9 @@ export default function StaffView({
                 <span>Security & bcrypt Protection</span>
               </div>
               <ul className="list-disc list-inside text-[11px] text-indigo-900/80 space-y-0.5 leading-relaxed">
-                <li>This temporary password will be converted into a bcrypt hash before saving.</li>
+                <li>This password is converted into a bcrypt hash and becomes active immediately.</li>
+                <li>All previous, initial, and default passwords are permanently invalidated.</li>
                 <li>Plain text is NEVER saved to disk or transmitted in any API response.</li>
-                <li><strong>{resetModalStaff.name}</strong> will be strictly forced to enter a new permanent password on next login.</li>
               </ul>
             </div>
 
@@ -1833,10 +1858,10 @@ export default function StaffView({
               <button
                 type="button"
                 onClick={handleConfirmResetPassword}
-                disabled={!generatedTempPass || generatedTempPass.length < 6}
+                disabled={!generatedTempPass || generatedTempPass.trim().length < 6}
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-md cursor-pointer flex items-center gap-1.5"
               >
-                <Check className="w-4 h-4" /> Confirm Reset & Force Change
+                <Check className="w-4 h-4" /> Save New Password
               </button>
             </div>
           </div>
