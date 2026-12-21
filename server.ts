@@ -39,8 +39,20 @@ import {
 import {
   process15MinuteUnassignedLeads,
   isLeadActuallyUnassigned,
-  getLeadUnassignedDurationMs
+  getLeadUnassignedDurationMs,
+  getUserScopedLeads
 } from './src/leadRouting';
+import {
+  canUserAccessBookingRecord,
+  canUserViewAllBranchBookings,
+  getUserBookingBranch,
+  isBookingAccountantUser,
+  isLeadBookingOrCancelledRecord,
+  normalizeBookingBranchName,
+  resolveBookingRecordBranchAndOwners,
+  scopeBookingRecordsForUser,
+  validateBookingBranchQueryAccess
+} from './src/utils/bookingAccessUtils';
 import {
   extractUserFromRequest,
   canAccessView,
@@ -1231,7 +1243,9 @@ app.get('/api/leads', (req, res) => {
   try {
     // Authorization middleware runs first. Revalidate every request against the
     // current authority; unchanged refreshes avoid sorting/serializing all leads.
-    const queryHash = createHash('sha256').update(req.originalUrl).digest('hex').slice(0, 24);
+    const reqUser = extractUserFromRequest(req);
+    const reqScopeKey = reqUser ? `${reqUser.id || 'user'}:${reqUser.role || ''}` : 'anon';
+    const queryHash = createHash('sha256').update(`${reqScopeKey}|${req.originalUrl}`).digest('hex').slice(0, 24);
     const etag = `W/"leads-${leadCacheEpoch}-${leadDataRevision}-${queryHash}"`;
     res.setHeader('Cache-Control', 'private, no-cache');
     res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
@@ -1250,13 +1264,41 @@ app.get('/api/leads', (req, res) => {
       q,
       status = 'All',
       project = '',
+      branch = '',
       all = 'false'
     } = req.query;
+
+    if (reqUser && branch && String(branch).toLowerCase() !== 'all') {
+      const branchAccess = validateBookingBranchQueryAccess(reqUser, String(branch), RAW_STAFF_LIST);
+      if (!branchAccess.allowed) {
+        return res.status(403).json({
+          error: 'Access Restricted',
+          message: branchAccess.reason,
+          code: 403,
+          allowed: false
+        });
+      }
+    }
 
     let results = cachedServerLeads;
     if (results.length === 0) {
       results = readLeadsFromFile();
       cachedServerLeads = results;
+    }
+
+    // Apply branch & role scoping when an authenticated CRM user is identified
+    if (reqUser && !canUserViewAllBranchBookings(reqUser)) {
+      results = getUserScopedLeads(results, reqUser, false).filter(l => {
+        if (isLeadBookingOrCancelledRecord(l)) {
+          return canUserAccessBookingRecord(reqUser, l, RAW_STAFF_LIST);
+        }
+        return true;
+      });
+    }
+
+    if (branch && String(branch).toLowerCase() !== 'all') {
+      const targetBranchLower = normalizeBookingBranchName(String(branch)).toLowerCase();
+      results = results.filter(l => resolveBookingRecordBranchAndOwners(l, RAW_STAFF_LIST).branch.toLowerCase() === targetBranchLower);
     }
 
     // Status filter
@@ -1289,7 +1331,7 @@ app.get('/api/leads', (req, res) => {
     const isAsc = effectiveOrder !== 'desc';
     const field = String(sortBy).toLowerCase();
 
-    const unfiltered = !searchQuery && !project && (!status || status === 'All');
+    const unfiltered = !searchQuery && !project && !branch && (!status || status === 'All') && (!reqUser || canUserViewAllBranchBookings(reqUser));
     const compareLeads = (a: any, b: any) => {
       if (field === 'name') {
         const nameA = (a.name || '').trim().toLowerCase();
@@ -1532,9 +1574,137 @@ app.post('/api/leads', (req, res) => {
   }
 });
 
+// GET /api/bookings - Branch & role restricted list of bookings (active + cancelled)
+app.get('/api/bookings', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const { branch, status, search = '' } = req.query;
+    const requestedBranch = branch ? String(branch) : undefined;
+
+    const branchAccess = validateBookingBranchQueryAccess(reqUser, requestedBranch, RAW_STAFF_LIST);
+    if (!branchAccess.allowed) {
+      return res.status(branchAccess.status || 403).json({
+        error: 'Access Restricted',
+        message: branchAccess.reason,
+        code: 403,
+        allowed: false,
+        userBranch: branchAccess.userBranch
+      });
+    }
+
+    let sourceLeads = [...cachedServerLeads];
+    if (sourceLeads.length === 0) {
+      sourceLeads = readLeadsFromFile();
+      cachedServerLeads = sourceLeads;
+    }
+
+    const allBookingLeads = sourceLeads.filter(l => isLeadBookingOrCancelledRecord(l));
+    let scopedBookings = scopeBookingRecordsForUser(allBookingLeads, reqUser, RAW_STAFF_LIST);
+
+    if (requestedBranch && normalizeBookingBranchName(requestedBranch) !== 'All') {
+      const targetLower = normalizeBookingBranchName(requestedBranch).toLowerCase();
+      scopedBookings = scopedBookings.filter(
+        b => resolveBookingRecordBranchAndOwners(b, RAW_STAFF_LIST).branch.toLowerCase() === targetLower
+      );
+    }
+
+    if (status && String(status).toLowerCase() !== 'all') {
+      const stFilter = String(status).toLowerCase().trim();
+      scopedBookings = scopedBookings.filter(b => {
+        const bSt = String(b.bookingApprovalStatus || b.bookingStatus || b.status || '').toLowerCase();
+        return bSt.includes(stFilter);
+      });
+    }
+
+    const q = String(search || '').toLowerCase().trim();
+    if (q) {
+      scopedBookings = scopedBookings.filter(b =>
+        String(b.bookingCustomerName || b.name || '').toLowerCase().includes(q) ||
+        String(b.id || '').toLowerCase().includes(q) ||
+        String(b.bookingProjectName || b.projectInterested || '').toLowerCase().includes(q) ||
+        String(b.assignedTo || b.bookingApprovalRequestedBy || '').toLowerCase().includes(q) ||
+        String(b.invoiceNumber || '').toLowerCase().includes(q)
+      );
+    }
+
+    const enriched = scopedBookings.map(b => ({
+      ...b,
+      resolvedBranch: resolveBookingRecordBranchAndOwners(b, RAW_STAFF_LIST).branch
+    }));
+
+    return res.json({
+      success: true,
+      bookings: enriched,
+      total: enriched.length,
+      userBranch: getUserBookingBranch(reqUser, RAW_STAFF_LIST),
+      scope: canUserViewAllBranchBookings(reqUser) ? 'all_branches' : 'branch_restricted'
+    });
+  } catch (err: any) {
+    console.error('Error in GET /api/bookings:', err);
+    return res.status(500).json({ error: 'Failed to retrieve bookings', message: err.message });
+  }
+});
+
+// GET /api/bookings/:id - Branch & role restricted single booking lookup
+app.get('/api/bookings/:id', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    if (!reqUser) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'Authentication required to view booking details.',
+        code: 403,
+        allowed: false
+      });
+    }
+
+    let sourceLeads = [...cachedServerLeads];
+    if (sourceLeads.length === 0) {
+      sourceLeads = readLeadsFromFile();
+      cachedServerLeads = sourceLeads;
+    }
+
+    const rawParam = String(req.params.id || '').trim();
+    const cleanId = rawParam.replace(/^BK-/i, '').replace(/^#/, '').trim();
+    const found = sourceLeads.find(l =>
+      isLeadBookingOrCancelledRecord(l) &&
+      (String(l.id || '') === rawParam ||
+        String(l.id || '').replace(/^#/, '') === cleanId ||
+        String(l.displayId || '').replace(/^#/, '') === cleanId)
+    );
+
+    if (!found) {
+      return res.status(404).json({ error: 'Booking not found', id: rawParam });
+    }
+
+    if (!canUserAccessBookingRecord(reqUser, found, RAW_STAFF_LIST)) {
+      const bookingBranch = resolveBookingRecordBranchAndOwners(found, RAW_STAFF_LIST).branch;
+      const userBranch = getUserBookingBranch(reqUser, RAW_STAFF_LIST);
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: `Access Restricted: Booking belongs to ${bookingBranch} Branch. Your access is limited to ${userBranch} Branch.`,
+        code: 403,
+        allowed: false
+      });
+    }
+
+    return res.json({
+      success: true,
+      booking: {
+        ...found,
+        resolvedBranch: resolveBookingRecordBranchAndOwners(found, RAW_STAFF_LIST).branch
+      }
+    });
+  } catch (err: any) {
+    console.error('Error in GET /api/bookings/:id:', err);
+    return res.status(500).json({ error: 'Failed to retrieve booking details', message: err.message });
+  }
+});
+
 // POST /api/leads/update - Authoritative update of single lead record across all devices
 app.post('/api/leads/update', (req, res) => {
   try {
+    const reqUser = extractUserFromRequest(req);
     const { lead } = req.body;
     if (!lead || (!lead.id && !lead.displayId)) {
       return res.status(400).json({ error: 'Lead object with id is required' });
@@ -1553,6 +1723,21 @@ app.post('/api/leads/update', (req, res) => {
       (l.displayId && l.displayId === leadId) ||
       (l.displayIdCompact && l.displayIdCompact === leadId)
     );
+
+    const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    if (
+      reqUser &&
+      !canUserViewAllBranchBookings(reqUser) &&
+      ((existingLead && isLeadBookingOrCancelledRecord(existingLead) && !canUserAccessBookingRecord(reqUser, existingLead, RAW_STAFF_LIST)) ||
+        (isLeadBookingOrCancelledRecord(lead) && !canUserAccessBookingRecord(reqUser, { ...(existingLead || {}), ...lead }, RAW_STAFF_LIST)))
+    ) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'You do not have permission to access or modify bookings from another branch.',
+        code: 403,
+        allowed: false
+      });
+    }
 
     let updatedLead: any;
     if (idx !== -1) {
@@ -1582,6 +1767,7 @@ app.post('/api/leads/update', (req, res) => {
 // PUT /api/leads/:id - Authoritative REST update of single lead by ID
 app.put('/api/leads/:id', (req, res) => {
   try {
+    const reqUser = extractUserFromRequest(req);
     const leadId = req.params.id;
     const updateData = req.body;
     if (!updateData || typeof updateData !== 'object') {
@@ -1599,6 +1785,21 @@ app.put('/api/leads/:id', (req, res) => {
       l.id === cleanId || 
       (l.displayId && l.displayId === leadId)
     );
+
+    const existingLead = idx !== -1 ? currentServerLeads[idx] : null;
+    if (
+      reqUser &&
+      !canUserViewAllBranchBookings(reqUser) &&
+      ((existingLead && isLeadBookingOrCancelledRecord(existingLead) && !canUserAccessBookingRecord(reqUser, existingLead, RAW_STAFF_LIST)) ||
+        (isLeadBookingOrCancelledRecord(updateData) && !canUserAccessBookingRecord(reqUser, { ...(existingLead || {}), ...updateData }, RAW_STAFF_LIST)))
+    ) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'You do not have permission to access or modify bookings from another branch.',
+        code: 403,
+        allowed: false
+      });
+    }
 
     let updatedLead: any;
     if (idx !== -1) {
@@ -1628,6 +1829,7 @@ app.put('/api/leads/:id', (req, res) => {
 // POST /api/leads/batch-update - Batch update multiple leads with single disk write and real-time broadcast
 app.post('/api/leads/batch-update', (req, res) => {
   try {
+    const reqUser = extractUserFromRequest(req);
     const { leads: batchLeads } = req.body;
     if (!Array.isArray(batchLeads) || batchLeads.length === 0) {
       return res.status(400).json({ error: 'Array of leads is required' });
@@ -1639,6 +1841,23 @@ app.post('/api/leads/batch-update', (req, res) => {
     }
 
     const leadMap = new Map<string, any>(currentServerLeads.map(l => [l.id, l]));
+    if (reqUser && !canUserViewAllBranchBookings(reqUser)) {
+      for (const incoming of batchLeads) {
+        if (!incoming || !incoming.id) continue;
+        const existing = leadMap.get(incoming.id);
+        if (
+          (existing && isLeadBookingOrCancelledRecord(existing) && !canUserAccessBookingRecord(reqUser, existing, RAW_STAFF_LIST)) ||
+          (isLeadBookingOrCancelledRecord(incoming) && !canUserAccessBookingRecord(reqUser, { ...(existing || {}), ...incoming }, RAW_STAFF_LIST))
+        ) {
+          return res.status(403).json({
+            error: 'Access Restricted',
+            message: 'You do not have permission to access or modify bookings from another branch.',
+            code: 403,
+            allowed: false
+          });
+        }
+      }
+    }
     const updatedItems: any[] = [];
 
     batchLeads.forEach(incoming => {

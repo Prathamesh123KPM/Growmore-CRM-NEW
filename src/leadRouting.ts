@@ -4,6 +4,7 @@ import { formatDate, formatDateOnly, formatTimeOnly } from './utils/formatUtils'
 import { isLeadUntouched } from './services/crmMetricsService';
 import { getProjectLocation } from './projectsData';
 import { isStaffDeleted } from './utils/deletedRecords';
+import { canUserAccessBookingRecord, isLeadBookingOrCancelledRecord } from './utils/bookingAccessUtils';
 
 export interface LeadRoutingRule {
   id: string;
@@ -1603,6 +1604,11 @@ export function getUserScopedLeads(
     return activeCleanLeads.filter(l => {
       if (isLeadAssignedToAdmin(l)) return false;
 
+      // Strict branch isolation for any active/cancelled booking record
+      if (isLeadBookingOrCancelledRecord(l)) {
+        return canUserAccessBookingRecord(currentUser, l);
+      }
+
       // 1. Direct assignment to this branch head
       if (isLeadAssignedToUser(l, currentUser)) return true;
 
@@ -1617,16 +1623,16 @@ export function getUserScopedLeads(
       // Check assignedTo string if staff object wasn't resolved by ID
       const assignedToStr = (l.assignedTo || '').toLowerCase().trim();
       if (assignedToStr && assignedToStr !== 'unassigned' && assignedToStr !== 'unassigned queue') {
-        if (assignedToStr.includes('nitu rajbhar') || assignedToStr.includes('neetu rajbhar') || assignedToStr.includes('shubham pandey') || assignedToStr.includes('tanvi') || assignedToStr.includes('naveen') || assignedToStr.includes('pinki')) {
+        if (assignedToStr.includes('nitu rajbhar') || assignedToStr.includes('neetu rajbhar') || assignedToStr.includes('shubham pandey') || assignedToStr.includes('tanvi') || assignedToStr.includes('pinki')) {
           return locLower === 'palghar';
         }
-        if (assignedToStr.includes('vaibhavi') || assignedToStr.includes('arvind sharma') || assignedToStr.includes('nilesh bhagat') || assignedToStr.includes('devanshi') || assignedToStr.includes('sonal')) {
+        if (assignedToStr.includes('arvind sharma') || assignedToStr.includes('nilesh bhagat') || assignedToStr.includes('devanshi') || assignedToStr.includes('sonal') || assignedToStr.includes('naveen') || assignedToStr.includes('shashank') || assignedToStr.includes('sneha')) {
           return locLower === 'virar';
         }
-        if (assignedToStr.includes('pooja pandey') || assignedToStr.includes('yogesh sharma') || assignedToStr.includes('puspa') || assignedToStr.includes('pushpa') || assignedToStr.includes('gaurav')) {
+        if (assignedToStr.includes('pooja pandey') || assignedToStr.includes('yogesh sharma') || assignedToStr.includes('puspa') || assignedToStr.includes('pushpa') || assignedToStr.includes('gaurav') || assignedToStr.includes('khushi')) {
           return locLower === 'boisar';
         }
-        if (assignedToStr.includes('nandani yadav') || assignedToStr.includes('sneha tiwari')) {
+        if (assignedToStr.includes('nandani yadav') || assignedToStr.includes('vaibhavi')) {
           return locLower === 'saphale';
         }
       }

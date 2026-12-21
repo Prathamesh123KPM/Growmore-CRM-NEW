@@ -32,6 +32,12 @@ import {
   buildAccountantBranchOptions,
   resolveAccountantBookingBranch
 } from '../utils/accountantBookingUtils';
+import {
+  canUserAccessBookingRecord,
+  canUserViewAllBranchBookings,
+  getUserBookingBranch,
+  scopeBookingRecordsForUser,
+} from '../utils/bookingAccessUtils';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -49,15 +55,26 @@ export default function BookingDetailsView({
   const isOwnerSandeep = !currentUser || currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || (currentUser.name || '').toLowerCase().includes('sandeep sharma');
   const isAccountant = isAccountantUser(currentUser);
   const canEditBrokerageStatus = canEditBrokerageReceivedStatus(currentUser);
+  const hasAllBranchBookingAccess = canUserViewAllBranchBookings(currentUser);
+  const userAssignedBranch = useMemo(() => getUserBookingBranch(currentUser, allStaff), [currentUser, allStaff]);
 
-  // Extract all active booked leads plus cancelled booking records for audit tracking
+  // Extract active booked leads + cancelled booking records strictly scoped to current user's branch & role
   const bookedLeads = useMemo(() => {
-    return leads.filter(l => isBookedLead(l) || isCancelledBookingRecord(l));
-  }, [leads]);
+    const rawBooked = leads.filter(l => isBookedLead(l) || isCancelledBookingRecord(l));
+    return scopeBookingRecordsForUser(rawBooked, currentUser, allStaff);
+  }, [leads, currentUser, allStaff]);
 
   // Filters State
   const [searchTerm, setSearchTerm] = useState('');
-  const [branchFilter, setBranchFilter] = useState('All');
+  const [branchFilter, setBranchFilter] = useState(hasAllBranchBookingAccess ? 'All' : userAssignedBranch);
+
+  useEffect(() => {
+    if (!hasAllBranchBookingAccess) {
+      if (branchFilter !== userAssignedBranch) {
+        setBranchFilter(userAssignedBranch);
+      }
+    }
+  }, [hasAllBranchBookingAccess, userAssignedBranch, branchFilter]);
   const [invoiceNumberFilter, setInvoiceNumberFilter] = useState('');
   const [invoiceDateFilter, setInvoiceDateFilter] = useState('');
   const [conductedFilter, setConductedFilter] = useState<'All' | 'Conducted' | 'Pending'>('All');
@@ -95,7 +112,7 @@ export default function BookingDetailsView({
   }, []);
 
   const isAnyFilterActive = searchTerm.trim() !== '' ||
-    branchFilter !== 'All' ||
+    (hasAllBranchBookingAccess && branchFilter !== 'All') ||
     invoiceNumberFilter.trim() !== '' ||
     invoiceDateFilter.trim() !== '' ||
     conductedFilter !== 'All' ||
@@ -107,7 +124,7 @@ export default function BookingDetailsView({
 
   const handleClearFilters = () => {
     setSearchTerm('');
-    setBranchFilter('All');
+    setBranchFilter(hasAllBranchBookingAccess ? 'All' : userAssignedBranch);
     setInvoiceNumberFilter('');
     setInvoiceDateFilter('');
     setConductedFilter('All');
@@ -584,25 +601,33 @@ export default function BookingDetailsView({
             )}
           </div>
 
-          {/* Branch Filter (All Branches enabled for Accountant & Admin) */}
+          {/* Branch Filter (All Branches enabled for Accountant & Admin; locked to own branch for Branch Heads & staff) */}
           <select
             aria-label="Filter Booking Details by Branch"
-            value={branchFilter}
+            value={hasAllBranchBookingAccess ? branchFilter : userAssignedBranch}
+            disabled={!hasAllBranchBookingAccess}
             onChange={(e) => {
+              if (!hasAllBranchBookingAccess) return;
               setBranchFilter(e.target.value);
               setStaffFilter('All');
             }}
-            className={`w-full sm:w-auto text-xs border rounded-2xl p-2 font-extrabold focus:outline-none cursor-pointer transition-all ${branchFilter !== 'All'
+            className={`w-full sm:w-auto text-xs border rounded-2xl p-2 font-extrabold focus:outline-none transition-all ${!hasAllBranchBookingAccess ? 'cursor-not-allowed bg-slate-100 border-slate-200 text-slate-700' : 'cursor-pointer'} ${branchFilter !== 'All' && hasAllBranchBookingAccess
                 ? 'bg-indigo-50 border-indigo-400 text-indigo-950 ring-2 ring-indigo-500/20'
                 : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}
           >
-            <option value="All">🏢 All Branches ({bookedLeads.length})</option>
-            {branchOptions.map(br => (
-              <option key={br.name} value={br.name}>
-                📍 {br.name} Branch ({br.count})
-              </option>
-            ))}
+            {hasAllBranchBookingAccess ? (
+              <>
+                <option value="All">🏢 All Branches ({bookedLeads.length})</option>
+                {branchOptions.map(br => (
+                  <option key={br.name} value={br.name}>
+                    📍 {br.name} Branch ({br.count})
+                  </option>
+                ))}
+              </>
+            ) : (
+              <option value={userAssignedBranch}>📍 {userAssignedBranch} Branch ({bookedLeads.length})</option>
+            )}
           </select>
 
           {/* Conducted Filter */}
@@ -761,6 +786,10 @@ export default function BookingDetailsView({
 
                   <div className="pt-1 space-y-0.5">
                     {allStaff
+                      .filter(s =>
+                        hasAllBranchBookingAccess ||
+                        getUserBookingBranch(s, allStaff).toLowerCase() === userAssignedBranch.toLowerCase()
+                      )
                       .filter(s =>
                         !staffSearchQuery ||
                         s.name.toLowerCase().includes(staffSearchQuery.toLowerCase()) ||

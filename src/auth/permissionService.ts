@@ -90,7 +90,7 @@ export const CENTRAL_PERMISSION_MATRIX: Record<string, Record<PermissionModule, 
   'Sales Executive': {
     Leads: true,
     Pipeline: true,
-    Bookings: false,
+    Bookings: true, // Strictly own bookings within own assigned branch
     Reports: false,
     RevenueReports: false, // Blocked -> 403 / Access Restricted
     Staff: false,          // Blocked from settings/users -> 403 / Access Restricted
@@ -562,7 +562,21 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
     return { allowed: true, status: 200, reason: 'Allowed', module: 'Reports' };
   }
 
-  // 6. General leads listing / access (GET /api/leads) — allow Bookings/Reports roles (e.g. Accountant) to hydrate booking & invoice records
+  // 6. Booking endpoints (GET /api/bookings, GET /api/bookings/:id, etc.)
+  if (cleanPath.startsWith('/api/bookings')) {
+    const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+    if (!user || (!canAccessModule(user, 'Bookings') && !isSuperAdminOrDirector(user) && role !== 'Accountant')) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' does not have permission to access bookings.`,
+        module: 'Bookings',
+      };
+    }
+    return { allowed: true, status: 200, reason: 'Allowed', module: 'Bookings' };
+  }
+
+  // 7. General leads listing / access (GET /api/leads) — allow Bookings/Reports roles (e.g. Accountant) to hydrate booking & invoice records
   if (cleanPath === '/api/leads' && m === 'GET') {
     if (user && !canAccessModule(user, 'Leads') && !canAccessModule(user, 'Bookings') && !canAccessModule(user, 'Reports')) {
       const role = getNormalizedStaffRole(user);

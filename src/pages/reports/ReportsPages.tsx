@@ -59,6 +59,11 @@ import {
   resolveStaffBranchLabel,
   normalizeBranchLabel
 } from '../../utils/bookingAnalysisUtils';
+import {
+  canUserViewAllBranchBookings,
+  getUserBookingBranch,
+  scopeBookingRecordsForUser,
+} from '../../utils/bookingAccessUtils';
 
 export function matchesReportSource(leadSource?: string, filterSource?: string): boolean {
   if (!filterSource || filterSource === 'All') return true;
@@ -103,12 +108,16 @@ export function getReportUserBranch(currentUser?: any): string {
   if (!activeUser) return 'All';
   const isImpersonating = typeof window !== 'undefined' && !!localStorage.getItem('boss_crm_impersonating_from');
   const isSuperAdmin = !isImpersonating && (activeUser.role === 'Super Admin' || activeUser.role === 'Director' || activeUser.id === 'emp_1' || (activeUser.name || '').toLowerCase().includes('sandeep sharma'));
-  if (isSuperAdmin || String(activeUser.role || '').toLowerCase().trim() === 'accountant') {
+  if (isSuperAdmin || canUserViewAllBranchBookings(activeUser)) {
     return 'All';
+  }
+  const resolved = getUserBookingBranch(activeUser, getStoredStaffList());
+  if (resolved && resolved !== 'All') {
+    return resolved;
   }
   const loc = getEmployeeLocation(activeUser);
   if (!loc || loc === 'All Locations') {
-    return 'Boisar';
+    return 'Unassigned';
   }
   return loc;
 }
@@ -2623,7 +2632,10 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
   // Lead Details Modal state
   const [selectedStaffForLeadsModal, setSelectedStaffForLeadsModal] = React.useState<{ name: string; stage: string; leads: Lead[] } | null>(null);
 
-  const realLeads = React.useMemo(() => (propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads()), [propLeads]);
+  const realLeads = React.useMemo(() => {
+    const base = propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads();
+    return scopeBookingRecordsForUser(base, activeUser, getStoredStaffList());
+  }, [propLeads, activeUser]);
 
   // Staff list filtered by branch & user scoping
   const filteredStaffByBranch = React.useMemo(() => {
@@ -3224,7 +3236,10 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
     }
   };
 
-  const realLeads = React.useMemo(() => (propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads()), [propLeads]);
+  const realLeads = React.useMemo(() => {
+    const base = propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads();
+    return scopeBookingRecordsForUser(base, activeUser, getStoredStaffList());
+  }, [propLeads, activeUser]);
 
   // Staff list filtered by branch & user scoping
   const filteredStaffByBranch = React.useMemo(() => {
@@ -8375,7 +8390,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
     'Cancelled': { color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' },
   };
 
-  const realLeads = React.useMemo(() => (propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads()), [propLeads]);
+  const realLeads = React.useMemo(() => {
+    const base = propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads();
+    return scopeBookingRecordsForUser(base, activeUser, getStoredStaffList());
+  }, [propLeads, activeUser]);
 
   const scopedStaffList = React.useMemo(() => {
     return getReportScopedStaffList(activeUser, selectedBranchFilter);

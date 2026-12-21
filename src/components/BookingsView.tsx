@@ -15,6 +15,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { formatINR, formatINRCompact, formatDate, formatBookingId, getBookingAdminTooltip } from '../utils/formatUtils';
+import { scopeBookingRecordsForUser } from '../utils/bookingAccessUtils';
 
 interface BookingsViewProps {
   bookings: Booking[];
@@ -44,8 +45,9 @@ export default function BookingsView({
     property: Property;
   } | null>(null);
 
-  // Filter Bookings
-  const filteredBookings = (bookings || []).filter(bk => {
+  // Filter Bookings strictly by current user's branch & role first
+  const scopedBookings = scopeBookingRecordsForUser(bookings || [], currentUser, allStaff);
+  const filteredBookings = scopedBookings.filter(bk => {
     if (!bk) return false;
     const search = (searchTerm || '').toLowerCase();
     const matchesSearch = 

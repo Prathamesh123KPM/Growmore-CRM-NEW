@@ -2137,16 +2137,38 @@ export default function App() {
                     </div>
                   )
                 )}
-                {currentView === 'bookings' && <BookingsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
-                {(currentView === 'bookings/details' || currentView === 'bookings-details') && (
-                  <BookingDetailsView
-                    leads={leads}
-                    allStaff={staff}
-                    currentUser={currentUser}
-                    onUpdateLead={handleUpdateLead}
-                  />
+                {currentView === 'bookings' && (
+                  canAccessView(currentUser, 'bookings').allowed ? (
+                    <BookingsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+                      <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
+                      <h3 className="text-base font-black text-slate-900">Bookings Access Restricted</h3>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+                        {canAccessView(currentUser, 'bookings').reason}
+                      </p>
+                    </div>
+                  )
                 )}
-                {currentView === 'bookings/customers' && <CustomersPage />}
+                {(currentView === 'bookings/details' || currentView === 'bookings-details') && (
+                  canAccessView(currentUser, 'bookings/details').allowed ? (
+                    <BookingDetailsView
+                      leads={leads}
+                      allStaff={staff}
+                      currentUser={currentUser}
+                      onUpdateLead={handleUpdateLead}
+                    />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+                      <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
+                      <h3 className="text-base font-black text-slate-900">Booking Details Access Restricted</h3>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+                        {canAccessView(currentUser, 'bookings/details').reason}
+                      </p>
+                    </div>
+                  )
+                )}
+                {currentView === 'bookings/customers' && <CustomersPage currentUser={currentUser} />}
                 {currentView === 'post-sales' && <PostSalesView />}
 
                 {/* ── REPORTS PAGES (Enforced by Central Permission Matrix) ── */}

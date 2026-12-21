@@ -24,7 +24,13 @@ import {
   buildAccountantBranchOptions
 } from '../../utils/accountantBookingUtils';
 import { Lead, Staff } from '../../types';
-import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
+import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay, getUserScopedLeads } from '../../leadRouting';
+import {
+  canUserAccessBookingRecord,
+  canUserViewAllBranchBookings,
+  getUserBookingBranch,
+  scopeBookingRecordsForUser,
+} from '../../utils/bookingAccessUtils';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
 import {
   isBookingUnique,
@@ -2108,8 +2114,17 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
 
 export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void }) {
   const liveStaff = useLiveStaff();
+  const hasAllBranchBookingAccess = canUserViewAllBranchBookings(currentUser);
+  const userAssignedBranch = useMemo(() => getUserBookingBranch(currentUser, liveStaff), [currentUser, liveStaff]);
+
   const [filter, setFilter] = useState('All Bookings');
-  const [branchFilter, setBranchFilter] = useState('All');
+  const [branchFilter, setBranchFilter] = useState(hasAllBranchBookingAccess ? 'All' : userAssignedBranch);
+
+  React.useEffect(() => {
+    if (!hasAllBranchBookingAccess && branchFilter !== userAssignedBranch) {
+      setBranchFilter(userAssignedBranch);
+    }
+  }, [hasAllBranchBookingAccess, userAssignedBranch, branchFilter]);
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('All');
   const [employeeFilter, setEmployeeFilter] = useState('All');
@@ -2129,11 +2144,22 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
     runLocalStorageBookingCleanup();
   }, []);
 
+  // Strictly scope bookings & selectable leads by current user's branch and role
+  const scopedBookingLeads = useMemo(
+    () => scopeBookingRecordsForUser(leads, currentUser, liveStaff),
+    [leads, currentUser, liveStaff]
+  );
+
+  const scopedAssignableLeads = useMemo(
+    () => (hasAllBranchBookingAccess ? leads : getUserScopedLeads(leads, currentUser, false)),
+    [leads, currentUser, hasAllBranchBookingAccess]
+  );
+
   const bookings = useMemo(() => {
-    const fromLeads = getCombinedBookings(leads);
+    const fromLeads = getCombinedBookings(scopedBookingLeads);
     const combined = [...fromLeads];
     savedBookings.forEach(sb => {
-      if (!sb) return;
+      if (!sb || !canUserAccessBookingRecord(currentUser, sb, liveStaff)) return;
       const sbNormLead = normalizeLeadId(sb.leadId || sb.id);
       const sbNormUnit = normalizeUnit(sb.unitNumber || extractUnitFromText(sb.projectUnit || sb.bookingName) || '101');
       const sbActiveKey = `${sbNormLead}___${sbNormUnit}`;
@@ -2144,7 +2170,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       }
     });
     return combined;
-  }, [leads, savedBookings]);
+  }, [scopedBookingLeads, savedBookings, currentUser, liveStaff]);
 
   // Add Property Details Booking Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -2337,7 +2363,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       if (typ) typesSet.add(typ);
     });
 
-    leads.forEach(l => {
+    scopedBookingLeads.forEach(l => {
       if (l?.source) sourcesSet.add(l.source.trim());
       if (l?.campaign) campaignsSet.add(l.campaign.trim());
     });
@@ -2349,11 +2375,11 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       campaigns: Array.from(campaignsSet).sort((a, b) => a.localeCompare(b)),
       types: Array.from(typesSet)
     };
-  }, [bookings, leads]);
+  }, [bookings, scopedBookingLeads]);
 
   const hasActiveExtraFilters =
     filter !== 'All Bookings' ||
-    branchFilter !== 'All' ||
+    (hasAllBranchBookingAccess && branchFilter !== 'All') ||
     Boolean(search.trim()) ||
     projectFilter !== 'All' ||
     employeeFilter !== 'All' ||
@@ -2364,7 +2390,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
   const handleClearBookingFilters = () => {
     setFilter('All Bookings');
-    setBranchFilter('All');
+    setBranchFilter(hasAllBranchBookingAccess ? 'All' : userAssignedBranch);
     setSearch('');
     setProjectFilter('All');
     setEmployeeFilter('All');
@@ -2631,19 +2657,27 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/60 dark:border-white/10">
           <select
             aria-label="Filter Bookings by Branch"
-            value={branchFilter}
+            value={hasAllBranchBookingAccess ? branchFilter : userAssignedBranch}
+            disabled={!hasAllBranchBookingAccess}
             onChange={(e) => {
+              if (!hasAllBranchBookingAccess) return;
               setBranchFilter(e.target.value);
               setEmployeeFilter('All');
             }}
-            className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+            className={`px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] ${!hasAllBranchBookingAccess ? 'cursor-not-allowed opacity-85' : 'cursor-pointer'}`}
           >
-            <option value="All">🏢 All Branches ({bookings.length})</option>
-            {bookingBranchOptions.map(br => (
-              <option key={br.name} value={br.name}>
-                📍 {br.name} Branch ({br.count})
-              </option>
-            ))}
+            {hasAllBranchBookingAccess ? (
+              <>
+                <option value="All">🏢 All Branches ({bookings.length})</option>
+                {bookingBranchOptions.map(br => (
+                  <option key={br.name} value={br.name}>
+                    📍 {br.name} Branch ({br.count})
+                  </option>
+                ))}
+              </>
+            ) : (
+              <option value={userAssignedBranch}>📍 {userAssignedBranch} Branch ({bookings.length})</option>
+            )}
           </select>
           <SearchableSelect
             label="Project"
@@ -2896,7 +2930,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                       if (found.propertyType) setConfiguration(found.propertyType as string);
                     }
                   }}
-                  options={leads.map(l => ({
+                  options={scopedAssignableLeads.map(l => ({
                     id: l.id,
                     label: `${formatLeadId(l)} - ${l.name} (${l.phone || 'No phone'})`,
                     sub: l.projectInterested || 'No project'
@@ -3338,12 +3372,27 @@ const INITIAL_ALLOTTEES: AllotteeCustomer[] = [
   { id: 'alt-6', name: 'Sunita Gupta', phone: '+91 98670 11223', email: 'sunita.g@rediffmail.com', project: 'Boisar Township', unit: 'Tower C - 103 (1BHK)', agreementValue: 2600000, paidAmount: 2600000, bookingDate: '2026-04-18', kycStatus: 'Verified', stageStatus: 'Possession Handed', assignedRM: 'Yogesh Boisar' },
 ];
 
-export function CustomersPage() {
+export function CustomersPage({ currentUser }: { currentUser?: Staff } = {}) {
+  const liveStaff = useLiveStaff();
   const [customers, setCustomers] = useState<AllotteeCustomer[]>(INITIAL_ALLOTTEES);
   const [search, setSearch] = useState('');
   const [selectedProject, setSelectedProject] = useState('All');
   const [selectedStage, setSelectedStage] = useState('All');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+
+  const resolvedUser = useMemo(() => {
+    if (currentUser) return currentUser;
+    if (typeof window !== 'undefined') {
+      const uid = localStorage.getItem('boss_crm_user_id');
+      return liveStaff.find(s => s.id === uid) || null;
+    }
+    return null;
+  }, [currentUser, liveStaff]);
+
+  const scopedCustomers = useMemo(() => {
+    if (!resolvedUser) return customers;
+    return scopeBookingRecordsForUser(customers, resolvedUser, liveStaff);
+  }, [customers, resolvedUser, liveStaff]);
 
   // Form State
   const [newCust, setNewCust] = useState({
@@ -3404,7 +3453,7 @@ export function CustomersPage() {
   };
 
   const filteredCustomers = useMemo(() => {
-    return customers.filter(c => {
+    return scopedCustomers.filter(c => {
       const matchProj = selectedProject === 'All' || c.project === selectedProject;
       const matchStage = selectedStage === 'All' || c.stageStatus === selectedStage;
       const q = search.toLowerCase();
@@ -3415,11 +3464,11 @@ export function CustomersPage() {
         c.assignedRM.toLowerCase().includes(q);
       return matchProj && matchStage && matchSearch;
     });
-  }, [customers, selectedProject, selectedStage, search]);
+  }, [scopedCustomers, selectedProject, selectedStage, search]);
 
-  const totalAgreement = customers.reduce((s, c) => s + c.agreementValue, 0);
-  const totalCollected = customers.reduce((s, c) => s + c.paidAmount, 0);
-  const totalPossession = customers.filter(c => c.stageStatus === 'Possession Handed').length;
+  const totalAgreement = scopedCustomers.reduce((s, c) => s + c.agreementValue, 0);
+  const totalCollected = scopedCustomers.reduce((s, c) => s + c.paidAmount, 0);
+  const totalPossession = scopedCustomers.filter(c => c.stageStatus === 'Possession Handed').length;
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200 font-sans">
@@ -3455,7 +3504,7 @@ export function CustomersPage() {
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1">
           <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Confirmed Allottees</span>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-slate-800">{customers.length}</span>
+            <span className="text-2xl font-black text-slate-800">{scopedCustomers.length}</span>
             <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">100% KYC</span>
           </div>
           <p className="text-[11px] text-slate-400">Allottee registry ledger active</p>
