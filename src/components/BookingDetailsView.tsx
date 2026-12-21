@@ -10,7 +10,7 @@ import { exportDataToCSV, canExportLeads } from '../utils/exportUtils';
 import { goBackInCRM } from '../utils/navigationHistory';
 
 import { isBookedLead, parseAgreementValue } from '../leadRouting';
-import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip } from '../utils/formatUtils';
+import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip, getBookingRevenue, parseRupees } from '../utils/formatUtils';
 import {
   buildBookingApprovalMetadata,
   resolveBookingSubmittedAt,
@@ -929,6 +929,10 @@ export default function BookingDetailsView({
           {filteredBookingsWithInvoice.map((lead) => {
             const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
             const agreementVal = valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : 'Not specified');
+            const revNum = getBookingRevenue(lead);
+            const expectedBrokerageNum = parseRupees(lead.brokerageAmount) || revNum;
+            const brokerageRecdNum = parseRupees(lead.brokerageReceivedAmount) || 0;
+            const brokerageYesNo = getBrokerageReceivedYesNo(lead);
             const timeline = getBookingTimelineSummary(lead);
             const submittedDateStr = timeline.submittedAt ? formatDate(timeline.submittedAt) : (lead.createdDate || '—');
             const approvedDateStr = timeline.approvedAt ? formatDate(timeline.approvedAt) : null;
@@ -982,13 +986,21 @@ export default function BookingDetailsView({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                  <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto justify-between sm:justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                     <div className="text-left sm:text-right">
                       <span className="text-[9px] sm:text-[10px] font-black text-slate-400 uppercase tracking-widest block">
                         AGREEMENT VALUE
                       </span>
                       <span className="text-xs sm:text-sm font-black text-emerald-700">
                         {agreementVal}
+                      </span>
+                    </div>
+                    <div className="text-left sm:text-right border-l border-slate-200 pl-3">
+                      <span className="text-[9px] sm:text-[10px] font-black text-slate-400 uppercase tracking-widest block">
+                        REVENUE / BROKERAGE
+                      </span>
+                      <span className="text-xs sm:text-sm font-black text-indigo-700">
+                        {expectedBrokerageNum > 0 ? formatINR(expectedBrokerageNum) : '—'}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
@@ -1159,21 +1171,25 @@ export default function BookingDetailsView({
                     </p>
                   </div>
 
-                  {/* Step 4 Box: Brokerage Received */}
+                  {/* Step 4 Box: Brokerage & Revenue */}
                   <div className={`p-3.5 rounded-2xl border space-y-1 ${lead.brokerageStatus === 'Fully Received' || lead.brokerageStatus === 'Partially Received' ? 'bg-purple-50/70 border-purple-200/90' : 'bg-slate-50 border-slate-200'}`}>
-                    <div className="flex justify-between items-center">
+                    <div className="flex justify-between items-center gap-1">
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
-                        <DollarSign className="w-3.5 h-3.5 text-purple-600" /> 4. BROKERAGE RECEIVED
+                        <DollarSign className="w-3.5 h-3.5 text-purple-600" /> 4. BROKERAGE &amp; REVENUE
                       </span>
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${lead.brokerageStatus === 'Fully Received' ? 'bg-purple-200 text-purple-900' : lead.brokerageStatus === 'Partially Received' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}`}>
                         {lead.brokerageStatus || 'Pending'}
                       </span>
                     </div>
-                    <p className="text-[11px] font-bold text-slate-800 mt-1">
-                      Source: {lead.source || 'Direct Booking'}
+                    <p className="text-[11px] font-bold text-indigo-800 mt-1">
+                      Rev / Brokerage: {expectedBrokerageNum > 0 ? formatINR(expectedBrokerageNum) : '—'}
+                      {lead.brokeragePercent ? ` (${lead.brokeragePercent}%)` : ''}
                     </p>
-                    <p className="text-[10px] text-purple-700 font-bold">
-                      Received: {lead.brokerageReceivedAmount ? `₹${lead.brokerageReceivedAmount}` : '₹0'}
+                    <p className="text-[10px] text-purple-700 font-bold flex items-center justify-between gap-1">
+                      <span>Received: {brokerageRecdNum > 0 ? formatINR(brokerageRecdNum) : '₹0'}</span>
+                      <span className={`px-1.5 py-0.2 rounded text-[9px] font-black ${brokerageYesNo === 'Yes' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        Recd: {brokerageYesNo}
+                      </span>
                     </p>
                     {lead.invoiceNumber && (
                       <p className="text-[10px] font-mono font-bold text-indigo-700">
@@ -1200,6 +1216,7 @@ export default function BookingDetailsView({
                   <th className="p-4 min-w-[160px]">BUYER NAME</th>
                   <th className="p-4 min-w-[140px]">PROJECT & UNIT</th>
                   <th className="p-4 min-w-[130px]">AGREEMENT VAL</th>
+                  <th className="p-4 min-w-[140px]">REVENUE / BROKERAGE</th>
                   <th className="p-4 min-w-[195px]">SUBMITTED &amp; APPROVED DATES</th>
                   <th className="p-4 min-w-[130px]">STATUS / CONDUCTED</th>
                   <th className="p-4 min-w-[140px]">2. HOME LOAN SANCTIONED</th>
@@ -1237,6 +1254,19 @@ export default function BookingDetailsView({
                       {(() => {
                         const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
                         return valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : '-');
+                      })()}
+                    </td>
+                    <td className="p-4 font-bold text-indigo-700 font-mono">
+                      {(() => {
+                        const revVal = parseRupees(lead.brokerageAmount) || getBookingRevenue(lead);
+                        return (
+                          <div>
+                            <span>{revVal > 0 ? formatINR(revVal) : '—'}</span>
+                            {lead.brokeragePercent && (
+                              <span className="block text-[10px] text-slate-500 font-sans">{lead.brokeragePercent}%</span>
+                            )}
+                          </div>
+                        );
                       })()}
                     </td>
                     <td className="p-4 whitespace-nowrap">
@@ -1301,7 +1331,10 @@ export default function BookingDetailsView({
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${lead.brokerageStatus === 'Fully Received' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-700'}`}>
                         {lead.brokerageStatus || 'Pending'}
                       </span>
-                      {lead.brokerageReceivedAmount && <span className="text-[10px] text-purple-700 font-bold block mt-0.5">₹{lead.brokerageReceivedAmount}</span>}
+                      <span className={`ml-1 px-1.5 py-0.5 rounded text-[9.5px] font-black ${getBrokerageReceivedYesNo(lead) === 'Yes' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {getBrokerageReceivedYesNo(lead)}
+                      </span>
+                      {lead.brokerageReceivedAmount && <span className="text-[10px] text-purple-700 font-bold block mt-0.5">Recd: {formatINR(lead.brokerageReceivedAmount)}</span>}
                       {lead.invoiceNumber && (
                         <span className="text-[10px] text-indigo-700 font-mono font-bold block mt-0.5">
                           Inv #{lead.invoiceNumber}{lead.invoiceDate ? ` · ${formatDateOnly(lead.invoiceDate)}` : ''}
@@ -1491,8 +1524,51 @@ export default function BookingDetailsView({
               {/* STEP 4: BROKERAGE & CP PAYOUT */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
                 <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
-                  <DollarSign className="w-4 h-4 text-purple-600" /> STEP 4: BROKERAGE & CP PAYOUT
+                  <DollarSign className="w-4 h-4 text-purple-600" /> STEP 4: BROKERAGE, REVENUE &amp; CP PAYOUT
                 </h4>
+
+                {/* Read-only / Editable Revenue & Brokerage Breakdown */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-indigo-700 uppercase tracking-widest mb-1">
+                      BOOKING REVENUE (₹)
+                    </label>
+                    <div className="w-full bg-indigo-50/70 border border-indigo-200 rounded-xl p-2 text-xs font-mono font-black text-indigo-900">
+                      {(() => {
+                        const revVal = getBookingRevenue(editingLead);
+                        return revVal > 0 ? formatINR(revVal) : '—';
+                      })()}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      BROKERAGE AMOUNT (₹)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isAccountant}
+                      placeholder="e.g. 90,000"
+                      value={updateBrokerageAmount}
+                      onChange={(e) => setUpdateBrokerageAmount(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold font-mono text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-700 disabled:cursor-not-allowed"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      BROKERAGE %
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isAccountant}
+                      placeholder="e.g. 2"
+                      value={updateBrokeragePercent}
+                      onChange={(e) => setUpdateBrokeragePercent(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold font-mono text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-700 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">

@@ -24,7 +24,7 @@ import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTarge
 import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
-import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue } from '../../utils/formatUtils';
+import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
@@ -5066,6 +5066,7 @@ export function AccountsDashboardPage({
               ) : (
                 filteredBookedUnits.map((unit) => {
                   const val = parseAgreementValue(unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0) || 0;
+                  const revVal = parseRupees(unit.brokerageAmount) || getBookingRevenue(unit);
                   const rawReceived =
                     (unit as any).bookingAmountReceived ??
                     (unit as any).amountReceived ??
@@ -5139,7 +5140,10 @@ export function AccountsDashboardPage({
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">
-                        {val > 0 ? formatINR(val) : '—'}
+                        <div>{val > 0 ? formatINR(val) : '—'}</div>
+                        <div className="text-[10px] text-indigo-700 font-bold">
+                          Rev/Brok: {revVal > 0 ? formatINR(revVal) : '—'}
+                        </div>
                       </td>
 
                       <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">
@@ -5377,6 +5381,15 @@ export function AccountsDashboardPage({
                     <span className="text-[10px] font-black uppercase text-slate-400">Financial & Agreement Summary</span>
                     <p className="font-black text-emerald-700 font-mono text-sm">
                       Agreement: {agreementNum > 0 ? formatINR(agreementNum) : (bk.bookingValue || '—')}
+                    </p>
+                    <p className="font-black text-indigo-700 font-mono text-xs">
+                      Revenue / Brokerage: {(() => {
+                        const r = parseRupees(bk.brokerageAmount) || getBookingRevenue(bk);
+                        return r > 0 ? formatINR(r) : '—';
+                      })()}{bk.brokeragePercent ? ` (${bk.brokeragePercent}%)` : ''}
+                    </p>
+                    <p className="text-slate-700">
+                      Brokerage Status: <strong>{bk.brokerageStatus || 'Pending'}</strong> · Received: <strong>{brokerageYesNo}</strong>{bk.brokerageReceivedAmount ? ` (${formatINR(bk.brokerageReceivedAmount)})` : ''}
                     </p>
                     <p className="text-slate-700">Token Paid: <strong>{bk.bookingTokenAmount || '—'}</strong></p>
                     <p className="text-slate-700">Loan: <strong>{bk.loanStatus || 'Self Funded'}</strong>{bk.bankName ? ` (${bk.bankName})` : ''}</p>
