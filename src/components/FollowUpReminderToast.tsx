@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Clock, Phone, MessageSquare, X, Bell } from 'lucide-react';
 import { Lead } from '../types';
 import { openWhatsAppSelection } from '../utils/whatsappUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { isMobileClient } from '../utils/crmStorage';
 
 export interface FollowUpReminderData {
@@ -269,9 +270,10 @@ export default function FollowUpReminderToast({ leads = [] }: FollowUpReminderTo
         {/* Action Buttons */}
         <div className="grid grid-cols-3 gap-2 text-xs font-bold pt-0.5">
           <a
-            href={`tel:${activeReminder.leadPhone}`}
-            onClick={() => setActiveReminder(null)}
-            className="py-2 px-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-center shadow-xs transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px]"
+            href={buildTelHref(activeReminder.leadPhone)}
+            {...getCallAnchorTouchProps()}
+            onClick={(e) => handleCallLinkClick(e, activeReminder.leadPhone, false, () => setActiveReminder(null))}
+            className="crm-call-action py-2 px-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-center shadow-xs transition-colors flex items-center justify-center gap-1 cursor-pointer text-[11px]"
           >
             <Phone className="w-3 h-3" />
             <span>Call</span>

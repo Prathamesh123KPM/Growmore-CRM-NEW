@@ -19,6 +19,7 @@ import { Badge } from '../../components/shared/Badge';
 import { exportDataToCSV, canExportLeads } from '../../utils/exportUtils';
 import { getStoredMasterProjects, getProjectLocation, getUserScopedProjects } from '../../projectsData';
 import { buildWhatsAppUrl, openWhatsAppSelection, isLeadWhatsAppContacted } from '../../utils/whatsappUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { getStoredRoutingRules, saveStoredRoutingRules, applyAutomaticLeadRouting, applyRuleToLead, isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, isLeadNewEnquiry, isRuleMatchingLead, getUserScopedLeads, isBookedLead, LeadRoutingRule, isAdminStaff, isLeadAssignedToAdmin, isActualBranchHead, isLeadAssignedToUser, getRoutingRuleSortTime, isNeetuOrNitu, syncRuleWithLiveCampaignStatus, syncAllRulesWithLiveCampaigns, isCampaignActiveOnMeta } from '../../leadRouting';
 import { subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncRoutingRuleToFirebase, syncAllRoutingRulesToFirebase, deleteRoutingRuleFromFirebase, deleteAllRoutingRulesFromFirebase, syncCampaignAssignmentsToFirebase, subscribeToFirebaseCampaignAssignments, syncAllLeadsToFirebase, syncLeadToFirebase } from '../../firebaseSync';
 import { getLeadProgressScore, LeadProgressCircle } from '../../utils/progressUtils';
@@ -2433,9 +2434,10 @@ export function DuplicateLeadsPage({
                               <div className="flex items-center gap-1.5 whitespace-nowrap">
                                 <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">{record.phone}</span>
                                 <a
-                                  href={`tel:${record.phone}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="p-1 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors shrink-0"
+                                  href={buildTelHref(record.phone)}
+                                  {...getCallAnchorTouchProps()}
+                                  onClick={(e) => handleCallLinkClick(e, record.phone)}
+                                  className="crm-call-action p-1.5 rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors shrink-0 inline-flex items-center justify-center"
                                   title={`Call ${record.phone}`}
                                 >
                                   <Phone className="w-3 h-3" />
@@ -2622,8 +2624,21 @@ export function DuplicateLeadsPage({
                         </button>
                         <div className="text-[11px] text-slate-500 font-mono mt-0.5 whitespace-nowrap">{record.phone}</div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        <a href={`tel:${record.phone}`} className="p-2 rounded-lg bg-blue-50 text-blue-600"><Phone className="w-3.5 h-3.5" /></a>
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        <a
+                          href={buildTelHref(record.phone)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, record.phone)}
+                          className="crm-call-action p-2 rounded-lg bg-blue-50 text-blue-600 inline-flex items-center justify-center"
+                          title={`Call ${record.phone}`}
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </a>
                         <button
                           type="button"
                           onClick={() => openWhatsAppSelection({ phone: record.phone, leadName: record.name, staffOrLocation: currentUser, leadProject: record.project, leadId: uid })}
@@ -2769,8 +2784,10 @@ export function DuplicateLeadsPage({
 
                 <div className="flex items-center gap-2">
                   <a
-                    href={`tel:${selectedLeadForHistory.record.phone}`}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
+                    href={buildTelHref(selectedLeadForHistory.record.phone)}
+                    {...getCallAnchorTouchProps()}
+                    onClick={(e) => handleCallLinkClick(e, selectedLeadForHistory.record.phone)}
+                    className="crm-call-action px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
                   >
                     <Phone className="w-3 h-3" />
                     <span>Call</span>
@@ -6814,12 +6831,19 @@ export function SmartListLeadsPage({
                   <span className="truncate max-w-[140px]">Owner: <strong>{row.owner || 'Unassigned'}</strong></span>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                <div
+                  className="flex items-center gap-2 pt-1"
+                  onClick={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
                   {row.phone && (
                     <>
                       <a
-                        href={`tel:${row.phone}`}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1"
+                        href={buildTelHref(row.phone)}
+                        {...getCallAnchorTouchProps()}
+                        onClick={(e) => handleCallLinkClick(e, row.phone)}
+                        className="crm-call-action flex-1 py-2 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1"
                       >
                         <Phone className="w-3.5 h-3.5" /> Call
                       </a>
@@ -6947,8 +6971,10 @@ export function SmartListLeadsPage({
                         {row.phone && (
                           <>
                             <a
-                              href={`tel:${row.phone}`}
-                              className="w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-all shadow-2xs hover:scale-110 active:scale-95 inline-flex items-center justify-center cursor-pointer shrink-0"
+                              href={buildTelHref(row.phone)}
+                              {...getCallAnchorTouchProps()}
+                              onClick={(e) => handleCallLinkClick(e, row.phone)}
+                              className="crm-call-action w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-2xs md:hover:scale-110 active:scale-95 inline-flex items-center justify-center cursor-pointer shrink-0"
                               title={`Call ${row.name} (${row.phone})`}
                             >
                               <Phone className="w-4 h-4" />

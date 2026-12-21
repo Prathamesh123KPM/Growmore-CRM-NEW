@@ -14,6 +14,7 @@ import { useLiveStaff } from '../../data';
 import { getStoredMasterProjects } from '../../projectsData';
 import { getStoredActiveCampaigns } from '../../services/metaApiService';
 import { exportDataToCSV } from '../../utils/exportUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { Lead, Staff } from '../../types';
 import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
@@ -537,8 +538,10 @@ function FullBookingModal({
                       </div>
                       <div className="flex items-center gap-1.5">
                         <a
-                          href={`tel:${lead.phone}`}
-                          className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                          href={buildTelHref(lead.phone)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, lead.phone)}
+                          className="crm-call-action p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors flex items-center justify-center"
                           title="Call Customer"
                         >
                           <Phone className="w-3.5 h-3.5" />

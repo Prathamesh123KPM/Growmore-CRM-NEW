@@ -43,6 +43,7 @@ import { updateStoredStaff } from '../data';
 import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted, isActualBranchHead } from '../leadRouting';
 import { isLeadSiteVisitConducted } from '../services/crmMetricsService';
 import { formatINR, formatINRCompact, getBookingRevenue } from '../utils/formatUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { DEFAULT_EMPLOYEE_TARGETS } from './EmployeeTargetsPage';
 
 export interface BranchTargetConfig {
@@ -1335,8 +1336,10 @@ export default function BranchesView({
 
                             {m.phone && (
                               <a
-                                href={`tel:${m.phone}`}
-                                className="p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                href={buildTelHref(m.phone)}
+                                {...getCallAnchorTouchProps()}
+                                onClick={(e) => handleCallLinkClick(e, m.phone)}
+                                className="crm-call-action p-1.5 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors inline-flex items-center justify-center"
                                 title={`Call ${m.name} (${m.phone})`}
                               >
                                 <Phone className="w-3.5 h-3.5" />

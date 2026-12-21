@@ -8,6 +8,7 @@ import {
 import { Badge } from '../../components/shared/Badge';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { openWhatsAppSelection } from '../../utils/whatsappUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
 import { updateStoredStaff } from '../../data';
 import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
@@ -364,8 +365,10 @@ export function EmployeeProfilePage({
           {/* Quick Contact Buttons */}
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <a
-              href={`tel:${employee.phone}`}
-              className="px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap font-mono"
+              href={buildTelHref(employee.phone)}
+              {...getCallAnchorTouchProps()}
+              onClick={(e) => handleCallLinkClick(e, employee.phone)}
+              className="crm-call-action px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap font-mono"
             >
               <Phone className="w-3.5 h-3.5 text-emerald-600" /> <span className="whitespace-nowrap font-mono">{employee.phone}</span>
             </a>
@@ -619,7 +622,13 @@ export function EmployeeProfilePage({
                         <td className="p-3 text-slate-500 border-r border-slate-200/60">{lead.source}</td>
                         <td className="p-3 text-center">
                           <div className="flex items-center justify-center gap-2">
-                            <a href={`tel:${lead.phone}`} className="p-1 rounded-lg hover:bg-slate-100 text-emerald-600" title="Call">
+                            <a
+                              href={buildTelHref(lead.phone)}
+                              {...getCallAnchorTouchProps()}
+                              onClick={(e) => handleCallLinkClick(e, lead.phone)}
+                              className="crm-call-action p-1.5 rounded-lg hover:bg-slate-100 text-emerald-600 inline-flex items-center justify-center"
+                              title="Call"
+                            >
                               <PhoneCall className="w-3.5 h-3.5" />
                             </a>
                             <button

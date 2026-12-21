@@ -800,11 +800,38 @@ button, a, input, select, textarea, [role="button"] {
   padding-top: max(env(safe-area-inset-top, 0px), 8px);
 }
 
-/* 4. Touch Micro-Press Haptic Visual Feedback */
-@media (hover: none) and (pointer: coarse) {
+/* 4. Touch Micro-Press Haptic Visual Feedback & Reliable Single-Tap Calling on Android */
+.crm-call-action {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  position: relative;
+  z-index: 2;
+}
+
+.crm-call-action * {
+  pointer-events: none;
+}
+
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
   .touch-press:active {
     transform: scale(0.96);
     transition: transform 0.08s ease-out;
+  }
+
+  /* Ensure single-finger taps on Call buttons never stall on Android due to hover/scale transforms or small touch targets */
+  .crm-call-action {
+    min-height: 36px;
+    min-width: 36px;
+    transform: none !important;
+    transition-property: background-color, border-color, color, opacity !important;
+  }
+
+  /* Prevent parent cards using active:scale from shifting geometry under a single-finger Call tap */
+  *:has(> .crm-call-action:active),
+  *:has(.crm-call-action:active) {
+    transform: none !important;
   }
 }
 
@@ -812,6 +839,13 @@ button, a, input, select, textarea, [role="button"] {
 .deferred-render-card {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 180px;
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  .deferred-render-card {
+    content-visibility: visible;
+    contain-intrinsic-size: auto;
+  }
 }
 
 /* 6. Mobile Card List & Viewport Optimizations */

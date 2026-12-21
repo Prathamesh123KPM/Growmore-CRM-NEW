@@ -10,6 +10,7 @@ import { useLiveStaff } from '../../data';
 import { isAdminStaff } from '../../leadRouting';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { openWhatsAppSelection } from '../../utils/whatsappUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { computeReengagedConflicts, ReengagedConflictItem, ReengagedRecordItem } from '../../utils/reengagedUtils';
 import { formatDate, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 
@@ -725,8 +726,10 @@ export function ReengagedLeadsSection({
 
                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                   <a
-                    href={`tel:${selectedLeadForHistory.record.phone}`}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
+                    href={buildTelHref(selectedLeadForHistory.record.phone)}
+                    {...getCallAnchorTouchProps()}
+                    onClick={(e) => handleCallLinkClick(e, selectedLeadForHistory.record.phone)}
+                    className="crm-call-action px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
                   >
                     <Phone className="w-3 h-3" />
                     <span>Call</span>

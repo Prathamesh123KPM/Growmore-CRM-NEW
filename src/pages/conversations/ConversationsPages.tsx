@@ -10,6 +10,7 @@ import { isBookedLead, isActualBranchHead, isLeadAssignedToUser } from '../../le
 import { isDateExceeded, parseDateSafe } from '../../utils/dateUtils';
 import { buildWhatsAppUrl, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../../utils/phonePrivacy';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { getRealCrmLeads } from '../leads/LeadsPages';
 import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState, completePriorPendingFollowUps } from '../../services/crmMetricsService';
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
@@ -338,18 +339,20 @@ export function CallsPage({ currentUser, leads }: { currentUser?: Staff; leads?:
                         <div className="text-[10px] text-slate-400">{call.time || '11:00 AM'}</div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (handleProtectedCallClick(e, isMasked)) return;
-                            window.open(`tel:${call.leadPhone}`, '_self');
-                          }}
-                          className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs inline-flex items-center gap-1 cursor-pointer transition-all shadow-3xs"
-                          title="Dial client phone number"
+                        <a
+                          href={buildTelHref(call.leadPhone, isMasked)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, call.leadPhone, isMasked)}
+                          className={`crm-call-action px-2.5 py-1.5 border rounded-xl font-bold text-xs inline-flex items-center gap-1 cursor-pointer transition-colors shadow-3xs ${
+                            isMasked
+                              ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
+                              : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
+                          }`}
+                          title={isMasked ? '🔒 Phone number masked by Admin. Calling restricted.' : 'Dial client phone number'}
                         >
-                          <Phone className="w-3 h-3" />
+                          {isMasked ? <Lock className="w-3 h-3" /> : <Phone className="w-3 h-3" />}
                           <span>Call</span>
-                        </button>
+                        </a>
                       </td>
                     </tr>
                   );
@@ -3868,12 +3871,10 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                               return (
                                 <>
                                   <a
-                                    href={isMasked ? 'javascript:void(0);' : `tel:${row.phone}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleProtectedCallClick(e, isMasked);
-                                    }}
-                                    className={`p-0.5 rounded transition-all shadow-2xs inline-flex items-center justify-center shrink-0 ${isMasked ? 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60' : 'bg-blue-500 hover:bg-blue-600 text-white hover:scale-110 active:scale-95'
+                                    href={buildTelHref(row.phone, isMasked)}
+                                    {...getCallAnchorTouchProps()}
+                                    onClick={(e) => handleCallLinkClick(e, row.phone, isMasked)}
+                                    className={`crm-call-action p-1 rounded transition-colors shadow-2xs inline-flex items-center justify-center shrink-0 ${isMasked ? 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60' : 'bg-blue-500 hover:bg-blue-600 text-white md:hover:scale-110 active:scale-95'
                                       }`}
                                     title={isMasked ? '🔒 Phone number masked by Admin. Calling restricted.' : `Call ${row.leadName} (${row.phone})`}
                                   >

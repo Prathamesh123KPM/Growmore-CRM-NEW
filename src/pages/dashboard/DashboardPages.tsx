@@ -14,6 +14,7 @@ import { Badge } from '../../components/shared/Badge';
 import { RAW_STAFF_LIST, createInitialsAvatar, useLiveStaff } from '../../data';
 import { getStoredMasterProjects, getUserScopedProjects, getActiveCRMStaff } from '../../projectsData';
 import { isLeadWhatsAppContacted, openWhatsAppSelection } from '../../utils/whatsappUtils';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
 import { getCombinedSiteVisits } from '../../services/siteVisitsService';
@@ -2145,9 +2146,10 @@ export function DashboardPage({
                                 {item.phone && (
                                   <>
                                     <a
-                                      href={`tel:${item.phone}`}
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="p-1.5 sm:p-2 rounded-xl bg-white hover:bg-blue-600 hover:text-white border border-slate-200 text-slate-600 shadow-2xs transition-colors"
+                                      href={buildTelHref(item.phone)}
+                                      {...getCallAnchorTouchProps()}
+                                      onClick={(e) => handleCallLinkClick(e, item.phone)}
+                                      className="crm-call-action p-2 rounded-xl bg-white hover:bg-blue-600 hover:text-white border border-slate-200 text-slate-600 shadow-2xs transition-colors flex items-center justify-center"
                                       title={`Call ${item.phone}`}
                                     >
                                       <Phone className="w-3.5 h-3.5" />
@@ -2450,12 +2452,13 @@ export function DashboardPage({
                                   {card.phone && (
                                     <>
                                       <a
-                                        href={`tel:${card.phone}`}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center hover:bg-blue-600 hover:text-white transition-colors"
+                                        href={buildTelHref(card.phone)}
+                                        {...getCallAnchorTouchProps()}
+                                        onClick={(e) => handleCallLinkClick(e, card.phone)}
+                                        className="crm-call-action w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center hover:bg-blue-600 hover:text-white text-slate-600 transition-colors"
                                         title={`Call ${card.phone}`}
                                       >
-                                        <Phone className="w-3 h-3 text-slate-600 hover:text-white" />
+                                        <Phone className="w-3.5 h-3.5" />
                                       </a>
                                       <button
                                         type="button"
@@ -2614,9 +2617,27 @@ export function DashboardPage({
                             )}
                           </div>
                         </div>
-                        <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 group-hover:bg-[#00AFD1] transition-colors">
-                          <Phone className="w-3.5 h-3.5 text-slate-600 group-hover:text-white transition-colors" />
-                        </div>
+                        {(() => {
+                          const cardPhone = (card as any).phone || card.leadObj?.phone;
+                          if (cardPhone) {
+                            return (
+                              <a
+                                href={buildTelHref(cardPhone)}
+                                {...getCallAnchorTouchProps()}
+                                onClick={(e) => handleCallLinkClick(e, cardPhone)}
+                                className="crm-call-action w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 hover:bg-[#00AFD1] hover:text-white text-slate-600 transition-colors"
+                                title={`Call ${cardPhone}`}
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                              </a>
+                            );
+                          }
+                          return (
+                            <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 group-hover:bg-[#00AFD1] transition-colors">
+                              <Phone className="w-3.5 h-3.5 text-slate-600 group-hover:text-white transition-colors" />
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div className="pt-2 flex items-center justify-between text-[10.5px] border-t border-slate-100">
@@ -4068,16 +4089,15 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                       <p className="text-xs font-black font-mono text-[#6b52d1]" title={getLeadAdminTooltip(card.leadObj || card)}>({card.id}) {card.name}</p>
                       <p className="text-[11px] font-bold text-slate-600 mt-0.5">{card.stage}</p>
                     </div>
-                    <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        alert(`Initiating Cloud Telephony call to ${card.name} (${card.phone})`);
-                      }}
-                      className="w-8 h-8 rounded-full bg-indigo-50 hover:bg-[#6b52d1] hover:text-white text-indigo-600 flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-2xs"
+                    <a
+                      href={buildTelHref(card.phone)}
+                      {...getCallAnchorTouchProps()}
+                      onClick={(e) => handleCallLinkClick(e, card.phone)}
+                      className="crm-call-action w-8 h-8 rounded-full bg-indigo-50 hover:bg-[#6b52d1] hover:text-white text-indigo-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer shadow-2xs"
                       title={`Call ${card.phone}`}
                     >
                       <Phone className="w-3.5 h-3.5" />
-                    </div>
+                    </a>
                   </div>
 
                   <div className="pt-2 flex items-center justify-between text-[10.5px] border-t border-slate-100">

@@ -53,6 +53,7 @@ import { isOverdueFollowup, getSharedCrmMetrics, getSiteVisitsMetric, getBooking
 import { getStoredBranchTargets, subscribeToBranchTargets } from '../services/targetService';
 import { isLeadYesterdayOnwards } from '../utils/dateUtils';
 import { UnassignedLeadsAlertBanner } from './UnassignedLeadsAlertBanner';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 
 interface DashboardViewProps {
   leads: Lead[];
@@ -1141,16 +1142,15 @@ export default function DashboardView({
                                   (#30{400 + idx}) {fup.leadName}
                                 </h4>
                               </div>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  alert(`Initiating phone call to ${fup.leadName} at ${fup.leadPhone}`);
-                                }}
-                                className="flex items-center gap-1 text-[10px] font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 px-2 py-1 rounded-lg shrink-0 cursor-pointer shadow-3xs"
+                              <a
+                                href={buildTelHref(fup.leadPhone)}
+                                {...getCallAnchorTouchProps()}
+                                onClick={(e) => handleCallLinkClick(e, fup.leadPhone)}
+                                className="crm-call-action flex items-center gap-1 text-[10px] font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 px-2 py-1 rounded-lg shrink-0 cursor-pointer shadow-3xs"
                               >
                                 <Clock className="w-3 h-3 text-slate-500" />
                                 <span>Call</span>
-                              </button>
+                              </a>
                             </div>
 
                             <div className="flex items-center justify-between text-[10px] text-slate-500 font-bold uppercase tracking-wider">
@@ -1869,12 +1869,14 @@ export default function DashboardView({
                       </div>
                     </div>
 
-                    <button 
-                      onClick={() => alert(`Initiating ${fup.branch} follow-up call with ${fup.leadName}`)}
-                      className="px-3 py-1.5 text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-all shrink-0 cursor-pointer shadow-xs"
+                    <a
+                      href={buildTelHref(fup.leadPhone)}
+                      {...getCallAnchorTouchProps()}
+                      onClick={(e) => handleCallLinkClick(e, fup.leadPhone)}
+                      className="crm-call-action px-3 py-1.5 text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-colors shrink-0 cursor-pointer shadow-xs flex items-center justify-center"
                     >
                       Call
-                    </button>
+                    </a>
                   </div>
                 );
               })

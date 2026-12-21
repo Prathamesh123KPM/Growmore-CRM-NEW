@@ -73,6 +73,7 @@ import { META_CAMPAIGNS_METRICS, ACCESSIBLE_AD_ACCOUNTS } from '../metaAnalytics
 import { MASTER_PROJECTS_LIST, getStoredMasterProjects, getUserScopedProjects, getEmployeeLocation, getProjectLocation, TOP_PERFORMING_PROJECTS } from '../projectsData';
 import { exportDataToCSV, canExportLeads } from '../utils/exportUtils';
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../utils/phonePrivacy';
+import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { validateAndNormalizeIndianPhone } from '../utils/phoneValidation';
 import { getLeadProgressScore, LeadProgressCircle } from '../utils/progressUtils';
 import { buildWhatsAppUrl, markLeadWhatsAppConnected, isLeadWhatsAppContacted, openWhatsAppSelection } from '../utils/whatsappUtils';
@@ -6831,15 +6832,10 @@ export default function LeadsView({
                           {activeDetailLead.phone && (
                             <div className="flex items-center flex-wrap gap-1.5 mt-2">
                               <a
-                                href={isDrawerMasked ? 'javascript:void(0);' : `tel:${activeDetailLead.phone}`}
-                                onClick={(e) => {
-                                  if (isDrawerMasked) {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleProtectedCallClick(e, true);
-                                  }
-                                }}
-                                className={`px-2 py-1 font-bold text-[10px] rounded-lg transition-all shadow-2xs flex items-center gap-1 shrink-0 ${
+                                href={buildTelHref(activeDetailLead.phone, isDrawerMasked)}
+                                {...getCallAnchorTouchProps()}
+                                onClick={(e) => handleCallLinkClick(e, activeDetailLead.phone, isDrawerMasked)}
+                                className={`crm-call-action px-2.5 py-1.5 font-bold text-[10px] rounded-lg transition-colors shadow-2xs flex items-center gap-1 shrink-0 ${
                                   isDrawerMasked
                                     ? 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
                                     : 'bg-blue-600 hover:bg-blue-700 text-white active:scale-95 cursor-pointer'
@@ -7025,8 +7021,10 @@ export default function LeadsView({
                       </div>
                       <div className="flex items-center gap-1.5">
                         <a
-                          href={`tel:${activeDetailLead.alternatePhone}`}
-                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] rounded-lg transition-all shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer shrink-0"
+                          href={buildTelHref(activeDetailLead.alternatePhone)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, activeDetailLead.alternatePhone)}
+                          className="crm-call-action px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] rounded-lg transition-colors shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer shrink-0"
                           title={`Call alternate number ${activeDetailLead.alternatePhone}`}
                         >
                           <Phone className="w-3 h-3" />
@@ -10669,13 +10667,11 @@ export default function LeadsView({
                                     {lead.phone && (
                                       <div className="inline-flex items-center gap-1 shrink-0">
                                         <a
-                                          href={isMasked ? 'javascript:void(0);' : `tel:${lead.phone}`}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleProtectedCallClick(e, isMasked);
-                                          }}
-                                          className={`p-1 rounded-md transition-all shadow-2xs inline-flex items-center justify-center shrink-0 ${
-                                            isMasked ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed opacity-60' : 'bg-blue-500 hover:bg-blue-600 text-white hover:scale-110 active:scale-95'
+                                          href={buildTelHref(lead.phone, isMasked)}
+                                          {...getCallAnchorTouchProps()}
+                                          onClick={(e) => handleCallLinkClick(e, lead.phone, isMasked)}
+                                          className={`crm-call-action p-1 rounded-md transition-colors shadow-2xs inline-flex items-center justify-center shrink-0 ${
+                                            isMasked ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed opacity-60' : 'bg-blue-500 hover:bg-blue-600 text-white md:hover:scale-110 active:scale-95'
                                           }`}
                                           title={isMasked ? '🔒 Phone number masked by Admin. Calling restricted.' : `Call ${lead.name} (${lead.phone})`}
                                         >
@@ -11171,14 +11167,24 @@ export default function LeadsView({
                     </div>
 
                     {/* Bottom Row: Quick Action Buttons (Call, WhatsApp, Assign) */}
-                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800" onClick={e => e.stopPropagation()}>
+                    <div
+                      className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+                      onClick={e => e.stopPropagation()}
+                      onTouchStart={e => e.stopPropagation()}
+                      onPointerDown={e => e.stopPropagation()}
+                    >
                       {lead.phone && (
                         <a
-                          href={`tel:${lead.phone}`}
-                          onClick={(e) => handleProtectedCallClick(e, isMasked)}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
+                          href={buildTelHref(lead.phone, isMasked)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, lead.phone, isMasked)}
+                          className={`crm-call-action flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition-colors shadow-2xs ${
+                            isMasked
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed opacity-60'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          }`}
                         >
-                          <Phone className="w-3.5 h-3.5" /> Call
+                          {isMasked ? <Lock className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />} Call
                         </a>
                       )}
                       {lead.phone && (
@@ -12080,15 +12086,10 @@ export default function LeadsView({
                     return (
                       <div className="pt-2 flex items-center gap-2">
                         <a
-                          href={isModalMasked ? 'javascript:void(0);' : `tel:${selectedLead.phone}`}
-                          onClick={(e) => {
-                            if (isModalMasked) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              handleProtectedCallClick(e, true);
-                            }
-                          }}
-                          className={`flex-1 py-3 font-bold rounded-xl flex items-center justify-center gap-2 border text-xs shadow-xs transition-all ${
+                          href={buildTelHref(selectedLead.phone, isModalMasked)}
+                          {...getCallAnchorTouchProps()}
+                          onClick={(e) => handleCallLinkClick(e, selectedLead.phone, isModalMasked)}
+                          className={`crm-call-action flex-1 py-3 font-bold rounded-xl flex items-center justify-center gap-2 border text-xs shadow-xs transition-colors ${
                             isModalMasked
                               ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed opacity-60'
                               : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-800 cursor-pointer active:scale-95'
