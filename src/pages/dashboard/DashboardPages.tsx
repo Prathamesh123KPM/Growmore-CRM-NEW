@@ -4331,6 +4331,9 @@ export function AccountsDashboardPage({
   const [branchFilter, setBranchFilter] = useState('All');
   const [employeeFilter, setEmployeeFilter] = useState('All');
   const [brokerageFilter, setBrokerageFilter] = useState<'All' | 'Yes' | 'No'>('All');
+  const [dateFilterOption, setDateFilterOption] = useState<string>('All');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'All' | 'Active' | 'Cancelled'>('All');
   const [selectedBookingDetails, setSelectedBookingDetails] = useState<Lead | null>(null);
   const [invoiceNumberInput, setInvoiceNumberInput] = useState('');
@@ -4350,23 +4353,61 @@ export function AccountsDashboardPage({
     return (leads || []).filter(isTrackedBookingRecord);
   }, [leads]);
 
+  const employeeFilterOptions = useMemo(() => {
+    const dateAndBranchFiltered = filterAccountantBookingRecords(bookedUnits, liveStaff, {
+      bookingStatus: 'All',
+      branch: branchFilter,
+      dateFilterOption,
+      customStartDate,
+      customEndDate,
+      projectName: projectFilter,
+    });
+    return buildAccountantEmployeeOptions(dateAndBranchFiltered, liveStaff, branchFilter);
+  }, [bookedUnits, liveStaff, branchFilter, dateFilterOption, customStartDate, customEndDate, projectFilter]);
+
+  // All bookings matching active Date, Employee, Branch, Project, Brokerage & Search filters (before status tab split)
+  const scopedUnitsBeforeStatusTab = useMemo(() => {
+    return filterAccountantBookingRecords(bookedUnits, liveStaff, {
+      bookingStatus: 'All',
+      branch: branchFilter,
+      employee: employeeFilter,
+      brokerageReceived: brokerageFilter,
+      dateFilterOption,
+      customStartDate,
+      customEndDate,
+      query: searchQuery,
+      invoiceNumber: invoiceNumberFilter,
+      invoiceDate: invoiceDateFilter,
+      projectName: projectFilter
+    });
+  }, [bookedUnits, liveStaff, branchFilter, employeeFilter, brokerageFilter, dateFilterOption, customStartDate, customEndDate, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
+
   const activeBookedUnits = useMemo(
-    () => bookedUnits.filter(u => !isCancelledBookingRecord(u)),
-    [bookedUnits]
+    () => scopedUnitsBeforeStatusTab.filter(u => !isCancelledBookingRecord(u)),
+    [scopedUnitsBeforeStatusTab]
   );
 
   const cancelledBookedUnits = useMemo(
-    () => bookedUnits.filter(isCancelledBookingRecord),
-    [bookedUnits]
+    () => scopedUnitsBeforeStatusTab.filter(isCancelledBookingRecord),
+    [scopedUnitsBeforeStatusTab]
   );
 
-  // Financial Statistics Computation based on live active staff bookings (cancelled excluded from revenue totals)
+  const filteredBookedUnits = useMemo(() => {
+    if (bookingStatusFilter === 'Active') return activeBookedUnits;
+    if (bookingStatusFilter === 'Cancelled') return cancelledBookedUnits;
+    return scopedUnitsBeforeStatusTab;
+  }, [scopedUnitsBeforeStatusTab, activeBookedUnits, cancelledBookedUnits, bookingStatusFilter]);
+
+  // Financial Statistics Computation dynamically updated by selected Employee, Date, Branch & Ledger filters
   const stats = useMemo(() => {
     let totalRevenue = 0;
     let totalCollected = 0;
     let pendingApprovalsCount = 0;
 
-    activeBookedUnits.forEach(unit => {
+    const displayedActive = filteredBookedUnits.filter(u => !isCancelledBookingRecord(u));
+    const displayedCancelled = filteredBookedUnits.filter(isCancelledBookingRecord);
+
+    displayedActive.forEach(unit => {
       const valNum = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000);
       const val = valNum > 0 ? valNum : 4500000;
       totalRevenue += val;
@@ -4385,13 +4426,13 @@ export function AccountsDashboardPage({
       totalRevenue,
       totalCollected,
       pendingBalance,
-      bookedUnitsCount: activeBookedUnits.length,
-      cancelledUnitsCount: cancelledBookedUnits.length,
+      bookedUnitsCount: displayedActive.length,
+      cancelledUnitsCount: displayedCancelled.length,
       pendingApprovalsCount
     };
-  }, [activeBookedUnits, cancelledBookedUnits]);
+  }, [filteredBookedUnits]);
 
-  // Dynamic Branch Sales & Money Performance computed from live active staff work
+  // Dynamic Branch Sales & Money Performance dynamically updated by selected Employee & Date filters
   const branchPerformance = useMemo(() => {
     const branches = [
       { branch: 'Palghar HO', target: 50000000, key: 'palghar' },
@@ -4400,16 +4441,16 @@ export function AccountsDashboardPage({
       { branch: 'Saphale', target: 45000000, key: 'saphale' },
     ];
 
+    const displayedActive = filteredBookedUnits.filter(u => !isCancelledBookingRecord(u));
+
     return branches.map(b => {
-      let bRevenue = 0;
       let bCollected = 0;
 
-      activeBookedUnits.forEach(unit => {
-        const proj = (unit.projectInterested || unit.city || unit.branch || '').toLowerCase();
+      displayedActive.forEach(unit => {
+        const proj = (unit.projectInterested || unit.city || unit.branch || resolveAccountantBookingBranch(unit, liveStaff) || '').toLowerCase();
         if (proj.includes(b.key)) {
           const val = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000) || 4500000;
           const token = parseInt(String(unit.bookingTokenAmount || '100000').replace(/[^0-9]/g, ''), 10) || 100000;
-          bRevenue += val;
           bCollected += token + Math.round(val * 0.4);
         }
       });
@@ -4422,7 +4463,7 @@ export function AccountsDashboardPage({
         pct
       };
     });
-  }, [activeBookedUnits]);
+  }, [filteredBookedUnits, liveStaff]);
 
   const projectFilterOptions = useMemo(() => {
     const names = new Set<string>(getStoredMasterProjects());
@@ -4432,23 +4473,6 @@ export function AccountsDashboardPage({
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [bookedUnits]);
-
-  const employeeFilterOptions = useMemo(() => {
-    return buildAccountantEmployeeOptions(bookedUnits, liveStaff, branchFilter);
-  }, [bookedUnits, liveStaff, branchFilter]);
-
-  const filteredBookedUnits = useMemo(() => {
-    return filterAccountantBookingRecords(bookedUnits, liveStaff, {
-      bookingStatus: bookingStatusFilter,
-      branch: branchFilter,
-      employee: employeeFilter,
-      brokerageReceived: brokerageFilter,
-      query: searchQuery,
-      invoiceNumber: invoiceNumberFilter,
-      invoiceDate: invoiceDateFilter,
-      projectName: projectFilter
-    });
-  }, [bookedUnits, liveStaff, bookingStatusFilter, branchFilter, employeeFilter, brokerageFilter, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
 
   const reportSummary = useMemo(() => {
     return computeAccountantBookingReportSummary(filteredBookedUnits, liveStaff);
@@ -4474,13 +4498,27 @@ export function AccountsDashboardPage({
       joiningDate: '',
     };
     const resolvedTarget = resolveEmployeeTarget(syntheticStaff, employeeTargetsMap);
+    // Scope selected employee's completed bookings & figures by the active Date, Branch, Project, Invoice, and Brokerage filters
+    const dateScopedEmployeePool = filterAccountantBookingRecords(bookedUnits, liveStaff, {
+      bookingStatus: 'All',
+      branch: branchFilter,
+      employee: employeeFilter,
+      brokerageReceived: brokerageFilter,
+      dateFilterOption,
+      customStartDate,
+      customEndDate,
+      query: searchQuery,
+      invoiceNumber: invoiceNumberFilter,
+      invoiceDate: invoiceDateFilter,
+      projectName: projectFilter
+    });
     return computeSelectedEmployeeAccountantOverview({
-      bookings: bookedUnits,
+      bookings: dateScopedEmployeePool,
       employeeSelection: employeeFilter,
       staffList: liveStaff,
       targetConfig: resolvedTarget,
     });
-  }, [employeeFilter, bookedUnits, liveStaff, employeeTargetsMap]);
+  }, [employeeFilter, bookedUnits, liveStaff, employeeTargetsMap, branchFilter, brokerageFilter, dateFilterOption, customStartDate, customEndDate, searchQuery, invoiceNumberFilter, invoiceDateFilter, projectFilter]);
 
   const handleExportAccountantBookingReportCSV = () => {
     const headers = [
@@ -4544,6 +4582,7 @@ export function AccountsDashboardPage({
     branchFilter !== 'All' ||
     employeeFilter !== 'All' ||
     brokerageFilter !== 'All' ||
+    dateFilterOption !== 'All' ||
     bookingStatusFilter !== 'All'
   );
 
@@ -4819,7 +4858,7 @@ export function AccountsDashboardPage({
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center bg-white border border-slate-200 rounded-xl p-0.5 text-[11px] font-bold">
               {([
-                { id: 'All', label: `All (${bookedUnits.length})` },
+                { id: 'All', label: `All (${scopedUnitsBeforeStatusTab.length})` },
                 { id: 'Active', label: `Active (${activeBookedUnits.length})` },
                 { id: 'Cancelled', label: `Cancelled (${cancelledBookedUnits.length})` },
               ] as const).map(tab => (
@@ -4938,6 +4977,43 @@ export function AccountsDashboardPage({
               <option value="No">Brokerage Received: No</option>
             </select>
 
+            <select
+              value={dateFilterOption}
+              onChange={(e) => setDateFilterOption(e.target.value)}
+              aria-label="Filter Accountant Bookings by Date"
+              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
+            >
+              <option value="All">All Dates</option>
+              <option value="Today">Today</option>
+              <option value="Yesterday">Yesterday</option>
+              <option value="Last 7 days">Last 7 Days</option>
+              <option value="Last 30 days">Last 30 Days</option>
+              <option value="This month">This Month</option>
+              <option value="Last month">Last Month</option>
+              <option value="Yearly">This Year</option>
+              <option value="Custom date range">Custom Date Range</option>
+            </select>
+
+            {dateFilterOption === 'Custom date range' && (
+              <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2 py-1">
+                <input
+                  type="date"
+                  aria-label="Accountant Start Date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+                />
+                <span className="text-[10px] text-slate-400 font-bold">to</span>
+                <input
+                  type="date"
+                  aria-label="Accountant End Date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+                />
+              </div>
+            )}
+
             {hasInvoiceOrLedgerFilters && (
               <button
                 type="button"
@@ -4949,6 +5025,9 @@ export function AccountsDashboardPage({
                   setBranchFilter('All');
                   setEmployeeFilter('All');
                   setBrokerageFilter('All');
+                  setDateFilterOption('All');
+                  setCustomStartDate('');
+                  setCustomEndDate('');
                   setBookingStatusFilter('All');
                 }}
                 className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"

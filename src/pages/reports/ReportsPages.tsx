@@ -8508,10 +8508,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   }, [filteredAnalysisEntries]);
 
   const allInvoiceBookings = React.useMemo(() => {
-    return (realLeads || []).filter(
-      l => isTrackedBookingRecord(l) && (Boolean(l.invoiceNumber) || Boolean(l.invoiceDate))
-    );
-  }, [realLeads]);
+    return filteredAnalysisEntries
+      .map(entry => entry.lead)
+      .filter(l => isTrackedBookingRecord(l) && (Boolean(l.invoiceNumber) || Boolean(l.invoiceDate)));
+  }, [filteredAnalysisEntries]);
 
   const invoiceProjectOptions = React.useMemo(() => {
     const set = new Set<string>(getStoredMasterProjects());

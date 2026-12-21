@@ -454,3 +454,107 @@ test('computeSelectedEmployeeAccountantOverview computes completed bookings, cou
   assert.equal(overview.brokerageYesCount, 1);
   assert.equal(overview.brokerageNoCount, 1);
 });
+
+test('Employee + Date filters automatically recalculate all Accountant figures, counts, revenue, agreement value, and target achievement', () => {
+  const fixedNow = new Date('2026-12-21T10:00:00+05:30');
+  const staffList: any[] = [
+    { id: 'emp_pooja', name: 'Pooja Pandey', role: 'Sales Executive', location: 'Boisar', status: 'Active' },
+    { id: 'emp_arvind', name: 'Arvind Sharma', role: 'Sales Executive', location: 'Virar', status: 'Active' },
+  ];
+
+  const decToday = '2026-12-21T06:00:00.000Z';
+  const novPast = '2026-11-15T06:00:00.000Z';
+
+  const bookings: any[] = [
+    {
+      id: 'df_1',
+      name: 'Today Deal Pooja',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      bookingSubmittedAt: decToday,
+      bookingAgreementValue: '5000000',
+      bookingRevenue: 100000,
+      bookingTokenAmount: '100000',
+      brokerageReceived: 'Yes',
+    },
+    {
+      id: 'df_2',
+      name: 'Nov Deal Pooja',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      bookingSubmittedAt: novPast,
+      bookingAgreementValue: '7000000',
+      bookingRevenue: 140000,
+      bookingTokenAmount: '200000',
+      brokerageReceived: 'No',
+    },
+    {
+      id: 'df_3',
+      name: 'Today Deal Arvind',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Arvind Sharma',
+      assignedStaffId: 'emp_arvind',
+      bookingSubmittedAt: decToday,
+      bookingAgreementValue: '4000000',
+      bookingRevenue: 80000,
+      bookingTokenAmount: '100000',
+      brokerageReceived: 'Yes',
+    },
+  ];
+
+  // Date filter helper checks IST day/month/custom range accurately
+  assert.equal(utils.matchesAccountantDateFilter(bookings[0], 'Today', undefined, undefined, fixedNow), true);
+  assert.equal(utils.matchesAccountantDateFilter(bookings[1], 'Today', undefined, undefined, fixedNow), false);
+  assert.equal(utils.matchesAccountantDateFilter(bookings[1], 'Last month', undefined, undefined, fixedNow), true);
+  assert.equal(utils.matchesAccountantDateFilter(bookings[0], 'Custom date range', '2026-12-20', '2026-12-21', fixedNow), true);
+  assert.equal(utils.matchesAccountantDateFilter(bookings[1], 'Custom date range', '2026-12-20', '2026-12-21', fixedNow), false);
+
+  // Filter by Employee = Pooja Pandey AND Custom Date Range = December 2026 only
+  const filteredPoojaDec = utils.filterAccountantBookingRecords(bookings, staffList, {
+    employee: 'Pooja Pandey',
+    dateFilterOption: 'Custom date range',
+    customStartDate: '2026-12-01',
+    customEndDate: '2026-12-31',
+  });
+  assert.deepEqual(filteredPoojaDec.map((b: any) => b.id), ['df_1']);
+
+  const summaryDec = utils.computeAccountantBookingReportSummary(filteredPoojaDec, staffList);
+  assert.equal(summaryDec.totalRecords, 1);
+  assert.equal(summaryDec.totalAgreementValue, 5000000);
+  assert.equal(summaryDec.brokerageYesCount, 1);
+  assert.equal(summaryDec.brokerageNoCount, 0);
+
+  const overviewDec = utils.computeSelectedEmployeeAccountantOverview({
+    bookings: filteredPoojaDec,
+    employeeSelection: 'Pooja Pandey',
+    staffList,
+    targetConfig: { salesTarget: 10000000, bookingUnitsTarget: 2 },
+  });
+  assert.ok(overviewDec);
+  assert.equal(overviewDec.totalBookingCount, 1);
+  assert.equal(overviewDec.totalRevenue, 100000);
+  assert.equal(overviewDec.totalAgreementValue, 5000000);
+  assert.equal(overviewDec.achievementPercentage, 50); // 50L / 1Cr = 50%
+
+  // When Date Range widens to include Nov + Dec (All dates), Pooja's figures automatically update
+  const filteredPoojaAll = utils.filterAccountantBookingRecords(bookings, staffList, {
+    employee: 'Pooja Pandey',
+    dateFilterOption: 'All',
+  });
+  const overviewAll = utils.computeSelectedEmployeeAccountantOverview({
+    bookings: filteredPoojaAll,
+    employeeSelection: 'Pooja Pandey',
+    staffList,
+    targetConfig: { salesTarget: 10000000, bookingUnitsTarget: 2 },
+  });
+  assert.ok(overviewAll);
+  assert.equal(overviewAll.totalBookingCount, 2);
+  assert.equal(overviewAll.totalRevenue, 240000); // 100k + 140k
+  assert.equal(overviewAll.totalAgreementValue, 12000000); // 50L + 70L = 1.2 Cr
+  assert.equal(overviewAll.achievementPercentage, 120); // 1.2Cr / 1Cr = 120%
+});

@@ -268,10 +268,114 @@ export interface AccountantBookingFilterOptions {
   branch?: string;
   employee?: string;
   brokerageReceived?: 'All' | 'Yes' | 'No';
+  dateFilterOption?: string;
+  customStartDate?: string;
+  customEndDate?: string;
   query?: string;
   invoiceNumber?: string;
   invoiceDate?: string;
   projectName?: string;
+}
+
+function toIstYMD(dateInput?: Date | string | null): string | null {
+  if (!dateInput) return null;
+  if (typeof dateInput === 'string') {
+    const trimmed = dateInput.trim();
+    if (!trimmed) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  }
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) {
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateInput.trim())) {
+      return dateInput.trim().slice(0, 10);
+    }
+    return null;
+  }
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    return fmt.format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+export function resolveAccountantRecordYMD(lead: Partial<Lead>): string | null {
+  const candidates = [
+    (lead as any).bookingSubmittedAt,
+    lead.bookingApprovalRequestedAt,
+    lead.bookedAt,
+    (lead as any).bookingDate,
+    lead.createdDate,
+    lead.createdAt,
+  ];
+  for (const cand of candidates) {
+    const ymd = toIstYMD(cand);
+    if (ymd) return ymd;
+  }
+  return null;
+}
+
+export function matchesAccountantDateFilter(
+  lead: Partial<Lead>,
+  dateFilterOption: string = 'All',
+  customStartDate?: string,
+  customEndDate?: string,
+  now: Date = new Date()
+): boolean {
+  if (!dateFilterOption || dateFilterOption === 'All' || dateFilterOption === 'All Dates') {
+    return true;
+  }
+  const recordYMD = resolveAccountantRecordYMD(lead);
+  if (!recordYMD) return false;
+  const todayYMD = toIstYMD(now) || new Date().toISOString().slice(0, 10);
+
+  if (dateFilterOption === 'Today') return recordYMD === todayYMD;
+  if (dateFilterOption === 'Yesterday') {
+    const yestYMD = toIstYMD(new Date(now.getTime() - 86400000));
+    return recordYMD === yestYMD;
+  }
+  if (dateFilterOption === 'Last 7 days') {
+    const pastYMD = toIstYMD(new Date(now.getTime() - 6 * 86400000)) || todayYMD;
+    return recordYMD >= pastYMD && recordYMD <= todayYMD;
+  }
+  if (dateFilterOption === 'Last 30 days') {
+    const pastYMD = toIstYMD(new Date(now.getTime() - 29 * 86400000)) || todayYMD;
+    return recordYMD >= pastYMD && recordYMD <= todayYMD;
+  }
+  if (dateFilterOption === 'This month') {
+    const [y, m] = todayYMD.split('-');
+    return recordYMD.startsWith(`${y}-${m}`);
+  }
+  if (dateFilterOption === 'Last month') {
+    const curY = parseInt(todayYMD.split('-')[0], 10);
+    const curM = parseInt(todayYMD.split('-')[1], 10);
+    const lastY = curM === 1 ? curY - 1 : curY;
+    const lastM = curM === 1 ? 12 : curM - 1;
+    const prefix = `${lastY}-${String(lastM).padStart(2, '0')}`;
+    return recordYMD.startsWith(prefix);
+  }
+  if (dateFilterOption === 'Yearly') {
+    const [y] = todayYMD.split('-');
+    return recordYMD.startsWith(`${y}-`);
+  }
+  if (dateFilterOption === 'Custom date range' || dateFilterOption === 'Custom Range') {
+    const s = (customStartDate || '').trim();
+    const e = (customEndDate || '').trim();
+    if (s && e) {
+      const minD = s <= e ? s : e;
+      const maxD = s <= e ? e : s;
+      return recordYMD >= minD && recordYMD <= maxD;
+    }
+    if (s) return recordYMD >= s;
+    if (e) return recordYMD <= e;
+    return true;
+  }
+  return true;
 }
 
 export interface AccountantEmployeeBookingBreakdown {
@@ -446,6 +550,13 @@ export function filterAccountantBookingRecords(
 
     if (filters.brokerageReceived && filters.brokerageReceived !== 'All') {
       if (getBrokerageReceivedYesNo(u) !== filters.brokerageReceived) return false;
+    }
+
+    if (
+      filters.dateFilterOption &&
+      !matchesAccountantDateFilter(u, filters.dateFilterOption, filters.customStartDate, filters.customEndDate)
+    ) {
+      return false;
     }
 
     return true;
