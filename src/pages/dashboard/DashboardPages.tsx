@@ -53,6 +53,7 @@ import {
 import { isScheduledForTargetDate, isScheduledForToday, isDateExceeded, parseDateSafe, isDateInFuture, isDateTodayOrFuture, getDaysDifferenceFromToday, formatDateHeading, isLeadTodayOrLast24Hours, isLeadToday, isLeadYesterdayOnwards } from '../../utils/dateUtils';
 export { isScheduledForTargetDate, isScheduledForToday, isDateExceeded, parseDateSafe, isDateInFuture, isDateTodayOrFuture, getDaysDifferenceFromToday, formatDateHeading, isLeadTodayOrLast24Hours, isLeadToday, isLeadYesterdayOnwards };
 import { UnassignedLeadsAlertBanner } from '../../components/UnassignedLeadsAlertBanner';
+import { SelectedEmployeeBookingOverviewCard } from '../../components/shared/SelectedEmployeeBookingOverviewCard';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../../services/pipelineStagesService';
 import {
   isCancelledBookingRecord,
@@ -65,6 +66,7 @@ import {
   buildAccountantEmployeeOptions,
   filterAccountantBookingRecords,
   computeAccountantBookingReportSummary,
+  computeSelectedEmployeeAccountantOverview,
   resolveBookingEmployeeName,
   resolveAccountantBookingBranch,
   getInvoiceProjectName,
@@ -4335,6 +4337,13 @@ export function AccountsDashboardPage({
   const [invoiceDateInput, setInvoiceDateInput] = useState('');
   const [invoiceFormError, setInvoiceFormError] = useState<string | null>(null);
   const [brokerageToast, setBrokerageToast] = useState<string | null>(null);
+  const [employeeTargetsMap, setEmployeeTargetsMap] = useState<Record<string, any>>(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    return subscribeToEmployeeTargets((updatedMap) => {
+      setEmployeeTargetsMap(updatedMap);
+    });
+  }, []);
 
   // Include both active and cancelled bookings for complete financial & audit tracking
   const bookedUnits = useMemo(() => {
@@ -4444,6 +4453,34 @@ export function AccountsDashboardPage({
   const reportSummary = useMemo(() => {
     return computeAccountantBookingReportSummary(filteredBookedUnits, liveStaff);
   }, [filteredBookedUnits, liveStaff]);
+
+  const selectedEmployeeOverview = useMemo(() => {
+    if (!employeeFilter || employeeFilter === 'All') return null;
+    const empLower = employeeFilter.trim().toLowerCase();
+    const matchedStaff = liveStaff.find(
+      s => s.id.toLowerCase() === empLower || s.name.trim().toLowerCase() === empLower
+    );
+    const syntheticStaff: Staff = matchedStaff || {
+      id: employeeFilter,
+      name: employeeFilter,
+      email: '',
+      phone: '',
+      role: 'Sales Executive',
+      designation: 'Sales Executive',
+      department: 'Sales',
+      location: 'Palghar',
+      status: 'Active',
+      avatar: '',
+      joiningDate: '',
+    };
+    const resolvedTarget = resolveEmployeeTarget(syntheticStaff, employeeTargetsMap);
+    return computeSelectedEmployeeAccountantOverview({
+      bookings: bookedUnits,
+      employeeSelection: employeeFilter,
+      staffList: liveStaff,
+      targetConfig: resolvedTarget,
+    });
+  }, [employeeFilter, bookedUnits, liveStaff, employeeTargetsMap]);
 
   const handleExportAccountantBookingReportCSV = () => {
     const headers = [
@@ -4756,6 +4793,14 @@ export function AccountsDashboardPage({
           ))}
         </div>
       </div>
+
+      {selectedEmployeeOverview && (
+        <SelectedEmployeeBookingOverviewCard
+          overview={selectedEmployeeOverview}
+          onClearEmployee={() => setEmployeeFilter('All')}
+          onSelectBooking={(bk) => openBookingModal(bk)}
+        />
+      )}
 
       {/* Customer Money & Booking Ledger Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">

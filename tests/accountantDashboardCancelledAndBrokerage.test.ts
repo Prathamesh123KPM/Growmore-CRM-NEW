@@ -376,3 +376,81 @@ test('Accountant Employee Filter and Booking Report summary compute per-employee
   assert.equal(shubhamSummary?.cancelledBookings, 1);
   assert.equal(shubhamSummary?.agreementValue, 0);
 });
+
+test('computeSelectedEmployeeAccountantOverview computes completed bookings, count, revenue, agreement value, and target achievement %', () => {
+  const staffList: any[] = [
+    { id: 'emp_pooja', name: 'Pooja Pandey', role: 'Sales Executive', designation: 'Senior Executive', location: 'Boisar', status: 'Active' },
+  ];
+  const bookings: any[] = [
+    {
+      id: 'bk_e1',
+      name: 'Customer 1',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      bookingAgreementValue: '4500000',
+      bookingRevenue: 90000,
+      brokerageReceived: 'Yes',
+    },
+    {
+      id: 'bk_e2',
+      name: 'Customer 2',
+      status: 'Booked',
+      bookingApprovalStatus: 'Approved',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      bookingAgreementValue: '5500000',
+      bookingRevenue: 110000,
+      brokerageReceived: 'No',
+    },
+    {
+      id: 'bk_e3_cancelled',
+      name: 'Customer 3 (Cancelled)',
+      status: 'Booking Cancelled',
+      bookingApprovalStatus: 'Cancelled',
+      cancellationReason: 'Loan rejected',
+      assignedTo: 'Pooja Pandey',
+      assignedStaffId: 'emp_pooja',
+      bookingAgreementValue: '8000000',
+      bookingRevenue: 160000,
+      brokerageReceived: 'No',
+    },
+  ];
+
+  // 'All' returns null
+  assert.equal(
+    utils.computeSelectedEmployeeAccountantOverview({
+      bookings,
+      employeeSelection: 'All',
+      staffList,
+    }),
+    null
+  );
+
+  const overview = utils.computeSelectedEmployeeAccountantOverview({
+    bookings,
+    employeeSelection: 'Pooja Pandey',
+    staffList,
+    targetConfig: {
+      salesTarget: 20000000, // ₹2 Cr assigned
+      bookingUnitsTarget: 4,
+    },
+  });
+
+  assert.ok(overview);
+  assert.equal(overview.employeeName, 'Pooja Pandey');
+  assert.equal(overview.branch, 'Boisar');
+  assert.deepEqual(overview.completedBookings.map((b: any) => b.id), ['bk_e1', 'bk_e2']);
+  assert.equal(overview.totalBookingCount, 2);
+  assert.equal(overview.cancelledBookingCount, 1);
+  assert.equal(overview.totalRevenue, 200000); // Cancelled bk_e3 excluded
+  assert.equal(overview.totalAgreementValue, 10000000); // 45L + 55L = 1 Cr
+  assert.equal(overview.targetAssigned, 20000000);
+  assert.equal(overview.targetAchieved, 10000000);
+  assert.equal(overview.achievementPercentage, 50); // 1 Cr / 2 Cr = 50%
+  assert.equal(overview.unitTargetAssigned, 4);
+  assert.equal(overview.unitAchievementPercentage, 50); // 2 / 4 = 50%
+  assert.equal(overview.brokerageYesCount, 1);
+  assert.equal(overview.brokerageNoCount, 1);
+});

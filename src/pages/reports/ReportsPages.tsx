@@ -24,12 +24,14 @@ import {
   CartesianGrid as ReCartesianGrid
 } from 'recharts';
 import { Badge } from '../../components/shared/Badge';
+import { SelectedEmployeeBookingOverviewCard } from '../../components/shared/SelectedEmployeeBookingOverviewCard';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly, formatNumber, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { getBookingTimelineSummary } from '../../utils/bookingDatesUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
 import { getStoredStaffList } from '../../data';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { parseAgreementValue, isAdminStaff, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted } from '../../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
@@ -44,8 +46,10 @@ import {
   isCancelledBookingRecord,
   getBrokerageReceivedYesNo,
   getInvoiceProjectName,
-  filterBookingInvoiceRecords
+  filterBookingInvoiceRecords,
+  computeSelectedEmployeeAccountantOverview
 } from '../../utils/accountantBookingUtils';
+import { resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import {
   filterBookingAnalysisRecords,
   computeBookingAnalysisMetrics,
@@ -8338,6 +8342,13 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const [invoiceDateFilter, setInvoiceDateFilter] = React.useState<string>('');
   const [invoiceProjectFilter, setInvoiceProjectFilter] = React.useState<string>('All');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
+  const [employeeTargetsMap, setEmployeeTargetsMap] = React.useState<Record<string, any>>(() => getStoredEmployeeTargets());
+
+  React.useEffect(() => {
+    return subscribeToEmployeeTargets((updatedMap) => {
+      setEmployeeTargetsMap(updatedMap);
+    });
+  }, []);
 
   React.useEffect(() => {
     if (isBranchRestricted && selectedBranchFilter !== userBranch) {
@@ -8556,6 +8567,35 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       .filter(entry => entry.status === 'Cancelled')
       .map(entry => entry.lead);
   }, [filteredAnalysisEntries]);
+
+  const selectedEmployeePerformanceOverview = React.useMemo(() => {
+    if (!selectedEmployeeFilter || selectedEmployeeFilter === 'All') return null;
+    const allStaffPool = getStoredStaffList();
+    const selLower = selectedEmployeeFilter.trim().toLowerCase();
+    const matchedStaff = allStaffPool.find(
+      s => s.id.toLowerCase() === selLower || s.name.trim().toLowerCase() === selLower
+    );
+    const syntheticStaff: Staff = matchedStaff || {
+      id: selectedEmployeeFilter,
+      name: selectedEmployeeFilter,
+      email: '',
+      phone: '',
+      role: 'Sales Executive',
+      designation: 'Sales Executive',
+      department: 'Sales',
+      location: 'Palghar',
+      status: 'Active',
+      avatar: '',
+      joiningDate: '',
+    };
+    const resolvedTarget = resolveEmployeeTarget(syntheticStaff, employeeTargetsMap);
+    return computeSelectedEmployeeAccountantOverview({
+      bookings: filteredAnalysisEntries.map(e => e.lead),
+      employeeSelection: selectedEmployeeFilter,
+      staffList: allStaffPool,
+      targetConfig: resolvedTarget,
+    });
+  }, [selectedEmployeeFilter, filteredAnalysisEntries, employeeTargetsMap]);
 
   const masterProjectBookingsSummary = React.useMemo(() => {
     return analysisMetrics.projectSummaries.map(item => ({
@@ -8963,6 +9003,13 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           </div>
         </div>
       </div>
+
+      {selectedEmployeePerformanceOverview && (
+        <SelectedEmployeeBookingOverviewCard
+          overview={selectedEmployeePerformanceOverview}
+          onClearEmployee={() => setSelectedEmployeeFilter('All')}
+        />
+      )}
 
       {/* Branch & Filtered Booking Analysis Executive KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">

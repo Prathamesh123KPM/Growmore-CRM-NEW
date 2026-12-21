@@ -1,5 +1,5 @@
 import type { Lead, Staff } from '../types';
-import { formatDate, parseRupees } from './formatUtils';
+import { formatDate, parseRupees, getBookingRevenue } from './formatUtils';
 
 export function isAccountantUser(user?: Staff | null): boolean {
   if (!user) return false;
@@ -539,5 +539,111 @@ export function computeAccountantBookingReportSummary(
     totalAgreementValue,
     totalTokenPaid,
     employeeBreakdown,
+  };
+}
+
+export interface SelectedEmployeeAccountantOverview {
+  employeeName: string;
+  employeeId?: string;
+  branch: string;
+  role?: string;
+  completedBookings: Lead[];
+  cancelledBookings: Lead[];
+  totalBookingCount: number;
+  cancelledBookingCount: number;
+  totalRevenue: number;
+  totalAgreementValue: number;
+  targetAssigned: number;
+  targetAchieved: number;
+  achievementPercentage: number;
+  unitTargetAssigned: number;
+  unitAchievementPercentage: number;
+  brokerageYesCount: number;
+  brokerageNoCount: number;
+}
+
+export function computeSelectedEmployeeAccountantOverview(params: {
+  bookings: Lead[];
+  employeeSelection: string;
+  staffList?: Staff[];
+  targetConfig?: { salesTarget?: number; revenueTarget?: number; bookingUnitsTarget?: number } | null;
+}): SelectedEmployeeAccountantOverview | null {
+  const { bookings = [], employeeSelection, staffList = [], targetConfig = null } = params;
+  const cleanSel = String(employeeSelection || '').trim();
+  if (!cleanSel || cleanSel === 'All') return null;
+
+  const selLower = cleanSel.toLowerCase();
+  const matchedStaff = staffList.find(
+    s => s.id.toLowerCase() === selLower || s.name.trim().toLowerCase() === selLower
+  );
+
+  const employeeBookings = (bookings || []).filter(b =>
+    matchesAccountantEmployeeFilter(b, cleanSel, staffList)
+  );
+
+  const completedBookings: Lead[] = [];
+  const cancelledBookings: Lead[] = [];
+  let totalRevenue = 0;
+  let totalAgreementValue = 0;
+  let brokerageYesCount = 0;
+  let brokerageNoCount = 0;
+
+  for (const bk of employeeBookings) {
+    const appStatus = String(bk.bookingApprovalStatus || '').toLowerCase().trim();
+    if (isCancelledBookingRecord(bk) || appStatus === 'rejected') {
+      cancelledBookings.push(bk);
+      continue;
+    }
+    completedBookings.push(bk);
+    const agVal =
+      parseRupees(bk.bookingAgreementValue ?? (bk as any).agreementValue ?? bk.bookingValue ?? bk.budget ?? 0) || 0;
+    const revVal = getBookingRevenue(bk) || 0;
+    totalAgreementValue += agVal;
+    totalRevenue += revVal;
+    if (getBrokerageReceivedYesNo(bk) === 'Yes') brokerageYesCount += 1;
+    else brokerageNoCount += 1;
+  }
+
+  const rawTarget = targetConfig?.salesTarget ?? targetConfig?.revenueTarget ?? matchedStaff?.salesTarget ?? 0;
+  const targetAssigned = Number.isFinite(Number(rawTarget)) ? Math.max(0, Number(rawTarget)) : 0;
+  const targetAchieved = totalAgreementValue;
+  const achievementPercentage =
+    targetAssigned > 0 ? Number(((targetAchieved / targetAssigned) * 100).toFixed(1)) : 0;
+
+  const rawUnitTarget = targetConfig?.bookingUnitsTarget ?? matchedStaff?.targetLeads ?? 0;
+  const unitTargetAssigned = Number.isFinite(Number(rawUnitTarget)) ? Math.max(0, Number(rawUnitTarget)) : 0;
+  const unitAchievementPercentage =
+    unitTargetAssigned > 0 ? Number(((completedBookings.length / unitTargetAssigned) * 100).toFixed(1)) : 0;
+
+  const employeeName =
+    matchedStaff?.name ||
+    (completedBookings[0] ? resolveBookingEmployeeName(completedBookings[0], staffList) : '') ||
+    (cancelledBookings[0] ? resolveBookingEmployeeName(cancelledBookings[0], staffList) : '') ||
+    cleanSel;
+
+  const branch = matchedStaff
+    ? normalizeBranchText((matchedStaff as any).branch || matchedStaff.location)
+    : completedBookings[0]
+    ? resolveAccountantBookingBranch(completedBookings[0], staffList)
+    : 'All Branches';
+
+  return {
+    employeeName,
+    employeeId: matchedStaff?.id,
+    branch,
+    role: matchedStaff?.designation || matchedStaff?.role,
+    completedBookings,
+    cancelledBookings,
+    totalBookingCount: completedBookings.length,
+    cancelledBookingCount: cancelledBookings.length,
+    totalRevenue,
+    totalAgreementValue,
+    targetAssigned,
+    targetAchieved,
+    achievementPercentage,
+    unitTargetAssigned,
+    unitAchievementPercentage,
+    brokerageYesCount,
+    brokerageNoCount,
   };
 }
