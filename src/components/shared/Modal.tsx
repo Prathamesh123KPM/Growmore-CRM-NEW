@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { lockDocumentScroll } from '../../utils/useBodyScrollLock';
 
 interface ModalProps {
   isOpen: boolean;
@@ -27,10 +28,10 @@ export function Modal({ isOpen, onClose, title, subtitle, children, footer, size
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handleKey);
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockDocumentScroll();
     return () => {
       document.removeEventListener('keydown', handleKey);
-      document.body.style.overflow = '';
+      unlockScroll();
     };
   }, [isOpen, onClose]);
 
@@ -39,7 +40,7 @@ export function Modal({ isOpen, onClose, title, subtitle, children, footer, size
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-[500] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[500] flex items-center justify-center p-4 overscroll-contain"
       style={{ background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)' }}
       onClick={e => { if (e.target === overlayRef.current) onClose(); }}
     >
@@ -67,7 +68,7 @@ export function Modal({ isOpen, onClose, title, subtitle, children, footer, size
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {children}
         </div>
 

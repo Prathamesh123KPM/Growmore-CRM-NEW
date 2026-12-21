@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Badge } from './shared/Badge';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { Lead, Staff } from '../types';
 import { RAW_STAFF_LIST, INITIAL_BRANCHES, updateStoredStaff, getStoredStaffList } from '../data';
 import { isStaffDeleted, recordDeletedStaffTombstone } from '../utils/deletedRecords';
@@ -1206,6 +1207,7 @@ export function RolesTab() {
   const [rolesList, setRolesList] = useState<RoleItem[]>(getStoredRoles);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleItem | null>(null);
+  useBodyScrollLock(isModalOpen);
 
   // Form states
   const [roleName, setRoleName] = useState('');
@@ -1372,7 +1374,7 @@ export function RolesTab() {
 
       {/* Add / Edit Role Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain">
           <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden font-sans animate-in zoom-in-95 duration-150">
             <div className="bg-gradient-to-r from-slate-900 via-indigo-900 to-slate-900 p-4 sm:p-5 text-white flex justify-between items-center shrink-0">
               <div>
@@ -1393,7 +1395,7 @@ export function RolesTab() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveRole} className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto">
+            <form onSubmit={handleSaveRole} className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto overscroll-contain">
               <div>
                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
                   ROLE TITLE <span className="text-rose-500">*</span>
@@ -1773,6 +1775,7 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStageIndex, setEditingStageIndex] = useState<number | null>(null);
+  useBodyScrollLock(isModalOpen);
   const [nameInput, setNameInput] = useState('');
   const [colorInput, setColorInput] = useState(() => getNextAvailableStageColor(getStoredPipelineStages()));
   const [rottingInput, setRottingInput] = useState(3);
@@ -2064,8 +2067,8 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
 
       {/* Add / Edit Pipeline Stage Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-4 font-sans">
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in duration-150 overscroll-contain">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full max-h-[92vh] overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 font-sans">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                 <GitBranch className="w-5 h-5 text-[#00AFD1]" />

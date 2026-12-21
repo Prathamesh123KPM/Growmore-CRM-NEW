@@ -5,6 +5,7 @@ import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getStoredRoles } from './SettingsView';
 import { createInitialsAvatar, updateStoredStaff } from '../data';
 import { getStoredEmployeeTargets, saveStoredEmployeeTargets, EmployeeTargetConfig } from '../services/targetService';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { 
   Users, 
   Plus, 
@@ -235,6 +236,9 @@ export default function StaffView({
   const [transferToStaffId, setTransferToStaffId] = useState('');
   const [transferReason, setTransferReason] = useState('Employee Absent Today');
   const [transferFeedback, setTransferFeedback] = useState('');
+
+  // Lock background page scroll whenever any StaffView modal is open
+  useBodyScrollLock(Boolean(isAddModalOpen || isEditModalOpen || isTransferModalOpen || viewingStaffModal || resetModalStaff));
 
   // Unique locations and departments for filters
   const locationsList = ['All', ...Array.from(new Set(allStaff.map(s => s.location).filter(Boolean)))];
@@ -1001,19 +1005,20 @@ export default function StaffView({
 
       {/* Add Staff Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 shadow-2xl">
-            <div className="flex justify-between items-center mb-5 pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-slate-200 shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                 <Plus className="w-4.5 h-4.5 text-emerald-600" />
                 Recruit Team Personnel
               </h3>
-              <button onClick={() => setIsAddModalOpen(false)} className="p-1 rounded text-slate-400 hover:text-slate-800 cursor-pointer">
+              <button type="button" onClick={() => setIsAddModalOpen(false)} className="p-1 rounded text-slate-400 hover:text-slate-800 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleAddSubmit} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4">
               <div>
                 <label className="block text-slate-500 font-medium mb-1.5">Employee Name *</label>
                 <input
@@ -1163,8 +1168,9 @@ export default function StaffView({
                   />
                 </div>
               </div>
+              </div>
 
-              <div className="flex gap-2 justify-end pt-3 border-t border-slate-200">
+              <div className="flex gap-2 justify-end px-5 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
@@ -1186,19 +1192,20 @@ export default function StaffView({
 
       {/* Edit Staff Settings Modal */}
       {isEditModalOpen && editForm && (
-        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 shadow-2xl">
-            <div className="flex justify-between items-center mb-5 pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-slate-200 shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                 <Edit3 className="w-4.5 h-4.5 text-emerald-600" />
                 Adjust Personnel Properties
               </h3>
-              <button onClick={() => setIsEditModalOpen(false)} className="p-1 rounded text-slate-400 hover:text-slate-800 cursor-pointer">
+              <button type="button" onClick={() => setIsEditModalOpen(false)} className="p-1 rounded text-slate-400 hover:text-slate-800 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleEditSubmit} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4">
               <div>
                 <label className="block text-slate-500 font-medium mb-1.5">Name</label>
                 <input
@@ -1333,8 +1340,9 @@ export default function StaffView({
                   </div>
                 )}
               </div>
+              </div>
 
-              <div className="flex gap-2 justify-end pt-3 border-t border-slate-200">
+              <div className="flex gap-2 justify-end px-5 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(false)}
@@ -1356,9 +1364,9 @@ export default function StaffView({
 
       {/* Absent Employee Lead Transfer Modal */}
       {isTransferModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
                   <ArrowRightLeft className="w-5 h-5" />
@@ -1373,6 +1381,7 @@ export default function StaffView({
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsTransferModalOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-800 cursor-pointer"
               >
@@ -1380,13 +1389,13 @@ export default function StaffView({
               </button>
             </div>
 
-            {transferFeedback && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold">
-                {transferFeedback}
-              </div>
-            )}
-
-            <form onSubmit={handleExecuteLeadTransfer} className="space-y-4 text-xs">
+            <form onSubmit={handleExecuteLeadTransfer} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4">
+                {transferFeedback && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold">
+                    {transferFeedback}
+                  </div>
+                )}
               {/* Absent Staff (From) */}
               <div>
                 <label className="block text-slate-600 font-bold mb-1">
@@ -1465,7 +1474,9 @@ export default function StaffView({
                 );
               })()}
 
-              <div className="flex gap-2 justify-end pt-3 border-t border-slate-100">
+              </div>
+
+              <div className="flex gap-2 justify-end px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsTransferModalOpen(false)}
@@ -1487,10 +1498,10 @@ export default function StaffView({
 
       {/* Staff Personal Lead Portal Modal */}
       {viewingStaffModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain">
           <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 text-white p-5 flex items-center justify-between border-b border-slate-700">
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 text-white p-5 flex items-center justify-between border-b border-slate-700 shrink-0">
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white font-black text-base flex items-center justify-center border-2 border-emerald-400/60 shadow-md shrink-0">
                   {getInitials(viewingStaffModal.name)}
@@ -1524,7 +1535,7 @@ export default function StaffView({
             </div>
 
             {/* Modal Content */}
-            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+            <div className="p-6 overflow-y-auto overscroll-contain space-y-5 flex-1 min-h-0">
               {(() => {
                 const staffLeadsList = leads.filter(l => l.assignedStaffId === viewingStaffModal.id);
                 const filteredStaffLeads = staffLeadsList.filter(l => {
@@ -1685,9 +1696,9 @@ export default function StaffView({
 
       {/* Admin Reset Password Modal */}
       {resetModalStaff && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-5 animate-in fade-in duration-150">
-            <div className="flex justify-between items-start pb-3 border-b border-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in duration-150">
+            <div className="flex justify-between items-start px-5 sm:px-6 py-4 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center font-bold shrink-0">
                   <KeyRound className="w-5 h-5" />
@@ -1706,6 +1717,7 @@ export default function StaffView({
               </button>
             </div>
 
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5">
             {/* Staff info card */}
             <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1 text-xs">
               <div className="flex justify-between text-slate-600">
@@ -1793,8 +1805,10 @@ export default function StaffView({
               </ul>
             </div>
 
+            </div>
+
             {/* Actions */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
               <button
                 type="button"
                 onClick={() => setResetModalStaff(null)}
