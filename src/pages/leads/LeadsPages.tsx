@@ -55,6 +55,12 @@ import {
 } from '../../services/crmMetricsService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../../auth/permissionService';
 import { debounceSaveLeads } from '../../utils/crmStorage';
+import { useBodyScrollLock } from '../../utils/useBodyScrollLock';
+import {
+  buildBulkTransferBranchOptions,
+  buildBulkTransferLeadUpdates,
+  BulkLeadTransferMode
+} from '../../utils/bulkLeadTransferUtils';
 
 export interface SearchableDropdownOption {
   id: string;
@@ -6117,7 +6123,9 @@ export function SmartListLeadsPage({
   badgeText,
   badgeVariant,
   currentUser,
-  leads = []
+  leads = [],
+  onUpdateLead,
+  onBatchUpdateLeads
 }: {
   type?: string;
   title: string;
@@ -6126,6 +6134,8 @@ export function SmartListLeadsPage({
   badgeVariant?: any;
   currentUser?: Staff;
   leads?: Lead[];
+  onUpdateLead?: (lead: Lead) => void;
+  onBatchUpdateLeads?: (leads: Lead[]) => void;
 }) {
   if (type === 'pending-tasks') {
     return <OpenTasksPage />;
@@ -6184,6 +6194,32 @@ export function SmartListLeadsPage({
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(25);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = React.useState(false);
+  const [isBulkMenuOpen, setIsBulkMenuOpen] = React.useState(false);
+  const [bulkTransferModalMode, setBulkTransferModalMode] = React.useState<BulkLeadTransferMode | null>(null);
+  const [bulkTargetBranch, setBulkTargetBranch] = React.useState<string>('');
+  const [bulkTargetStaffId, setBulkTargetStaffId] = React.useState<string>('');
+  const [bulkEmployeeSearch, setBulkEmployeeSearch] = React.useState<string>('');
+  const [bulkToast, setBulkToast] = React.useState<string | null>(null);
+  const bulkMenuRef = React.useRef<HTMLDivElement>(null);
+
+  useBodyScrollLock(Boolean(bulkTransferModalMode));
+
+  React.useEffect(() => {
+    if (!isBulkMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (bulkMenuRef.current && !bulkMenuRef.current.contains(e.target as Node)) {
+        setIsBulkMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isBulkMenuOpen]);
+
+  React.useEffect(() => {
+    if (selectedLeads.length === 0) {
+      setIsBulkMenuOpen(false);
+    }
+  }, [selectedLeads.length]);
 
   const activeFilterCount = (
     (selectedDateFilter !== 'All Time' ? 1 : 0) +
@@ -6563,6 +6599,74 @@ export function SmartListLeadsPage({
 
   const masterProjectsList = React.useMemo(() => getUserScopedProjects(currentUser), [currentUser]);
 
+  const bulkBranchOptions = React.useMemo(() => buildBulkTransferBranchOptions(liveStaff), [liveStaff]);
+
+  const bulkAssignableStaff = React.useMemo(() => {
+    const allowed = getAllowedAssignees(currentUser, liveStaff, true) || [];
+    const seen = new Set<string>();
+    return allowed.filter(s => {
+      if (!s || isAdminStaff(s)) return false;
+      if (s.status && String(s.status).toLowerCase().trim() !== 'active') return false;
+      const roleLower = String(s.role || '').toLowerCase();
+      if (roleLower.includes('account')) return false;
+      if (seen.has(s.id)) return false;
+      seen.add(s.id);
+      return true;
+    });
+  }, [currentUser, liveStaff]);
+
+  const openBulkTransferModal = (mode: BulkLeadTransferMode) => {
+    setIsBulkMenuOpen(false);
+    setBulkTransferModalMode(mode);
+    setBulkEmployeeSearch('');
+    if (mode === 'branch' && !bulkTargetBranch && bulkBranchOptions.length > 0) {
+      setBulkTargetBranch(bulkBranchOptions[0].branch);
+    }
+    if (mode === 'employee' && !bulkTargetStaffId && bulkAssignableStaff.length > 0) {
+      setBulkTargetStaffId(bulkAssignableStaff[0].id);
+    }
+  };
+
+  const handleConfirmBulkTransfer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkTransferModalMode || selectedLeads.length === 0) return;
+
+    const selectedKeySet = new Set(selectedLeads);
+    const selectedRawIds = formattedLeads
+      .filter(row => selectedKeySet.has(row.id) || (row.rawId && selectedKeySet.has(row.rawId)))
+      .map(row => row.rawId);
+
+    const { updatedLeads, transferredCount, targetLabel } = buildBulkTransferLeadUpdates({
+      leads: allLeads,
+      selectedLeadIds: selectedRawIds.length > 0 ? selectedRawIds : selectedLeads,
+      staffList: liveStaff,
+      mode: bulkTransferModalMode,
+      targetBranch: bulkTargetBranch,
+      targetStaffId: bulkTargetStaffId,
+      actor: currentUser,
+    });
+
+    if (transferredCount === 0 || updatedLeads.length === 0) {
+      return;
+    }
+
+    if (onBatchUpdateLeads) {
+      onBatchUpdateLeads(updatedLeads);
+    } else if (onUpdateLead) {
+      updatedLeads.forEach(ul => onUpdateLead(ul));
+    } else {
+      const updatedMap = new Map(updatedLeads.map(ul => [ul.id, ul]));
+      const nextCloud = getCloudLeads().map(l => updatedMap.get(l.id) || l);
+      debounceSaveLeads(nextCloud);
+      syncAllLeadsToFirebase(updatedLeads).catch(console.error);
+    }
+
+    setBulkToast(`Transferred ${transferredCount} selected lead${transferredCount === 1 ? '' : 's'} to ${targetLabel}.`);
+    setTimeout(() => setBulkToast(null), 4000);
+    setSelectedLeads([]);
+    setBulkTransferModalMode(null);
+  };
+
   const handleOpenLeadDetails = (leadId: string) => {
     window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(leadId)}`);
     window.dispatchEvent(new Event('popstate'));
@@ -6605,10 +6709,16 @@ export function SmartListLeadsPage({
       </div>
 
       {/* Count above search bar */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
           {filteredLeads.length} Leads
         </span>
+        {bulkToast && (
+          <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 shadow-2xs">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>{bulkToast}</span>
+          </div>
+        )}
       </div>
 
       {/* Search & Filter Bar */}
@@ -6812,9 +6922,53 @@ export function SmartListLeadsPage({
           )}
 
           {selectedLeads.length > 0 && (
-            <button className="px-4 py-2 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-xs animate-in zoom-in-95 text-xs">
-              <span>Bulk Action ({selectedLeads.length})</span>
-            </button>
+            <div ref={bulkMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setIsBulkMenuOpen(prev => !prev)}
+                aria-expanded={isBulkMenuOpen}
+                aria-haspopup="menu"
+                className="px-4 py-2 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-xs animate-in zoom-in-95 text-xs"
+              >
+                <span>Bulk Action ({selectedLeads.length})</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${isBulkMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isBulkMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-50 space-y-1 animate-in fade-in zoom-in-95 duration-150"
+                >
+                  <div className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                    {selectedLeads.length} Lead{selectedLeads.length === 1 ? '' : 's'} Selected
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openBulkTransferModal('branch')}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-indigo-50 hover:text-[#6b52d1] transition-colors cursor-pointer"
+                  >
+                    <Building2 className="w-4 h-4 text-[#6b52d1] shrink-0" />
+                    <div>
+                      <span className="block">Transfer to Branch</span>
+                      <span className="text-[10px] font-medium text-slate-500">Assign to Boisar, Virar, Palghar or Saphale</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openBulkTransferModal('employee')}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-slate-800 hover:bg-emerald-50 hover:text-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <span className="block">Transfer to Employees</span>
+                      <span className="text-[10px] font-medium text-slate-500">Assign directly to team executive</span>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -7108,6 +7262,209 @@ export function SmartListLeadsPage({
           </div>
         </div>
       </div>
+
+      {/* Bulk Transfer Selected Leads Modal (To Branch or To Employees) */}
+      {bulkTransferModalMode && (
+        <div
+          className="fixed inset-0 z-[9999] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain animate-in fade-in duration-150"
+          onClick={() => setBulkTransferModalMode(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Bulk Transfer Selected Leads"
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-slate-900 via-[#3b2d7a] to-slate-900 p-4 sm:p-5 text-white flex items-center justify-between shrink-0">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider bg-white/15 px-2.5 py-0.5 rounded-full inline-block mb-1 text-indigo-200">
+                  Bulk Lead Transfer · {selectedLeads.length} Selected
+                </span>
+                <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                  {bulkTransferModalMode === 'branch' ? (
+                    <Building2 className="w-4 h-4 text-indigo-300" />
+                  ) : (
+                    <Users className="w-4 h-4 text-emerald-300" />
+                  )}
+                  <span>
+                    {bulkTransferModalMode === 'branch' ? 'Transfer Leads to Branch' : 'Transfer Leads to Employees'}
+                  </span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkTransferModalMode(null)}
+                className="p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close bulk transfer modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmBulkTransfer} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+                {/* Mode Toggle Tabs */}
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkTransferModalMode('branch');
+                      if (!bulkTargetBranch && bulkBranchOptions.length > 0) {
+                        setBulkTargetBranch(bulkBranchOptions[0].branch);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      bulkTransferModalMode === 'branch'
+                        ? 'bg-[#6b52d1] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Transfer to Branch</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkTransferModalMode('employee');
+                      if (!bulkTargetStaffId && bulkAssignableStaff.length > 0) {
+                        setBulkTargetStaffId(bulkAssignableStaff[0].id);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      bulkTransferModalMode === 'employee'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Transfer to Employees</span>
+                  </button>
+                </div>
+
+                {bulkTransferModalMode === 'branch' ? (
+                  <div className="space-y-2.5">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      Select Destination Branch
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {bulkBranchOptions.map(opt => {
+                        const isSelected = bulkTargetBranch.toLowerCase() === opt.branch.toLowerCase();
+                        return (
+                          <button
+                            key={opt.branch}
+                            type="button"
+                            onClick={() => setBulkTargetBranch(opt.branch)}
+                            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer space-y-1 ${
+                              isSelected
+                                ? 'border-[#6b52d1] bg-indigo-50/70 ring-2 ring-indigo-200 shadow-2xs'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-black text-slate-900 flex items-center gap-1.5">
+                                <MapPin className="w-3.5 h-3.5 text-[#6b52d1]" />
+                                {opt.branch} Branch
+                              </span>
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {opt.staffCount} Staff
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 font-medium truncate">
+                              Branch Head: <strong>{opt.branchHead?.name || 'Unassigned'}</strong>
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      Select Destination Employee ({bulkAssignableStaff.length})
+                    </label>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={bulkEmployeeSearch}
+                        onChange={(e) => setBulkEmployeeSearch(e.target.value)}
+                        placeholder="Search employee by name, role, or branch..."
+                        className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div className="max-h-56 overflow-y-auto overscroll-contain border border-slate-200 rounded-2xl divide-y divide-slate-100">
+                      {bulkAssignableStaff
+                        .filter(s => {
+                          const q = bulkEmployeeSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            s.name.toLowerCase().includes(q) ||
+                            String(s.role || '').toLowerCase().includes(q) ||
+                            String(s.location || (s as any).branch || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map(s => {
+                          const isSelected = bulkTargetStaffId === s.id;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setBulkTargetStaffId(s.id)}
+                              className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-emerald-50 text-emerald-950'
+                                  : 'bg-white hover:bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="font-bold text-xs truncate">{s.name}</p>
+                                <p className="text-[10.5px] text-slate-500 truncate">
+                                  {s.designation || s.role} · {(s as any).branch || s.location || 'HQ'}
+                                </p>
+                              </div>
+                              {isSelected && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black shrink-0 flex items-center gap-1">
+                                  <Check className="w-3 h-3" /> Selected
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 font-medium">
+                  <strong>{selectedLeads.length}</strong> selected lead{selectedLeads.length === 1 ? '' : 's'} will be transferred immediately with ownership lock and audit log entry recorded.
+                </div>
+              </div>
+
+              <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBulkTransferModalMode(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    bulkTransferModalMode === 'branch'
+                      ? !bulkTargetBranch
+                      : !bulkTargetStaffId
+                  }
+                  className="px-5 py-2 rounded-xl bg-[#6b52d1] hover:bg-[#583ebf] disabled:opacity-50 text-white font-bold shadow-sm cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Transfer {selectedLeads.length} Lead{selectedLeads.length === 1 ? '' : 's'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
