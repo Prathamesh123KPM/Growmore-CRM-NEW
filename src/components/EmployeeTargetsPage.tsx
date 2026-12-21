@@ -14,8 +14,11 @@ import {
   getBranchTargetComparison,
   resolveEmployeeTarget,
   removeEmployeeTarget,
+  scaleBranchTargetForPeriod,
+  getMonthsForTargetPeriod,
   SaveEmployeeTargetsOptions
 } from '../services/targetService';
+import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
 import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from './BranchesView';
 import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../services/crmMetricsService';
@@ -446,13 +449,40 @@ export function EmployeeTargetsPage({
     setTimeout(() => setToastMsg(''), 3500);
   };
 
-  // Staff Performance Calculations derived from leads for the selected period
+  // Staff Performance Calculations derived from leads strictly filtered by the selected Month / Quarter / Full Year
   const staffPerformanceMap = useMemo(() => {
     const perf: Record<string, { revenue: number; units: number; visits: number; calls: number }> = {};
 
     fullStaffList.forEach(s => {
       perf[s.id] = { revenue: 0, units: 0, visits: 0, calls: 0 };
     });
+
+    const periodKey = `${selectedYear}-${selectedMonthId}`;
+    const targetMonths = getMonthsForTargetPeriod(periodKey) || [periodKey];
+    const targetMonthsSet = new Set(targetMonths);
+
+    const toIstYYYYMM = (dateVal: unknown): string | null => {
+      if (!dateVal) return null;
+      const str = String(dateVal).trim();
+      if (/^\d{4}-\d{2}/.test(str)) return str.slice(0, 7);
+      const d = new Date(str);
+      if (Number.isNaN(d.getTime())) return null;
+      try {
+        return new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+          year: 'numeric',
+          month: '2-digit',
+        }).format(d);
+      } catch {
+        return d.toISOString().slice(0, 7);
+      }
+    };
+
+    const matchesSelectedPeriod = (dateVal: unknown): boolean => {
+      const ym = toIstYYYYMM(dateVal);
+      if (!ym) return false;
+      return targetMonthsSet.has(ym);
+    };
 
     leads.forEach(l => {
       const assignedName = ((l as any).bookedBySales || l.assignedTo || l.siteVisitConductedByName || '').toLowerCase();
@@ -462,23 +492,37 @@ export function EmployeeTargetsPage({
         const staffId = matchStaff.id;
         const p = perf[staffId] || { revenue: 0, units: 0, visits: 0, calls: 0 };
 
-        if (isLeadBookingConfirmed(l) || isBookingConfirmed(l)) {
-          const val = parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget) || 4500000;
-          p.revenue += val;
-          p.units += 1;
+        if (!isCancelledBookingRecord(l) && (isLeadBookingConfirmed(l) || isBookingConfirmed(l))) {
+          const bookingDate =
+            l.bookedAt ||
+            (l as any).bookingSubmittedAt ||
+            l.bookingApprovalRequestedAt ||
+            l.createdDate ||
+            l.createdAt;
+          if (matchesSelectedPeriod(bookingDate)) {
+            const val = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget ?? 0) || 0;
+            p.revenue += val;
+            p.units += 1;
+          }
         }
 
-        // Count strictly per conducted site visit (not scheduled, not entire assigned pool, not per activity row)
+        // Count strictly per conducted site visit within the selected Month / Quarter / Year
         if (isLeadSiteVisitConducted(l) || isSiteVisitCompleted(l)) {
-          p.visits += 1;
+          const visitDate = l.siteVisitCompletedAt || l.nextFollowUpDate || l.createdDate || l.createdAt;
+          if (matchesSelectedPeriod(visitDate)) {
+            p.visits += 1;
+          }
         }
 
-        p.calls += (l.callLogCount || Math.floor(Math.random() * 25) + 15);
+        if (matchesSelectedPeriod((l as any).lastCallAt || l.createdDate || l.createdAt)) {
+          p.calls += Number(l.callLogCount) || 0;
+        }
+        perf[staffId] = p;
       }
     });
 
     return perf;
-  }, [fullStaffList, leads]);
+  }, [fullStaffList, leads, selectedYear, selectedMonthId]);
 
   // Filtered staff list (Strictly excluding Sandeep Sharma as Admin, and strictly excluding Accounts & Finance staff)
   const userAssignedBranch = useMemo(() => {
@@ -544,14 +588,15 @@ export function EmployeeTargetsPage({
     };
   }, [targetsMap, fullStaffList, selectedYear, selectedMonthId]);
 
-  // Compare official branch targets against the sum of its employees' targets
+  // Compare official branch targets (scaled for Month / Q1-Q4 / Full Year) against employees' sum
   const branchComparisons = useMemo(() => {
     const branchNames = ['Boisar', 'Virar', 'Palghar', 'Saphale'];
     const curPeriod = `${selectedYear}-${selectedMonthId}`;
     return branchNames.map(bName => {
-      const bTarget = branchTargetsMap[bName] || DEFAULT_BRANCH_TARGETS[bName] || { svTarget: 50, bookingTarget: 10, salesTarget: 45000000, revenueTarget: 13500000 };
+      const baseBranchTarget = branchTargetsMap[bName] || DEFAULT_BRANCH_TARGETS[bName] || { svTarget: 50, bookingTarget: 10, salesTarget: 45000000, revenueTarget: 13500000 };
+      const scaledBranchTarget = scaleBranchTargetForPeriod(baseBranchTarget, curPeriod);
       const empSum = calculateBranchEmployeeTargetSum(bName, fullStaffList, targetsMap, curPeriod);
-      return getBranchTargetComparison(bName, bTarget, empSum);
+      return getBranchTargetComparison(bName, scaledBranchTarget, empSum);
     });
   }, [branchTargetsMap, fullStaffList, targetsMap, selectedYear, selectedMonthId]);
 
@@ -645,7 +690,7 @@ export function EmployeeTargetsPage({
                   onClick={() => setSelectedMonthId(q.id)}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
+                      ? 'bg-indigo-600 text-white shadow-xs ring-2 ring-indigo-200'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                   }`}
                 >
@@ -655,6 +700,14 @@ export function EmployeeTargetsPage({
             })}
           </div>
         </div>
+        {(selectedMonthId.startsWith('Q') || selectedMonthId === 'Annual') && (
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-indigo-700 font-semibold">
+            <span>
+              Viewing <strong>{activePeriodTitle}</strong> — aggregating monthly targets &amp; live performance across{' '}
+              {selectedMonthId === 'Annual' ? 'all 12 months (Jan–Dec)' : activePeriodTitle.replace(/\s+\d{4}$/, '')}.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* 3 Clean Summary KPI Cards */}
@@ -813,10 +866,7 @@ export function EmployeeTargetsPage({
                 const perf = staffPerformanceMap[staff.id] || { revenue: 0, units: 0, visits: 0, calls: 0 };
                 
                 const achievedInRupees = perf.revenue;
-                const rawTarget = Number(target.salesTarget ?? target.revenueTarget ?? 0);
-                const targetInRupees = rawTarget > 0 && rawTarget < 100
-                  ? rawTarget * 10000000
-                  : (rawTarget >= 100 && rawTarget <= 10000 ? rawTarget * 100000 : rawTarget);
+                const targetInRupees = Number(target.salesTarget ?? target.revenueTarget ?? 0) || 0;
 
                 const realPct = targetInRupees > 0 ? Math.round((achievedInRupees / targetInRupees) * 100) : 0;
 

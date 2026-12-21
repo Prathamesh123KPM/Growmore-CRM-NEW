@@ -597,7 +597,71 @@ export function getBranchStaff(branchName: string, staffList: Staff[]): Staff[] 
 }
 
 /**
+ * Expands a target period key (single month '2026-07', quarter '2026-Q1'..'2026-Q4',
+ * or full year '2026-Annual') into its constituent 'YYYY-MM' month keys.
+ * Returns null for single-month or non-standard keys.
+ */
+export function getMonthsForTargetPeriod(periodKey?: string): string[] | null {
+  const raw = String(periodKey || '').trim();
+  const qMatch = raw.match(/^(\d{4})-Q([1-4])$/i);
+  if (qMatch) {
+    const year = qMatch[1];
+    const q = Number(qMatch[2]);
+    const startMonth = (q - 1) * 3 + 1;
+    return [0, 1, 2].map(offset => `${year}-${String(startMonth + offset).padStart(2, '0')}`);
+  }
+  const aMatch = raw.match(/^(\d{4})-Annual$/i);
+  if (aMatch) {
+    const year = aMatch[1];
+    return Array.from({ length: 12 }, (_, idx) => `${year}-${String(idx + 1).padStart(2, '0')}`);
+  }
+  return null;
+}
+
+/**
+ * Scales a monthly BranchTargetConfig to match quarterly (Q1-Q4 = 3x) or
+ * annual (Full Year = yearly* or 12x) comparison views.
+ */
+export function scaleBranchTargetForPeriod(
+  branchTarget: BranchTargetConfig,
+  periodKey?: string
+): BranchTargetConfig {
+  const raw = String(periodKey || '').trim();
+  if (/^\d{4}-Q[1-4]$/i.test(raw)) {
+    const mult = 3;
+    const sv = (branchTarget.svTarget || 0) * mult;
+    const bk = (branchTarget.bookingTarget || 0) * mult;
+    const sl = (branchTarget.salesTarget || 0) * mult;
+    const rv = (branchTarget.revenueTarget ?? Math.round((branchTarget.salesTarget || 0) * 0.3)) * mult;
+    return {
+      ...branchTarget,
+      svTarget: sv,
+      bookingTarget: bk,
+      salesTarget: sl,
+      revenueTarget: rv,
+    };
+  }
+  if (/^\d{4}-Annual$/i.test(raw)) {
+    const sv = branchTarget.yearlySvTarget ?? (branchTarget.svTarget || 0) * 12;
+    const bk = branchTarget.yearlyBookingTarget ?? (branchTarget.bookingTarget || 0) * 12;
+    const sl = branchTarget.yearlySalesTarget ?? (branchTarget.salesTarget || 0) * 12;
+    const rv =
+      branchTarget.yearlyRevenueTarget ??
+      (branchTarget.revenueTarget ?? Math.round((branchTarget.salesTarget || 0) * 0.3)) * 12;
+    return {
+      ...branchTarget,
+      svTarget: sv,
+      bookingTarget: bk,
+      salesTarget: sl,
+      revenueTarget: rv,
+    };
+  }
+  return branchTarget;
+}
+
+/**
  * Resolve the target configuration for an individual employee for a given period.
+ * Supports single months ('2026-07'), quarters ('2026-Q1'..'2026-Q4'), and full year ('2026-Annual').
  */
 export function resolveEmployeeTarget(
   staff: Staff,
@@ -620,18 +684,55 @@ export function resolveEmployeeTarget(
 
   const staffKey = staff.id;
   const nameKey = (staff.name || '').trim().toLowerCase();
-  const activePeriodKey = periodKey || (() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  })();
+  const activePeriodKey = periodKey || getCurrentMonthPeriodKey();
   const periodStaffKey = `${activePeriodKey}_${staffKey}`;
   const periodNameKey = nameKey ? `${activePeriodKey}_${nameKey}` : '';
 
   const safeMap = targetsMap && typeof targetsMap === 'object' ? targetsMap : {};
-  const tObj =
+
+  // Check for an explicit override saved specifically for this period (month, Q1..Q4, or Annual)
+  const explicitPeriodObj =
     safeMap[periodStaffKey] ||
-    safeMap[staffKey] ||
     (periodNameKey ? safeMap[periodNameKey] : undefined) ||
+    null;
+
+  // For multi-month periods (Q1-Q4 or Annual), roll up across each constituent month unless overridden explicitly
+  const aggregateMonths = getMonthsForTargetPeriod(activePeriodKey);
+  if (aggregateMonths && !explicitPeriodObj) {
+    let sumSales = 0;
+    let sumRevenue = 0;
+    let sumCash = 0;
+    let sumUnits = 0;
+    let sumVisits = 0;
+    let sumCalls = 0;
+
+    for (const mKey of aggregateMonths) {
+      const mTarget = resolveEmployeeTarget(staff, safeMap, mKey);
+      sumSales += mTarget.salesTarget || 0;
+      sumRevenue += mTarget.revenueTarget || 0;
+      sumCash += mTarget.cashCollectionsTarget || 0;
+      sumUnits += mTarget.bookingUnitsTarget || 0;
+      sumVisits += mTarget.siteVisitsTarget || 0;
+      sumCalls += mTarget.callsTargetPerDay || 0;
+    }
+
+    const avgCalls = aggregateMonths.length > 0 ? Math.round(sumCalls / aggregateMonths.length) : 0;
+    return {
+      staffId: staff.id,
+      staffName: staff.name,
+      targetMonth: activePeriodKey,
+      salesTarget: sumSales,
+      revenueTarget: sumRevenue,
+      bookingUnitsTarget: sumUnits,
+      siteVisitsTarget: sumVisits,
+      callsTargetPerDay: avgCalls,
+      cashCollectionsTarget: sumCash,
+    };
+  }
+
+  const tObj =
+    explicitPeriodObj ||
+    safeMap[staffKey] ||
     (nameKey ? safeMap[nameKey] : undefined) ||
     null;
 

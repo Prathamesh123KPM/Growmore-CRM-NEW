@@ -160,3 +160,66 @@ test('calculateBranchEmployeeTargetSum sums active non-admin branch staff using 
   assert.equal(sum.totalSiteVisitsTarget, 35);
   assert.equal(sum.totalCallsTarget, 100);
 });
+
+test('Q1-Q4 quarterly and Annual full-year target periods aggregate monthly targets and scale branch comparison cleanly', () => {
+  storageMap.clear();
+  const staffList: any[] = [
+    { id: 'emp_5', name: 'Shubham Pandey', role: 'Branch Head', designation: 'Branch Head Palghar', location: 'Palghar', status: 'Active', salesTarget: 10000000, targetLeads: 2, siteVisitsCount: 10 },
+    { id: 'emp_9', name: 'Nitu Rajbhar', role: 'Telecaller', location: 'Palghar', status: 'Active', salesTarget: 0, targetLeads: 0, siteVisitsCount: 0 },
+  ];
+
+  // Shubham has month-specific targets in Q1 (Jan, Feb, Mar) & Q3 (Jul) + removed in Dec
+  const empMap: Record<string, any> = {
+    '2026-01_emp_5': { salesTarget: 10000000, cashCollectionsTarget: 3000000, bookingUnitsTarget: 2, siteVisitsTarget: 10, callsTargetPerDay: 40 },
+    '2026-02_emp_5': { salesTarget: 15000000, cashCollectionsTarget: 4500000, bookingUnitsTarget: 3, siteVisitsTarget: 15, callsTargetPerDay: 40 },
+    '2026-03_emp_5': { salesTarget: 20000000, cashCollectionsTarget: 6000000, bookingUnitsTarget: 4, siteVisitsTarget: 20, callsTargetPerDay: 40 },
+    '2026-07_emp_5': { salesTarget: 25000000, cashCollectionsTarget: 7500000, bookingUnitsTarget: 5, siteVisitsTarget: 25, callsTargetPerDay: 50 },
+    '2026-12_emp_5': { salesTarget: 0, cashCollectionsTarget: 0, bookingUnitsTarget: 0, siteVisitsTarget: 0, callsTargetPerDay: 0, removed: true },
+    '2026-01_emp_9': { salesTarget: 5000000, cashCollectionsTarget: 1500000, bookingUnitsTarget: 1, siteVisitsTarget: 12, callsTargetPerDay: 60 },
+  };
+
+  assert.deepEqual(targetService.getMonthsForTargetPeriod('2026-Q1'), ['2026-01', '2026-02', '2026-03']);
+  assert.deepEqual(targetService.getMonthsForTargetPeriod('2026-Q2'), ['2026-04', '2026-05', '2026-06']);
+  assert.deepEqual(targetService.getMonthsForTargetPeriod('2026-Q3'), ['2026-07', '2026-08', '2026-09']);
+  assert.deepEqual(targetService.getMonthsForTargetPeriod('2026-Q4'), ['2026-10', '2026-11', '2026-12']);
+  assert.equal(targetService.getMonthsForTargetPeriod('2026-Annual')?.length, 12);
+
+  // Q1 rollup for Shubham = 1Cr + 1.5Cr + 2Cr = 4.5 Cr, 9 Units, 45 Visits
+  const q1Shubham = targetService.resolveEmployeeTarget(staffList[0], empMap, '2026-Q1');
+  assert.equal(q1Shubham.salesTarget, 45000000);
+  assert.equal(q1Shubham.bookingUnitsTarget, 9);
+  assert.equal(q1Shubham.siteVisitsTarget, 45);
+  assert.equal(q1Shubham.callsTargetPerDay, 40);
+
+  // Q3 rollup for Shubham = Jul(2.5Cr) + Aug(1Cr base) + Sep(1Cr base) = 4.5 Cr
+  const q3Shubham = targetService.resolveEmployeeTarget(staffList[0], empMap, '2026-Q3');
+  assert.equal(q3Shubham.salesTarget, 45000000);
+  assert.equal(q3Shubham.bookingUnitsTarget, 9);
+
+  // Q4 rollup for Shubham = Oct(1Cr) + Nov(1Cr) + Dec(0 removed) = 2.0 Cr
+  const q4Shubham = targetService.resolveEmployeeTarget(staffList[0], empMap, '2026-Q4');
+  assert.equal(q4Shubham.salesTarget, 20000000);
+  assert.equal(q4Shubham.bookingUnitsTarget, 4);
+
+  // Full Year (Annual) rollup for Shubham = Q1(4.5Cr) + Q2(3Cr) + Q3(4.5Cr) + Q4(2Cr) = 14.0 Cr
+  const annualShubham = targetService.resolveEmployeeTarget(staffList[0], empMap, '2026-Annual');
+  assert.equal(annualShubham.salesTarget, 140000000);
+  assert.equal(annualShubham.bookingUnitsTarget, 28);
+
+  // Branch sum for Palghar in Q1 includes both Shubham (4.5Cr) and Nitu (0.5Cr Jan) = 5.0 Cr
+  const q1BranchSum = targetService.calculateBranchEmployeeTargetSum('Palghar', staffList, empMap, '2026-Q1');
+  assert.equal(q1BranchSum.totalSalesTarget, 50000000);
+  assert.equal(q1BranchSum.totalBookingUnitsTarget, 10);
+
+  // scaleBranchTargetForPeriod scales monthly branch target by 3 for Quarters and 12 for Annual
+  const baseBranch = { svTarget: 50, bookingTarget: 10, salesTarget: 20000000, revenueTarget: 6000000 };
+  const q1BranchTarget = targetService.scaleBranchTargetForPeriod(baseBranch, '2026-Q1');
+  assert.equal(q1BranchTarget.salesTarget, 60000000);
+  assert.equal(q1BranchTarget.bookingTarget, 30);
+  assert.equal(q1BranchTarget.svTarget, 150);
+
+  const annualBranchTarget = targetService.scaleBranchTargetForPeriod(baseBranch, '2026-Annual');
+  assert.equal(annualBranchTarget.salesTarget, 240000000);
+  assert.equal(annualBranchTarget.bookingTarget, 120);
+  assert.equal(annualBranchTarget.svTarget, 600);
+});
