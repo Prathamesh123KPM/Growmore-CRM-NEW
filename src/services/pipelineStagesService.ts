@@ -15,16 +15,42 @@ export const PIPELINE_STAGES_STORAGE_KEY = 'boss_crm_pipeline_stages_v2';
  * Canonical default pipeline stages configured in Settings > Pipeline Stages.
  * This list is the single source of truth for the entire CRM.
  */
+export interface StageColorOption {
+  hex: string;
+  name: string;
+}
+
+/**
+ * 14 perceptually distinct, high-contrast pipeline stage colors (minimum CIELAB ΔE > 24)
+ * so every pipeline stage and filter chip is easily distinguishable at a glance.
+ */
+export const PIPELINE_STAGE_COLOR_PALETTE: StageColorOption[] = [
+  { hex: '#6366f1', name: 'Indigo' },
+  { hex: '#eab308', name: 'Sun Yellow' },
+  { hex: '#06b6d4', name: 'Cyan Blue' },
+  { hex: '#0f766e', name: 'Deep Teal' },
+  { hex: '#1e3a8a', name: 'Navy Blue' },
+  { hex: '#a855f7', name: 'Vivid Purple' },
+  { hex: '#78350f', name: 'Warm Brown' },
+  { hex: '#f97316', name: 'Tangerine Orange' },
+  { hex: '#84cc16', name: 'Lime Green' },
+  { hex: '#22c55e', name: 'Emerald Green' },
+  { hex: '#ef4444', name: 'Crimson Red' },
+  { hex: '#ec4899', name: 'Hot Pink' },
+  { hex: '#881337', name: 'Burgundy Maroon' },
+  { hex: '#475569', name: 'Slate Charcoal' },
+];
+
 export const DEFAULT_PIPELINE_STAGES: PipelineStageConfig[] = [
   { id: 'ps1', name: 'New Lead', color: '#6366f1', position: 1, rotting: 3 },
-  { id: 'ps2', name: 'Attempted', color: '#f59e0b', position: 2, rotting: 2 },
+  { id: 'ps2', name: 'Attempted', color: '#eab308', position: 2, rotting: 2 },
   { id: 'ps3', name: 'Details Sent', color: '#06b6d4', position: 3, rotting: 5 },
-  { id: 'ps4', name: 'Interested', color: '#10b981', position: 4, rotting: 7 },
-  { id: 'ps_followup', name: 'Follow-up', color: '#0284c7', position: 5, rotting: 3 },
-  { id: 'ps_opportunity', name: 'Opportunity', color: '#0ea5e9', position: 6, rotting: 5 },
-  { id: 'ps5', name: 'Visit Scheduled', color: '#8b5cf6', position: 7, rotting: 3 },
+  { id: 'ps4', name: 'Interested', color: '#0f766e', position: 4, rotting: 7 },
+  { id: 'ps_followup', name: 'Follow-up', color: '#1e3a8a', position: 5, rotting: 3 },
+  { id: 'ps_opportunity', name: 'Opportunity', color: '#a855f7', position: 6, rotting: 5 },
+  { id: 'ps5', name: 'Visit Scheduled', color: '#78350f', position: 7, rotting: 3 },
   { id: 'ps6', name: 'Visit done', color: '#f97316', position: 8, rotting: 5 },
-  { id: 'ps_bookings', name: 'Booking', color: '#10b981', position: 9, rotting: 0 },
+  { id: 'ps_bookings', name: 'Booking', color: '#84cc16', position: 9, rotting: 0 },
   { id: 'ps9', name: 'Deal Closed', color: '#22c55e', position: 10, rotting: 0 },
   { id: 'ps10', name: 'Not Interested', color: '#ef4444', position: 11, rotting: 0 },
 ];
@@ -466,12 +492,108 @@ export function migrateAllLeads(
 }
 
 /**
+ * Normalizes a hex color string into canonical lowercase #rrggbb format.
+ */
+export function normalizeHexColor(color: string | null | undefined, fallback = '#6366f1'): string {
+  const raw = (color || '').trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(raw)) return raw;
+  if (/^#[0-9a-f]{3}$/.test(raw)) {
+    return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`;
+  }
+  return fallback;
+}
+
+/**
  * Returns the color code for a stage name from the configured pipeline stages.
  */
 export function getStageColor(
   stageName: string,
   configuredStages: PipelineStageConfig[] = getStoredPipelineStages()
 ): string {
-  const found = configuredStages.find(s => s.name.toLowerCase() === (stageName || '').toLowerCase());
-  return found?.color || '#6366f1';
+  const clean = (stageName || '').trim().toLowerCase();
+  if (!clean) return '#6366f1';
+
+  const exact = configuredStages.find(s => s.name.trim().toLowerCase() === clean);
+  if (exact?.color) return normalizeHexColor(exact.color);
+
+  const canonical = migrateLeadStage(stageName, configuredStages).trim().toLowerCase();
+  const mapped = configuredStages.find(s => s.name.trim().toLowerCase() === canonical);
+  return normalizeHexColor(mapped?.color);
+}
+
+/**
+ * Picks the first unused color from PIPELINE_STAGE_COLOR_PALETTE so every stage can have a unique color.
+ */
+export function getNextAvailableStageColor(
+  configuredStages: PipelineStageConfig[] = getStoredPipelineStages(),
+  excludeStageIndex: number | null = null
+): string {
+  const used = new Set(
+    configuredStages
+      .filter((_, idx) => excludeStageIndex === null || idx !== excludeStageIndex)
+      .map(s => normalizeHexColor(s.color))
+  );
+  const available = PIPELINE_STAGE_COLOR_PALETTE.find(c => !used.has(normalizeHexColor(c.hex)));
+  if (available) return available.hex;
+  return PIPELINE_STAGE_COLOR_PALETTE[configuredStages.length % PIPELINE_STAGE_COLOR_PALETTE.length].hex;
+}
+
+/**
+ * Reassigns duplicate colors across a stage list using distinct unused palette colors while preserving first owners.
+ */
+export function assignUniqueStageColors(stages: PipelineStageConfig[]): PipelineStageConfig[] {
+  const seen = new Set<string>();
+  return stages.map((stage, idx) => {
+    const normalized = normalizeHexColor(stage.color);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      return { ...stage, color: normalized };
+    }
+    const replacement =
+      PIPELINE_STAGE_COLOR_PALETTE.find(c => !seen.has(normalizeHexColor(c.hex)))?.hex ||
+      PIPELINE_STAGE_COLOR_PALETTE[idx % PIPELINE_STAGE_COLOR_PALETTE.length].hex;
+    seen.add(normalizeHexColor(replacement));
+    return { ...stage, color: normalizeHexColor(replacement) };
+  });
+}
+
+/**
+ * Derives readable inline pill/badge colors (tinted surface, border, dark contrast text, and dot hex)
+ * directly from the configured stage color.
+ */
+export function getStageBadgeStyle(
+  stageName: string,
+  configuredStages: PipelineStageConfig[] = getStoredPipelineStages()
+): {
+  hex: string;
+  backgroundColor: string;
+  borderColor: string;
+  color: string;
+} {
+  const hex = getStageColor(stageName, configuredStages);
+  const num = parseInt(hex.slice(1), 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+
+  // Opaque light-pastel background & border blended with white so contrast stays crisp in both light and dark themes
+  const bgR = Math.round(255 * 0.86 + r * 0.14);
+  const bgG = Math.round(255 * 0.86 + g * 0.14);
+  const bgB = Math.round(255 * 0.86 + b * 0.14);
+
+  const bdR = Math.round(255 * 0.62 + r * 0.38);
+  const bdG = Math.round(255 * 0.62 + g * 0.38);
+  const bdB = Math.round(255 * 0.62 + b * 0.38);
+
+  // Darken text strongly for high legibility on the pastel surface
+  const tr = Math.max(0, Math.round(r * 0.52));
+  const tg = Math.max(0, Math.round(g * 0.52));
+  const tb = Math.max(0, Math.round(b * 0.52));
+
+  return {
+    hex,
+    backgroundColor: `rgb(${bgR}, ${bgG}, ${bgB})`,
+    borderColor: `rgb(${bdR}, ${bdG}, ${bdB})`,
+    color: `rgb(${tr}, ${tg}, ${tb})`,
+  };
 }

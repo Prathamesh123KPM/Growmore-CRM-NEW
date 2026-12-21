@@ -30,7 +30,7 @@ import { computeReengagedConflicts, filterReengagedActiveList, isLeadExcludedFro
 import { isDateExceeded } from '../../utils/dateUtils';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { sanitizeLeadInsertTimestamps } from '../../utils/metaTimestampUtils';
-import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, PipelineStageConfig } from '../../services/pipelineStagesService';
+import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageBadgeStyle, getNextAvailableStageColor, PipelineStageConfig } from '../../services/pipelineStagesService';
 import {
   normalizePhone10,
   formatPhoneWithPlus91,
@@ -1817,7 +1817,7 @@ export function DuplicateLeadsPage({
         {
           id: `stage_${Date.now()}`,
           name: trimmed,
-          color: '#6b52d1',
+          color: getNextAvailableStageColor(pipelineStages),
           position: pipelineStages.length + 1
         }
       ];
@@ -2480,31 +2480,47 @@ export function DuplicateLeadsPage({
                           </td>
 
                           <td className="py-3 px-3 align-top whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                            <select
-                              value={currentStage}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (val === '__custom_stage__') {
-                                  setCustomStageTargetLead(lead);
-                                  setCustomStageNameInput('');
-                                } else {
-                                  handleReengagedStageChange(lead, val);
-                                }
-                              }}
-                              className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl px-2 py-1.5 text-xs focus:border-[#6b52d1] focus:outline-none cursor-pointer max-w-[145px]"
-                              title="Update stage to move lead out of Re-engaged Leads"
-                            >
-                              {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
-                                <option value={currentStage}>{currentStage}</option>
-                              )}
-                              {pipelineStages.map(st => (
-                                <option key={st.id} value={st.name}>
-                                  {st.name}
-                                </option>
-                              ))}
-                              <option value="__custom_stage__">+ Add Custom Stage...</option>
-                            </select>
+                            {(() => {
+                              const stageStyle = getStageBadgeStyle(currentStage, pipelineStages);
+                              return (
+                                <div className="relative inline-flex items-center">
+                                  <span
+                                    className="w-2 h-2 rounded-full absolute left-2 pointer-events-none"
+                                    style={{ backgroundColor: stageStyle.hex }}
+                                  />
+                                  <select
+                                    value={currentStage}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (val === '__custom_stage__') {
+                                        setCustomStageTargetLead(lead);
+                                        setCustomStageNameInput('');
+                                      } else {
+                                        handleReengagedStageChange(lead, val);
+                                      }
+                                    }}
+                                    style={{
+                                      backgroundColor: stageStyle.backgroundColor,
+                                      borderColor: stageStyle.borderColor,
+                                      color: stageStyle.color
+                                    }}
+                                    className="border font-bold rounded-xl pl-5 pr-2 py-1.5 text-xs focus:outline-none cursor-pointer max-w-[145px]"
+                                    title="Update stage to move lead out of Re-engaged Leads"
+                                  >
+                                    {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                                      <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
+                                    )}
+                                    {pipelineStages.map(st => (
+                                      <option key={st.id} value={st.name} className="bg-white text-slate-900">
+                                        {st.name}
+                                      </option>
+                                    ))}
+                                    <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
+                                  </select>
+                                </div>
+                              );
+                            })()}
                           </td>
 
                           <td className="py-3 px-3 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -2655,27 +2671,43 @@ export function DuplicateLeadsPage({
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                      <select
-                        value={currentStage}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === '__custom_stage__') {
-                            setCustomStageTargetLead(lead);
-                            setCustomStageNameInput('');
-                          } else {
-                            handleReengagedStageChange(lead, val);
-                          }
-                        }}
-                        className="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-xl px-3 py-2 text-xs"
-                      >
-                        {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
-                          <option value={currentStage}>{currentStage}</option>
-                        )}
-                        {pipelineStages.map(st => (
-                          <option key={st.id} value={st.name}>{st.name}</option>
-                        ))}
-                        <option value="__custom_stage__">+ Add Custom Stage...</option>
-                      </select>
+                      {(() => {
+                        const mobStageStyle = getStageBadgeStyle(currentStage, pipelineStages);
+                        return (
+                          <div className="relative flex items-center">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full absolute left-3 pointer-events-none"
+                              style={{ backgroundColor: mobStageStyle.hex }}
+                            />
+                            <select
+                              value={currentStage}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === '__custom_stage__') {
+                                  setCustomStageTargetLead(lead);
+                                  setCustomStageNameInput('');
+                                } else {
+                                  handleReengagedStageChange(lead, val);
+                                }
+                              }}
+                              style={{
+                                backgroundColor: mobStageStyle.backgroundColor,
+                                borderColor: mobStageStyle.borderColor,
+                                color: mobStageStyle.color
+                              }}
+                              className="w-full border font-bold rounded-xl pl-7 pr-3 py-2 text-xs"
+                            >
+                              {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                                <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
+                              )}
+                              {pipelineStages.map(st => (
+                                <option key={st.id} value={st.name} className="bg-white text-slate-900">{st.name}</option>
+                              ))}
+                              <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
+                            </select>
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button

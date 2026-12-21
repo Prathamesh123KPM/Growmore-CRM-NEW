@@ -9,6 +9,11 @@ import {
   migrateLead,
   migrateAllLeads,
   getStageColor,
+  getStageBadgeStyle,
+  getNextAvailableStageColor,
+  assignUniqueStageColors,
+  normalizeHexColor,
+  PIPELINE_STAGE_COLOR_PALETTE,
   PipelineStageConfig
 } from '../src/services/pipelineStagesService';
 import { Lead } from '../src/types';
@@ -182,4 +187,69 @@ test('Pipeline Stages Service: getStageColor returns correct configured stage co
   assert.equal(getStageColor('New Lead', stages), '#6366f1');
   assert.equal(getStageColor('Deal Closed', stages), '#22c55e');
   assert.equal(getStageColor('Not Interested', stages), '#ef4444');
+});
+
+test('Pipeline Stages Palette: provides at least 13 distinct non-duplicate colors and unique defaults', () => {
+  assert.ok(PIPELINE_STAGE_COLOR_PALETTE.length >= 13);
+
+  const normalizedPalette = PIPELINE_STAGE_COLOR_PALETTE.map(c => normalizeHexColor(c.hex));
+  assert.equal(new Set(normalizedPalette).size, PIPELINE_STAGE_COLOR_PALETTE.length, 'Palette colors must all be unique');
+
+  // Verify perceptual CIELAB distance between every pair of palette colors (>= 20)
+  const toLab = (hex: string): [number, number, number] => {
+    const n = parseInt(hex.slice(1), 16);
+    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    const fx = (c: number) => (c > 0.008856 ? Math.cbrt(c) : 7.787 * c + 16 / 116);
+    const x = fx((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
+    const y = fx((r * 0.2126 + g * 0.7152 + b * 0.0722) / 1.00000);
+    const z = fx((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+
+  for (let i = 0; i < normalizedPalette.length; i++) {
+    for (let j = i + 1; j < normalizedPalette.length; j++) {
+      const a = toLab(normalizedPalette[i]);
+      const b = toLab(normalizedPalette[j]);
+      const deltaE = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      assert.ok(deltaE >= 20, `Palette pair ${normalizedPalette[i]} and ${normalizedPalette[j]} too close (deltaE=${deltaE.toFixed(1)})`);
+    }
+  }
+
+  // Every default stage must have its own unique color
+  const defaultColors = DEFAULT_PIPELINE_STAGES.map(s => normalizeHexColor(s.color));
+  assert.equal(new Set(defaultColors).size, DEFAULT_PIPELINE_STAGES.length, 'Default stages must have unique colors');
+});
+
+test('Pipeline Stages Service: next unused color, deduplication, and saved badge styles work consistently', () => {
+  mockLocalStorage.clear();
+  const stages = getStoredPipelineStages();
+
+  const nextColor = getNextAvailableStageColor(stages);
+  assert.ok(!stages.some(s => normalizeHexColor(s.color) === normalizeHexColor(nextColor)));
+
+  // Simulate legacy duplicate stage colors and verify assignUniqueStageColors fixes duplicates
+  const duplicated: PipelineStageConfig[] = [
+    { id: '1', name: 'Interested', color: '#10b981', position: 1 },
+    { id: '2', name: 'Booking', color: '#10B981', position: 2 },
+    { id: '3', name: 'Visit Done', color: '#f97316', position: 3 }
+  ];
+  const uniqueStages = assignUniqueStageColors(duplicated);
+  assert.equal(uniqueStages[0].color, '#10b981');
+  assert.notEqual(uniqueStages[1].color, '#10b981');
+  assert.equal(new Set(uniqueStages.map(s => normalizeHexColor(s.color))).size, 3);
+
+  // Verify saving custom stage color propagates to getStageColor & getStageBadgeStyle
+  const updatedStages = stages.map(s => s.name === 'Booking' ? { ...s, color: '#EC4899' } : s);
+  saveStoredPipelineStages(updatedStages);
+  const reloaded = getStoredPipelineStages();
+  assert.equal(getStageColor('Booking', reloaded), '#ec4899');
+
+  const badgeStyle = getStageBadgeStyle('Booking', reloaded);
+  assert.equal(badgeStyle.hex, '#ec4899');
+  assert.ok(badgeStyle.backgroundColor.startsWith('rgb('));
+  assert.ok(badgeStyle.borderColor.startsWith('rgb('));
+  assert.ok(badgeStyle.color.startsWith('rgb('));
 });

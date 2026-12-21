@@ -87,7 +87,7 @@ import { getLeadArrivalBucketIST, sanitizeLeadInsertTimestamps } from '../utils/
 import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollowup, resolveMissedLeadState, isLeadSiteVisitConducted, completePriorPendingFollowUps, hasPriorFollowUpActivity } from '../services/crmMetricsService';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../utils/navigationHistory';
 import { getBranchChipClasses } from '../utils/branchTokens';
-import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, PipelineStageConfig } from '../services/pipelineStagesService';
+import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, getStageBadgeStyle, PipelineStageConfig } from '../services/pipelineStagesService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../auth/permissionService';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
@@ -6563,11 +6563,17 @@ export default function LeadsView({
               {/* Status, Sub-Status & Priority dropdown selectors */}
               <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-100">
                 <div className="flex flex-col gap-1 flex-1 min-w-[120px]">
-                  <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">Stage</span>
+                  <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
+                    <span>Stage</span>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: getStageColor(getStageSelectValue(activeDetailLead, pipelineStages), pipelineStages) }}
+                    />
+                  </span>
                   <div className="relative">
                     {(() => {
                       const curStageVal = getStageSelectValue(activeDetailLead, pipelineStages);
-                      const curStyle = stageColorStyle[activeDetailLead.stage || activeDetailLead.status] || stageColorStyle[curStageVal] || { bg: '#f8fafc', text: '#0f172a', border: '#cbd5e1' };
+                      const curStyle = getStageBadgeStyle(curStageVal, pipelineStages);
                       return (
                         <select
                           value={curStageVal}
@@ -6577,9 +6583,9 @@ export default function LeadsView({
                           }}
                           className="w-full text-xs font-black rounded-xl px-3 py-2 border transition-all cursor-pointer appearance-none shadow-2xs"
                           style={{
-                            backgroundColor: curStyle.bg,
-                            color: curStyle.text,
-                            borderColor: curStyle.border
+                            backgroundColor: curStyle.backgroundColor,
+                            color: curStyle.color,
+                            borderColor: curStyle.borderColor
                           }}
                         >
                           {pipelineStages.map(st => (
@@ -9206,21 +9212,31 @@ export default function LeadsView({
               )}
 
               {/* Quick Stage select */}
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg px-2.5 py-1 focus:outline-none shrink-0 cursor-pointer"
-              >
-                <option value="All">All Stages ({getStatusCount('All')})</option>
-                {pipelineStages.map(st => (
-                  <option key={`mob_st_${st.name}`} value={st.name}>
-                    {st.name} ({getStatusCount(st.name)})
-                  </option>
-                ))}
-              </select>
+              <div className="relative inline-flex items-center shrink-0">
+                {statusFilter !== 'All' && statusFilter !== 'Unassigned' && statusFilter !== 'RingingEscalated' && (
+                  <span
+                    className="w-2 h-2 rounded-full absolute left-2.5 pointer-events-none"
+                    style={{ backgroundColor: getStageColor(statusFilter, pipelineStages) }}
+                  />
+                )}
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className={`bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg py-1 pr-2.5 focus:outline-none shrink-0 cursor-pointer ${
+                    statusFilter !== 'All' && statusFilter !== 'Unassigned' && statusFilter !== 'RingingEscalated' ? 'pl-6' : 'px-2.5'
+                  }`}
+                >
+                  <option value="All">All Stages ({getStatusCount('All')})</option>
+                  {pipelineStages.map(st => (
+                    <option key={`mob_st_${st.name}`} value={st.name}>
+                      {st.name} ({getStatusCount(st.name)})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               {/* Quick Date Range select & Popover */}
               <div className="relative shrink-0 flex items-center gap-1" ref={mobileDatePickerRef}>
@@ -9618,28 +9634,38 @@ export default function LeadsView({
                 )}
 
                 {/* Status select dropdown */}
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    if (e.target.value === 'Bookings Details') {
-                      setStatusFilter('Booked');
-                      const firstBooked = leads.find(l => l.status === 'Booked' || l.bookingApprovalStatus === 'Approved' || !!l.bookingValue);
-                      if (firstBooked) {
-                        handleOpenBookingModal(firstBooked, 'Booked');
+                <div className="relative inline-flex items-center">
+                  {statusFilter !== 'All' && statusFilter !== 'Unassigned' && statusFilter !== 'RingingEscalated' && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full absolute left-2.5 pointer-events-none"
+                      style={{ backgroundColor: getStageColor(statusFilter, pipelineStages) }}
+                    />
+                  )}
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => {
+                      if (e.target.value === 'Bookings Details') {
+                        setStatusFilter('Booked');
+                        const firstBooked = leads.find(l => l.status === 'Booked' || l.bookingApprovalStatus === 'Approved' || !!l.bookingValue);
+                        if (firstBooked) {
+                          handleOpenBookingModal(firstBooked, 'Booked');
+                        }
+                      } else {
+                        setStatusFilter(e.target.value);
                       }
-                    } else {
-                      setStatusFilter(e.target.value);
-                    }
-                  }}
-                  className="text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-lg px-2.5 py-1.5 focus:border-[#6b52d1] focus:outline-none min-w-[120px] cursor-pointer"
-                >
-                  <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">All Status</option>
-                  {statusFilterList.map(st => (
-                    <option key={st.id} value={st.id} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                      {st.label}
-                    </option>
-                  ))}
-                </select>
+                    }}
+                    className={`text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-lg py-1.5 pr-2.5 focus:border-[#6b52d1] focus:outline-none min-w-[120px] cursor-pointer ${
+                      statusFilter !== 'All' && statusFilter !== 'Unassigned' && statusFilter !== 'RingingEscalated' ? 'pl-6' : 'px-2.5'
+                    }`}
+                  >
+                    <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">All Status</option>
+                    {statusFilterList.map(st => (
+                      <option key={st.id} value={st.id} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                        {st.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 {/* Quick WhatsApp Status Filter Button */}
                 <button
@@ -9897,6 +9923,8 @@ export default function LeadsView({
                   { id: 'RingingEscalated', label: '🔔 3-4 Days Ringing (9-10 Calls)', count: getStatusCount('RingingEscalated'), badge: 'bg-amber-100 text-amber-900 border border-amber-300' },
                 ].map(st => {
                   const isSelected = statusFilter === st.id;
+                  const stageDotColor = (st as any).dotColor as string | undefined;
+                  const stagePillStyle = stageDotColor ? getStageBadgeStyle(st.id, pipelineStages) : null;
                   return (
                     <button
                       key={st.id}
@@ -9908,15 +9936,42 @@ export default function LeadsView({
                         }
                         setCurrentPage(1);
                       }}
+                      style={
+                        stageDotColor && stagePillStyle
+                          ? isSelected
+                            ? {
+                                backgroundColor: stageDotColor,
+                                borderColor: stageDotColor,
+                                boxShadow: `0 2px 8px ${stageDotColor}40`
+                              }
+                            : {
+                                borderColor: stagePillStyle.borderColor
+                              }
+                          : undefined
+                      }
                       className={`px-2.5 py-1 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shrink-0 text-xs ${
                         isSelected
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs font-black'
+                          ? stageDotColor
+                            ? 'text-white shadow-xs font-black border'
+                            : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs font-black'
                           : 'bg-white dark:bg-slate-800/90 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-3xs font-semibold'
                       }`}
                     >
-                      <span>{st.label}</span>
+                      {stageDotColor && (
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${isSelected ? 'ring-2 ring-white/90' : 'border border-black/15'}`}
+                          style={{ backgroundColor: stageDotColor }}
+                        />
+                      )}
+                      <span className={isSelected && stageDotColor ? 'drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]' : ''}>
+                        {st.label}
+                      </span>
                       <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold ${
-                        isSelected ? 'bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900' : (st.badge || 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300')
+                        isSelected
+                          ? stageDotColor
+                            ? 'bg-black/20 text-white'
+                            : 'bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900'
+                          : (st.badge || 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300')
                       }`}>
                         {st.count}
                       </span>
@@ -10758,7 +10813,7 @@ export default function LeadsView({
 
                           {/* Column 4: STAGE */}
                           <td
-                            className="px-2.5 py-3 w-[140px] min-w-[130px]"
+                            className="px-2.5 py-3 min-w-[155px]"
                             onClick={(e) => e.stopPropagation()}
                             onMouseDown={(e) => e.stopPropagation()}
                             onPointerDown={(e) => e.stopPropagation()}
@@ -10766,43 +10821,55 @@ export default function LeadsView({
                             <div className="space-y-1">
                               {(() => {
                                 const rowStageVal = getStageSelectValue(lead, pipelineStages);
+                                const rowStageStyle = getStageBadgeStyle(rowStageVal, pipelineStages);
                                 return (
-                                  <select
-                                    value={rowStageVal}
-                                    onChange={(e) => {
-                                      e.stopPropagation();
-                                      const newStatus = e.target.value as LeadStatus;
-                                      handleQuickStatusChange(lead, newStatus);
-                                    }}
-                                    className="text-xs font-bold rounded-lg px-2 py-1 border transition-all cursor-pointer appearance-none bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600"
-                                  >
-                                    {pipelineStages.map(st => (
-                                      <option key={st.id || st.name} value={st.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                        {st.name}
+                                  <div className="relative inline-flex items-center max-w-full">
+                                    <span
+                                      className="w-2 h-2 rounded-full absolute left-2 pointer-events-none"
+                                      style={{ backgroundColor: rowStageStyle.hex }}
+                                    />
+                                    <select
+                                      value={rowStageVal}
+                                      onChange={(e) => {
+                                        e.stopPropagation();
+                                        const newStatus = e.target.value as LeadStatus;
+                                        handleQuickStatusChange(lead, newStatus);
+                                      }}
+                                      style={{
+                                        backgroundColor: rowStageStyle.backgroundColor,
+                                        borderColor: rowStageStyle.borderColor,
+                                        color: rowStageStyle.color
+                                      }}
+                                      className="text-xs font-bold rounded-lg pl-5 pr-3 py-1 border transition-all cursor-pointer appearance-none shadow-2xs whitespace-nowrap"
+                                    >
+                                      {pipelineStages.map(st => (
+                                        <option key={st.id || st.name} value={st.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                          {st.name}
+                                        </option>
+                                      ))}
+                                      {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
+                                        <option value="Follow-up" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                          Follow-up
+                                        </option>
+                                      )}
+                                      {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
+                                        <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                          Revisit
+                                        </option>
+                                      )}
+                                      {rowStageVal &&
+                                        !pipelineStages.some(st => st.name.trim().toLowerCase() === rowStageVal.trim().toLowerCase()) &&
+                                        !(rowStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
+                                        !(rowStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
+                                        <option value={rowStageVal} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
+                                          {rowStageVal}
+                                        </option>
+                                      )}
+                                      <option value="Schedule Follow-up" className="bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 font-bold">
+                                        ⏰ Record / Schedule Follow-up...
                                       </option>
-                                    ))}
-                                    {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                                      <option value="Follow-up" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                        Follow-up
-                                      </option>
-                                    )}
-                                    {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
-                                      <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                        Revisit
-                                      </option>
-                                    )}
-                                    {rowStageVal &&
-                                      !pipelineStages.some(st => st.name.trim().toLowerCase() === rowStageVal.trim().toLowerCase()) &&
-                                      !(rowStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
-                                      !(rowStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
-                                      <option value={rowStageVal} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                        {rowStageVal}
-                                      </option>
-                                    )}
-                                    <option value="Schedule Follow-up" className="bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 font-bold">
-                                      ⏰ Record / Schedule Follow-up...
-                                    </option>
-                                  </select>
+                                    </select>
+                                  </div>
                                 );
                               })()}
                               {isNewLead(lead) && (
@@ -11145,9 +11212,22 @@ export default function LeadsView({
                           {lead.projectInterested || (lead as any).project || 'GrowMore Project'} • {lead.propertyType || '2 BHK'} • {formatBudgetDisplay(lead.budget)}
                         </p>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${statusStylesMap[stage] || 'bg-slate-100 text-slate-700'}`}>
-                        {stage}
-                      </span>
+                      {(() => {
+                        const cardStageStyle = getStageBadgeStyle(stage, pipelineStages);
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 border"
+                            style={{
+                              backgroundColor: cardStageStyle.backgroundColor,
+                              borderColor: cardStageStyle.borderColor,
+                              color: cardStageStyle.color
+                            }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: cardStageStyle.hex }} />
+                            {stage}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Middle Row: Phone & Owner & Next Followup */}
@@ -11806,6 +11886,7 @@ export default function LeadsView({
                       <div className="relative">
                         {(() => {
                           const drawerStage = getStageSelectValue(selectedLead, pipelineStages);
+                          const drawerStageStyle = getStageBadgeStyle(drawerStage, pipelineStages);
                           return (
                             <button
                               onClick={(e) => {
@@ -11813,9 +11894,15 @@ export default function LeadsView({
                                 setActivePriorityMenuLeadId(null);
                                 setActiveStatusMenuLeadId(activeStatusMenuLeadId === `drawer_${selectedLead.id}` ? null : `drawer_${selectedLead.id}`);
                               }}
-                              className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition-all hover:scale-105 flex items-center gap-1 cursor-pointer border shadow-2xs ${statusStylesMap[drawerStage] || 'bg-slate-100 text-slate-700 border-slate-200'}`}
+                              style={{
+                                backgroundColor: drawerStageStyle.backgroundColor,
+                                borderColor: drawerStageStyle.borderColor,
+                                color: drawerStageStyle.color
+                              }}
+                              className="px-2.5 py-1 text-[10px] font-bold rounded-lg transition-all hover:scale-105 flex items-center gap-1.5 cursor-pointer border shadow-2xs"
                               title="Click to change status"
                             >
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: drawerStageStyle.hex }} />
                               <span>{drawerStage}</span>
                               <ChevronDown className="w-3 h-3 opacity-60" />
                             </button>
@@ -11834,6 +11921,7 @@ export default function LeadsView({
                             {pipelineStages.map((st) => {
                               const currentStageVal = getStageSelectValue(selectedLead, pipelineStages);
                               const isCurrent = currentStageVal.toLowerCase() === st.name.toLowerCase();
+                              const stBadgeStyle = getStageBadgeStyle(st.name, pipelineStages);
                               return (
                                 <button
                                   key={st.id || st.name}
@@ -11843,7 +11931,10 @@ export default function LeadsView({
                                     : 'text-slate-700 hover:bg-slate-100 font-semibold'
                                     }`}
                                 >
-                                  <span>Mark as {st.name}</span>
+                                  <span className="flex items-center gap-2">
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: stBadgeStyle.hex }} />
+                                    <span>Mark as {st.name}</span>
+                                  </span>
                                   {isCurrent && <Check className="w-3.5 h-3.5 text-emerald-600" />}
                                 </button>
                               );

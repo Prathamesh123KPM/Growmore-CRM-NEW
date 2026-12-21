@@ -76,7 +76,18 @@ const ROLES = [
   { id: 'r7', name: 'Read-only', description: 'View-only access, no create/edit actions', members: 0, color: 'bg-slate-100 text-slate-600' },
 ];
 
-import { DEFAULT_PIPELINE_STAGES, getStoredPipelineStages, saveStoredPipelineStages, PipelineStageConfig, migrateAllLeads } from '../services/pipelineStagesService';
+import {
+  DEFAULT_PIPELINE_STAGES,
+  PIPELINE_STAGE_COLOR_PALETTE,
+  getStoredPipelineStages,
+  saveStoredPipelineStages,
+  subscribeToPipelineStages,
+  normalizeHexColor,
+  getNextAvailableStageColor,
+  assignUniqueStageColors,
+  PipelineStageConfig,
+  migrateAllLeads
+} from '../services/pipelineStagesService';
 
 const PIPELINE_STAGES = DEFAULT_PIPELINE_STAGES;
 
@@ -1660,18 +1671,44 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     return getStoredPipelineStages();
   });
 
+  useEffect(() => {
+    return subscribeToPipelineStages((updated) => {
+      setStages(updated);
+    });
+  }, []);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStageIndex, setEditingStageIndex] = useState<number | null>(null);
   const [nameInput, setNameInput] = useState('');
-  const [colorInput, setColorInput] = useState('#6366f1');
+  const [colorInput, setColorInput] = useState(() => getNextAvailableStageColor(getStoredPipelineStages()));
   const [rottingInput, setRottingInput] = useState(3);
   const [toastMsg, setToastMsg] = useState('');
 
-  const PRESET_COLORS = [
-    '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#06b6d4',
-    '#8b5cf6', '#f97316', '#ec4899', '#14b8a6', '#3b82f6',
-    '#84cc16', '#475569'
-  ];
+  // Track which colors are used by each stage for conflict detection and unique-color indicators
+  const colorOwnersMap = React.useMemo(() => {
+    const map: Record<string, { stageName: string; index: number }[]> = {};
+    stages.forEach((st, idx) => {
+      const hex = normalizeHexColor(st.color);
+      if (!map[hex]) map[hex] = [];
+      map[hex].push({ stageName: st.name, index: idx });
+    });
+    return map;
+  }, [stages]);
+
+  const hasDuplicateStageColors = React.useMemo(
+    () => Object.values(colorOwnersMap).some(owners => owners.length > 1),
+    [colorOwnersMap]
+  );
+
+  const normalizedSelectedColor = normalizeHexColor(colorInput);
+  const conflictingStageOwner = React.useMemo(() => {
+    const owners = colorOwnersMap[normalizedSelectedColor] || [];
+    return owners.find(o => o.index !== editingStageIndex) || null;
+  }, [colorOwnersMap, normalizedSelectedColor, editingStageIndex]);
+  const selectedColorOption = React.useMemo(
+    () => PIPELINE_STAGE_COLOR_PALETTE.find(c => normalizeHexColor(c.hex) === normalizedSelectedColor) || null,
+    [normalizedSelectedColor]
+  );
 
   const saveStagesList = (newList: PipelineStageConfig[]) => {
     saveStoredPipelineStages(newList);
@@ -1710,7 +1747,7 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
   const handleOpenAdd = () => {
     setEditingStageIndex(null);
     setNameInput('');
-    setColorInput('#6366f1');
+    setColorInput(getNextAvailableStageColor(stages));
     setRottingInput(3);
     setIsModalOpen(true);
   };
@@ -1720,7 +1757,7 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     const target = stages[index];
     if (target) {
       setNameInput(target.name);
-      setColorInput(target.color || '#6366f1');
+      setColorInput(normalizeHexColor(target.color));
       setRottingInput(target.rotting || 0);
     }
     setIsModalOpen(true);
@@ -1730,13 +1767,14 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     e.preventDefault();
     const cleanName = nameInput.trim();
     if (!cleanName) return;
+    const finalColor = normalizeHexColor(colorInput);
 
     if (editingStageIndex !== null) {
       const updated = [...stages];
       updated[editingStageIndex] = {
         ...updated[editingStageIndex],
         name: cleanName,
-        color: colorInput,
+        color: finalColor,
         rotting: Number(rottingInput) || 0
       };
       saveStagesList(updated);
@@ -1745,7 +1783,7 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
       const newStage = {
         id: `ps_${Date.now()}`,
         name: cleanName,
-        color: colorInput,
+        color: finalColor,
         position: stages.length + 1,
         rotting: Number(rottingInput) || 0
       };
@@ -1755,6 +1793,12 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     }
 
     setIsModalOpen(false);
+  };
+
+  const handleAssignUniqueColors = () => {
+    const updated = assignUniqueStageColors(stages);
+    saveStagesList(updated);
+    showToast('Assigned distinct unique colors to all pipeline stages!');
   };
 
   const handleDeleteStage = (index: number) => {
@@ -1822,17 +1866,51 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
         </div>
       </div>
 
+      {hasDuplicateStageColors && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs">
+          <div className="text-amber-900 font-semibold">
+            Some pipeline stages currently share the same color. Assign unique colors so filter pills remain easy to distinguish.
+          </div>
+          <button
+            type="button"
+            onClick={handleAssignUniqueColors}
+            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs cursor-pointer transition-colors shrink-0"
+          >
+            Assign Unique Colors
+          </button>
+        </div>
+      )}
+
       <div className="space-y-2.5">
         {stages.map((stage, idx) => {
           const count = getStageCount(stage.name);
+          const stageHex = normalizeHexColor(stage.color);
+          const isSharedColor = (colorOwnersMap[stageHex]?.length || 0) > 1;
 
           return (
             <div key={stage.id || idx} className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between hover:shadow-md transition-all">
               <div className="flex items-center gap-3">
                 <span className="text-xs text-slate-400 w-6 font-mono font-bold">{idx + 1}.</span>
-                <div className="w-4 h-4 rounded-full shrink-0 shadow-2xs border border-white/50" style={{ backgroundColor: stage.color }} />
+                <div className="w-4 h-4 rounded-full shrink-0 shadow-2xs border border-black/10" style={{ backgroundColor: stageHex }} />
                 <div>
-                  <h4 className="text-sm font-extrabold text-slate-900">{stage.name}</h4>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-extrabold text-slate-900">{stage.name}</h4>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase font-mono border"
+                      style={{
+                        backgroundColor: `${stageHex}18`,
+                        borderColor: `${stageHex}55`,
+                        color: stageHex
+                      }}
+                    >
+                      {stageHex}
+                    </span>
+                    {isSharedColor && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                        Shared color
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-400 font-normal">
                     {stage.rotting > 0 ? `Rotting Threshold: ${stage.rotting} days` : 'Terminal Stage'}
                   </p>
@@ -1922,29 +2000,89 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Stage Color</label>
-                <div className="flex items-center gap-2 mb-2">
-                  <input
-                    type="color"
-                    value={colorInput}
-                    onChange={(e) => setColorInput(e.target.value)}
-                    className="w-9 h-9 rounded-xl border border-slate-200 p-0.5 cursor-pointer"
-                  />
-                  <span className="font-mono text-slate-600 font-bold uppercase">{colorInput}</span>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block font-bold text-slate-700">Stage Color</label>
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                    style={{
+                      backgroundColor: `${normalizedSelectedColor}1f`,
+                      borderColor: `${normalizedSelectedColor}59`,
+                      color: '#0f172a'
+                    }}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: normalizedSelectedColor }} />
+                    {nameInput.trim() || 'Stage Preview'}
+                  </span>
                 </div>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {PRESET_COLORS.map(hex => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setColorInput(hex)}
-                      className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
-                        colorInput === hex ? 'scale-110 border-slate-900 shadow-md' : 'border-white hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: hex }}
+
+                <div className="flex items-center justify-between gap-2 mb-2.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={normalizedSelectedColor}
+                      onChange={(e) => setColorInput(normalizeHexColor(e.target.value))}
+                      className="w-8 h-8 rounded-lg border border-slate-200 p-0.5 cursor-pointer bg-white"
+                      aria-label="Pick custom stage color"
                     />
-                  ))}
+                    <div className="leading-tight">
+                      <span className="font-bold text-slate-800 block text-[11px]">
+                        {selectedColorOption ? selectedColorOption.name : 'Custom Color'}
+                      </span>
+                      <span className="font-mono text-slate-500 font-bold uppercase text-[10px]">
+                        {normalizedSelectedColor}
+                      </span>
+                    </div>
+                  </div>
+                  {conflictingStageOwner && (
+                    <button
+                      type="button"
+                      onClick={() => setColorInput(getNextAvailableStageColor(stages, editingStageIndex))}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-[10px] cursor-pointer transition-colors"
+                    >
+                      Pick Unused Color
+                    </button>
+                  )}
                 </div>
+
+                <div className="grid grid-cols-7 gap-2 pt-1" role="radiogroup" aria-label="Stage color presets">
+                  {PIPELINE_STAGE_COLOR_PALETTE.map(({ hex, name }) => {
+                    const normHex = normalizeHexColor(hex);
+                    const isSelected = normalizedSelectedColor === normHex;
+                    const usedByOther = (colorOwnersMap[normHex] || []).find(o => o.index !== editingStageIndex);
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setColorInput(normHex)}
+                        aria-label={`${name} (${normHex})${usedByOther ? ` - in use by ${usedByOther.stageName}` : ''}`}
+                        title={`${name} (${normHex})${usedByOther ? ` — In use by "${usedByOther.stageName}"` : ' — Available'}`}
+                        className={`relative w-8 h-8 mx-auto rounded-full border-2 transition-all cursor-pointer flex items-center justify-center ${
+                          isSelected
+                            ? 'scale-110 border-slate-900 ring-2 ring-slate-900/20 shadow-md'
+                            : usedByOther
+                              ? 'border-white opacity-75 hover:opacity-100 hover:scale-105'
+                              : 'border-white shadow-xs hover:scale-110'
+                        }`}
+                        style={{ backgroundColor: normHex }}
+                      >
+                        {isSelected ? (
+                          <Check className="w-4 h-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.7)]" />
+                        ) : usedByOther ? (
+                          <span className="w-2 h-2 rounded-full bg-white/90 shadow-2xs ring-1 ring-black/20" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-400 mt-2">
+                  <span>{PIPELINE_STAGE_COLOR_PALETTE.length} distinct preset shades • White dot = in use by another stage</span>
+                </div>
+                {conflictingStageOwner && (
+                  <p className="mt-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium">
+                    Currently used by <strong>{conflictingStageOwner.stageName}</strong>. Select an unmarked dot for a unique filter color.
+                  </p>
+                )}
               </div>
 
               <div>
