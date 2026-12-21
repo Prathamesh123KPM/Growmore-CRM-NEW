@@ -6,7 +6,8 @@ export function isAccountantUser(user?: Staff | null): boolean {
   const role = String(user.role || '').toLowerCase().trim();
   const id = String(user.id || '').toLowerCase().trim();
   const dept = String(user.department || '').toLowerCase().trim();
-  return role === 'accountant' || id === 'emp_accounts' || dept === 'accounts';
+  const name = String(user.name || '').toLowerCase().trim();
+  return role === 'accountant' || id === 'emp_accounts' || dept === 'accounts' || name.includes('nandani jha');
 }
 
 /**
@@ -544,6 +545,36 @@ export function buildAccountantEmployeeOptions(
   });
 }
 
+export function matchesAccountantBranchFilter(
+  lead: Partial<Lead>,
+  branchFilter?: string,
+  staffList: Staff[] = []
+): boolean {
+  if (!branchFilter || branchFilter === 'All' || branchFilter === 'All Branches') return true;
+  const targetBranch = normalizeBranchText(branchFilter).toLowerCase();
+  const leadBranch = resolveAccountantBookingBranch(lead, staffList).toLowerCase();
+  if (leadBranch === targetBranch) return true;
+  const projText = `${lead.projectInterested || ''} ${lead.bookingProjectName || ''} ${lead.branch || ''} ${lead.city || ''}`.toLowerCase();
+  return projText.includes(targetBranch);
+}
+
+export function buildAccountantBranchOptions(
+  records: Lead[],
+  staffList: Staff[] = []
+): { name: string; count: number }[] {
+  const orderedBranches = ['Palghar', 'Boisar', 'Virar', 'Saphale', 'Head Office'];
+  const counts = new Map<string, number>();
+  orderedBranches.forEach(b => counts.set(b, 0));
+
+  for (const r of records || []) {
+    const resolved = resolveAccountantBookingBranch(r, staffList);
+    const key = resolved && resolved !== 'Unassigned' ? resolved : 'Head Office';
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+}
+
 export function filterAccountantBookingRecords(
   records: Lead[],
   staffList: Staff[] = [],
@@ -554,13 +585,8 @@ export function filterAccountantBookingRecords(
     if (filters.bookingStatus === 'Active' && isCancelled) return false;
     if (filters.bookingStatus === 'Cancelled' && !isCancelled) return false;
 
-    if (filters.branch && filters.branch !== 'All') {
-      const targetBranch = normalizeBranchText(filters.branch).toLowerCase();
-      const leadBranch = resolveAccountantBookingBranch(u, staffList).toLowerCase();
-      const projText = `${u.projectInterested || ''} ${u.bookingProjectName || ''} ${u.branch || ''} ${u.city || ''}`.toLowerCase();
-      if (leadBranch !== targetBranch && !projText.includes(targetBranch)) {
-        return false;
-      }
+    if (!matchesAccountantBranchFilter(u, filters.branch, staffList)) {
+      return false;
     }
 
     if (!matchesAccountantEmployeeFilter(u, filters.employee, staffList)) {

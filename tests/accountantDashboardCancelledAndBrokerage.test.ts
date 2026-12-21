@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 const utils = await import('../src/utils/accountantBookingUtils.ts');
 const perms = await import('../src/auth/permissionService.ts');
+const routing = await import('../src/leadRouting.ts');
 
 test('isTrackedBookingRecord includes both active bookings and cancelled booking records', () => {
   const active: any = {
@@ -614,4 +615,49 @@ test('computeAccountantDashboardStats uses actual booking data without synthetic
   assert.equal(poojaOpt?.bookingsCount, 2);
   assert.equal(shubhamOpt?.bookingsCount, 0); // Cancelled booking not counted in Shubham's successful count
   assert.equal(shubhamOpt?.cancelledCount, 1); // Separately visible
+});
+
+test('Accountant Nandani Jha can view all branch bookings and filter by All Branches or specific branch', () => {
+  const nandaniAccountant: any = {
+    id: 'emp_accounts',
+    name: 'Nandani Jha',
+    role: 'Accountant',
+    department: 'Accounts',
+    location: 'Palghar',
+  };
+  assert.equal(utils.isAccountantUser(nandaniAccountant), true);
+
+  const staffList: any[] = [
+    { id: 'emp_3', name: 'Pooja Pandey', role: 'Branch Head', location: 'Boisar', branch: 'Boisar' },
+    { id: 'emp_4', name: 'Arvind Sharma', role: 'Branch Head', location: 'Virar', branch: 'Virar' },
+    { id: 'emp_5', name: 'Shubham Pandey', role: 'Branch Head', location: 'Palghar', branch: 'Palghar' },
+    { id: 'emp_6', name: 'Nandani Yadav', role: 'Branch Head', location: 'Saphale', branch: 'Saphale' },
+  ];
+
+  const multiBranchBookings: any[] = [
+    { id: 'bk_boisar', name: 'Boisar Buyer', status: 'Booked', assignedStaffId: 'emp_3', assignedTo: 'Pooja Pandey', branch: 'Boisar', projectInterested: 'Boisar Heights' },
+    { id: 'bk_virar', name: 'Virar Buyer', status: 'Booked', assignedStaffId: 'emp_4', assignedTo: 'Arvind Sharma', branch: 'Virar', projectInterested: 'Virar Garden' },
+    { id: 'bk_palghar', name: 'Palghar Buyer', status: 'Booked', assignedStaffId: 'emp_5', assignedTo: 'Shubham Pandey', branch: 'Palghar', projectInterested: 'Palghar Residency' },
+    { id: 'bk_saphale', name: 'Saphale Buyer', status: 'Booked', assignedStaffId: 'emp_6', assignedTo: 'Nandani Yadav', branch: 'Saphale', projectInterested: 'Saphale Park' },
+  ];
+
+  // Accountant scope must include ALL 4 branches (not restricted to Palghar or Saphale)
+  const scopedForAccountant = routing.getUserScopedLeads(multiBranchBookings, nandaniAccountant, false);
+  assert.equal(scopedForAccountant.length, 4);
+  assert.deepEqual(scopedForAccountant.map((b: any) => b.id), ['bk_boisar', 'bk_virar', 'bk_palghar', 'bk_saphale']);
+
+  // Branch options reflect every branch accurately
+  const branchOpts = utils.buildAccountantBranchOptions(multiBranchBookings, staffList);
+  assert.equal(branchOpts.find((o: any) => o.name === 'Boisar')?.count, 1);
+  assert.equal(branchOpts.find((o: any) => o.name === 'Virar')?.count, 1);
+  assert.equal(branchOpts.find((o: any) => o.name === 'Palghar')?.count, 1);
+  assert.equal(branchOpts.find((o: any) => o.name === 'Saphale')?.count, 1);
+
+  // 'All' and 'All Branches' show all 4 branch bookings; specific branch filters cleanly
+  assert.equal(multiBranchBookings.filter((b: any) => utils.matchesAccountantBranchFilter(b, 'All', staffList)).length, 4);
+  assert.equal(multiBranchBookings.filter((b: any) => utils.matchesAccountantBranchFilter(b, 'All Branches', staffList)).length, 4);
+  assert.deepEqual(
+    multiBranchBookings.filter((b: any) => utils.matchesAccountantBranchFilter(b, 'Virar', staffList)).map((b: any) => b.id),
+    ['bk_virar']
+  );
 });

@@ -27,7 +27,10 @@ import {
   filterBookingInvoiceRecords,
   getInvoiceProjectName,
   normalizeInvoiceDateValue,
-  normalizeInvoiceNumber
+  normalizeInvoiceNumber,
+  matchesAccountantBranchFilter,
+  buildAccountantBranchOptions,
+  resolveAccountantBookingBranch
 } from '../utils/accountantBookingUtils';
 
 interface BookingDetailsViewProps {
@@ -54,6 +57,7 @@ export default function BookingDetailsView({
 
   // Filters State
   const [searchTerm, setSearchTerm] = useState('');
+  const [branchFilter, setBranchFilter] = useState('All');
   const [invoiceNumberFilter, setInvoiceNumberFilter] = useState('');
   const [invoiceDateFilter, setInvoiceDateFilter] = useState('');
   const [conductedFilter, setConductedFilter] = useState<'All' | 'Conducted' | 'Pending'>('All');
@@ -91,6 +95,7 @@ export default function BookingDetailsView({
   }, []);
 
   const isAnyFilterActive = searchTerm.trim() !== '' ||
+    branchFilter !== 'All' ||
     invoiceNumberFilter.trim() !== '' ||
     invoiceDateFilter.trim() !== '' ||
     conductedFilter !== 'All' ||
@@ -102,6 +107,7 @@ export default function BookingDetailsView({
 
   const handleClearFilters = () => {
     setSearchTerm('');
+    setBranchFilter('All');
     setInvoiceNumberFilter('');
     setInvoiceDateFilter('');
     setConductedFilter('All');
@@ -295,9 +301,17 @@ export default function BookingDetailsView({
     setEditingLead(null);
   };
 
+  const branchOptions = useMemo(() => {
+    return buildAccountantBranchOptions(bookedLeads, allStaff);
+  }, [bookedLeads, allStaff]);
+
+  const branchScopedBookedLeads = useMemo(() => {
+    return bookedLeads.filter(lead => matchesAccountantBranchFilter(lead, branchFilter, allStaff));
+  }, [bookedLeads, branchFilter, allStaff]);
+
   // Filter Booked Leads
   const filteredBookings = useMemo(() => {
-    return bookedLeads.filter(lead => {
+    return branchScopedBookedLeads.filter(lead => {
       // Search Match
       const search = searchTerm.toLowerCase().trim();
       const matchesSearch = !search ||
@@ -394,7 +408,7 @@ export default function BookingDetailsView({
 
       return matchesSearch && matchesConducted && matchesProject && matchesStaff && matchesSource && matchesStep && matchesDate;
     });
-  }, [bookedLeads, searchTerm, conductedFilter, projectFilter, staffFilter, sourceFilter, stepFilter, dateFilter, customYear, customStartDate, customEndDate, allStaff]);
+  }, [branchScopedBookedLeads, searchTerm, conductedFilter, projectFilter, staffFilter, sourceFilter, stepFilter, dateFilter, customYear, customStartDate, customEndDate, allStaff]);
 
   const filteredBookingsWithInvoice = useMemo(() => {
     return filterBookingInvoiceRecords(filteredBookings, {
@@ -413,7 +427,7 @@ export default function BookingDetailsView({
     let totalBrokerageCollectedVal = 0;
     let conductedCount = 0;
 
-    bookedLeads.forEach(l => {
+    branchScopedBookedLeads.forEach(l => {
       if (isCancelledBookingRecord(l)) return;
       if (l.bookingConducted === true || l.bookingStatus === 'Conducted' || Boolean(l.bookingConductedAt) || Boolean(l.bookedAt)) {
         conductedCount++;
@@ -444,7 +458,7 @@ export default function BookingDetailsView({
     });
 
     return {
-      totalBookings: bookedLeads.length,
+      totalBookings: branchScopedBookedLeads.length,
       conductedCount,
       totalAgreementVal,
       registeredCount,
@@ -453,7 +467,7 @@ export default function BookingDetailsView({
       brokerageReceivedCount,
       totalBrokerageCollectedVal
     };
-  }, [bookedLeads]);
+  }, [branchScopedBookedLeads]);
 
   // Export CSV Handler
   const handleExportCSV = () => {
@@ -570,6 +584,27 @@ export default function BookingDetailsView({
             )}
           </div>
 
+          {/* Branch Filter (All Branches enabled for Accountant & Admin) */}
+          <select
+            aria-label="Filter Booking Details by Branch"
+            value={branchFilter}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              setStaffFilter('All');
+            }}
+            className={`w-full sm:w-auto text-xs border rounded-2xl p-2 font-extrabold focus:outline-none cursor-pointer transition-all ${branchFilter !== 'All'
+                ? 'bg-indigo-50 border-indigo-400 text-indigo-950 ring-2 ring-indigo-500/20'
+                : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+          >
+            <option value="All">🏢 All Branches ({bookedLeads.length})</option>
+            {branchOptions.map(br => (
+              <option key={br.name} value={br.name}>
+                📍 {br.name} Branch ({br.count})
+              </option>
+            ))}
+          </select>
+
           {/* Conducted Filter */}
           <select
             value={conductedFilter}
@@ -579,7 +614,7 @@ export default function BookingDetailsView({
                 : 'bg-slate-50 border-slate-200 text-slate-800'
               }`}
           >
-            <option value="All">All Bookings ({bookedLeads.length})</option>
+            <option value="All">All Bookings ({branchScopedBookedLeads.length})</option>
             <option value="Conducted">✅ Conducted Bookings ({stats.conductedCount})</option>
             <option value="Pending">⏳ Pending Conducted</option>
           </select>
@@ -590,7 +625,7 @@ export default function BookingDetailsView({
             onChange={(e) => setStepFilter(e.target.value)}
             className="w-full sm:w-auto text-xs bg-slate-50 border border-slate-200 text-slate-800 font-extrabold rounded-2xl p-2 focus:outline-none cursor-pointer"
           >
-            <option value="All">All 4 Steps ({bookedLeads.length})</option>
+            <option value="All">All 4 Steps ({branchScopedBookedLeads.length})</option>
             <option value="step1_booked">1. Bookings Done</option>
             <option value="step2_loan_sanctioned">2. Home Loan Sanctioned</option>
             <option value="step3_agreement_done">3. Agreement Done</option>
@@ -940,6 +975,9 @@ export default function BookingDetailsView({
                         <span className="whitespace-nowrap">📞 {lead.phone}</span>
                         {lead.email && <span className="truncate">✉️ {lead.email}</span>}
                         <span className="whitespace-nowrap">👤 Exec: <strong>{lead.assignedTo || 'Unassigned'}</strong></span>
+                        <span className="px-2 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/70 font-bold text-[10px]">
+                          📍 {resolveAccountantBookingBranch(lead, allStaff)}
+                        </span>
                       </p>
                     </div>
                   </div>

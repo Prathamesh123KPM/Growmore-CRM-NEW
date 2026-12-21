@@ -19,7 +19,9 @@ import {
   isAccountantUser,
   isCancelledBookingRecord,
   getBrokerageReceivedYesNo,
-  applyBrokerageReceivedUpdate
+  applyBrokerageReceivedUpdate,
+  matchesAccountantBranchFilter,
+  buildAccountantBranchOptions
 } from '../../utils/accountantBookingUtils';
 import { Lead, Staff } from '../../types';
 import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
@@ -2107,6 +2109,7 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
 export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void }) {
   const liveStaff = useLiveStaff();
   const [filter, setFilter] = useState('All Bookings');
+  const [branchFilter, setBranchFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('All');
   const [employeeFilter, setEmployeeFilter] = useState('All');
@@ -2350,6 +2353,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
   const hasActiveExtraFilters =
     filter !== 'All Bookings' ||
+    branchFilter !== 'All' ||
     Boolean(search.trim()) ||
     projectFilter !== 'All' ||
     employeeFilter !== 'All' ||
@@ -2360,6 +2364,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
   const handleClearBookingFilters = () => {
     setFilter('All Bookings');
+    setBranchFilter('All');
     setSearch('');
     setProjectFilter('All');
     setEmployeeFilter('All');
@@ -2371,10 +2376,23 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
     setTypeFilter('All');
   };
 
+  const bookingBranchOptions = useMemo(() => {
+    const rawLeadsForBranches = bookings.map(b => (b as any).rawLead || ({ assignedTo: b.bookedBySales, projectInterested: b.projectName } as Lead));
+    return buildAccountantBranchOptions(rawLeadsForBranches, liveStaff);
+  }, [bookings, liveStaff]);
+
   const filteredBookings = useMemo(() => {
     return bookings.filter(b => {
       if (!b) return false;
       const ld: any = (b as any).rawLead || leads.find(l => l.id === b.leadId || formatLeadId(l) === b.leadId || formatBookingId(l) === b.id);
+
+      if (branchFilter !== 'All') {
+        const branchTargetLead: Partial<Lead> = ld || {
+          assignedTo: b.bookedBySales,
+          projectInterested: b.projectName,
+        };
+        if (!matchesAccountantBranchFilter(branchTargetLead, branchFilter, liveStaff)) return false;
+      }
 
       let matchesFilter = true;
       const bStage = String(b.stage || '');
@@ -2447,7 +2465,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         String(b.bookedBySales || '').toLowerCase().includes(q)
       );
     });
-  }, [bookings, leads, filter, search, projectFilter, employeeFilter, sourceFilter, campaignFilter, dateFilter, customStartDate, customEndDate, typeFilter]);
+  }, [bookings, leads, branchFilter, filter, search, projectFilter, employeeFilter, sourceFilter, campaignFilter, dateFilter, customStartDate, customEndDate, typeFilter, liveStaff]);
 
   const totalAgreementSum = useMemo(() => {
     return filteredBookings.reduce((acc, b) => acc + (b.amountNumber || parseAgreementValue(b.agreementValue)), 0);
@@ -2609,8 +2627,24 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
           </div>
         </div>
 
-        {/* Multi-Faceted Filters: Project, Employee, Lead Source, Campaign, Date, Type */}
+        {/* Multi-Faceted Filters: Branch, Project, Employee, Lead Source, Campaign, Date, Type */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/60 dark:border-white/10">
+          <select
+            aria-label="Filter Bookings by Branch"
+            value={branchFilter}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              setEmployeeFilter('All');
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-slate-100 bg-white/70 dark:bg-slate-800/60 focus:outline-none focus:border-[#6b52d1] cursor-pointer"
+          >
+            <option value="All">🏢 All Branches ({bookings.length})</option>
+            {bookingBranchOptions.map(br => (
+              <option key={br.name} value={br.name}>
+                📍 {br.name} Branch ({br.count})
+              </option>
+            ))}
+          </select>
           <SearchableSelect
             label="Project"
             icon={Building2}

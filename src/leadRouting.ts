@@ -1553,11 +1553,20 @@ export function getUserScopedLeads(
 ): Lead[] {
   const activeCleanLeads = leads.filter(l => l && l.name !== 'Priti Deshmukh' && !l.id?.startsWith('live_test_'));
 
-  if (!currentUser || isAdmin || isAdminStaff(currentUser)) {
-    if (isAdmin && effectiveBranch && effectiveBranch !== 'Head Office') {
+  const isAccountantRole = Boolean(
+    currentUser && (
+      String(currentUser.role || '').toLowerCase().trim() === 'accountant' ||
+      String(currentUser.id || '').toLowerCase().trim() === 'emp_accounts' ||
+      String(currentUser.department || '').toLowerCase().trim() === 'accounts' ||
+      String(currentUser.name || '').toLowerCase().includes('nandani jha')
+    )
+  );
+
+  if (!currentUser || isAdmin || isAdminStaff(currentUser) || isAccountantRole) {
+    if ((isAdmin || isAccountantRole) && effectiveBranch && effectiveBranch !== 'Head Office' && effectiveBranch !== 'All') {
       const bLower = effectiveBranch.toLowerCase();
       return activeCleanLeads.filter(l => {
-        if (isLeadAssignedToAdmin(l)) return false;
+        if (!isAccountantRole && isLeadAssignedToAdmin(l)) return false;
         const leadBranch = getLeadBranch(l);
         return leadBranch.toLowerCase() === bLower;
       });
@@ -1577,7 +1586,7 @@ export function getUserScopedLeads(
     userBranch = 'Virar';
   } else if (cId === 'emp_5' || cName.includes('shubham')) {
     userBranch = 'Palghar';
-  } else if (cId === 'emp_6' || cName.includes('nandani')) {
+  } else if (cId === 'emp_6' || (cName.includes('nandani') && !cName.includes('jha'))) {
     userBranch = 'Saphale';
   } else if (currentUser.location && currentUser.location !== 'Head Office') {
     const loc = currentUser.location.split(' ')[0].trim();
