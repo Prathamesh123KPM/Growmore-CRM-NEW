@@ -45,6 +45,15 @@ import {
   getInvoiceProjectName,
   filterBookingInvoiceRecords
 } from '../../utils/accountantBookingUtils';
+import {
+  filterBookingAnalysisRecords,
+  computeBookingAnalysisMetrics,
+  buildBookingBranchOptions,
+  extractBookingFinancialNumbers,
+  matchesEmployeeSelection,
+  resolveStaffBranchLabel,
+  normalizeBranchLabel
+} from '../../utils/bookingAnalysisUtils';
 
 export function matchesReportSource(leadSource?: string, filterSource?: string): boolean {
   if (!filterSource || filterSource === 'All') return true;
@@ -89,7 +98,7 @@ export function getReportUserBranch(currentUser?: any): string {
   if (!activeUser) return 'All';
   const isImpersonating = typeof window !== 'undefined' && !!localStorage.getItem('boss_crm_impersonating_from');
   const isSuperAdmin = !isImpersonating && (activeUser.role === 'Super Admin' || activeUser.role === 'Director' || activeUser.id === 'emp_1' || (activeUser.name || '').toLowerCase().includes('sandeep sharma'));
-  if (isSuperAdmin) {
+  if (isSuperAdmin || String(activeUser.role || '').toLowerCase().trim() === 'accountant') {
     return 'All';
   }
   const loc = getEmployeeLocation(activeUser);
@@ -113,26 +122,10 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
     return staffOnly;
   }
 
-  const branchLower = effectiveBranch.toLowerCase();
+  const targetBranch = normalizeBranchLabel(effectiveBranch).toLowerCase();
   return staffOnly.filter(st => {
-    const stLoc = (st.branch || st.location || '').toLowerCase();
-    const stName = (st.name || '').toLowerCase();
-    if (branchLower.includes('boisar')) {
-      return stLoc.includes('boisar') || ['pooja', 'yogesh', 'gaurav', 'puspa'].some(n => stName.includes(n));
-    }
-    if (branchLower.includes('virar')) {
-      return stLoc.includes('virar') || ['arvind', 'sneha', 'nitu', 'tanvi', 'devanshi'].some(n => stName.includes(n));
-    }
-    if (branchLower.includes('palghar')) {
-      return stLoc.includes('palghar') || ['shubham', 'shashank', 'nilesh', 'naveen', 'pinki', 'khushi'].some(n => stName.includes(n));
-    }
-    if (branchLower.includes('saphale')) {
-      return stLoc.includes('saphale') || ['nandani', 'vaibhavi', 'sonal'].some(n => stName.includes(n));
-    }
-    if (branchLower.includes('head office') || branchLower.includes('head')) {
-      return stLoc.includes('head') || ['sandeep', 'hemlata'].some(n => stName.includes(n));
-    }
-    return stLoc === branchLower || stLoc.includes(branchLower);
+    const staffBranch = resolveStaffBranchLabel(st).toLowerCase();
+    return staffBranch === targetBranch;
   });
 }
 
@@ -8376,155 +8369,131 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
     return getReportScopedStaffList(activeUser, selectedBranchFilter);
   }, [activeUser, selectedBranchFilter]);
 
-  // Build raw dataset dynamically containing real staff members and their actual closed bookings strictly filtered by date
-  const rawStaffBookings = React.useMemo(() => {
-    return scopedStaffList.map(st => {
-      const staffLeads = realLeads.filter(l => {
-        const assigned = (l.assignedTo || '').toLowerCase();
-        const sName = st.name.toLowerCase();
-        const isAssigned = assigned.includes(sName) || sName.includes(assigned) || l.assignedStaffId === st.id;
-        const matchProject = selectedProjectFilter === 'All' ||
-          (l.projectInterested || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) ||
-          selectedProjectFilter.toLowerCase().includes((l.projectInterested || '').toLowerCase());
-        const matchSource = matchesReportSource(l.source || (l as any).leadSource, selectedSourceFilter);
-        const matchDate = isLeadMatchingReportDateFilter(l, dateFilterOption, customStartDate, customEndDate);
-        return isAssigned && matchProject && matchSource && matchDate;
-      });
+  const branchOptions = React.useMemo(() => {
+    return buildBookingBranchOptions(getStoredStaffList(), realLeads);
+  }, [realLeads]);
 
-      const cancelledCount = staffLeads.filter(l =>
-        l.status === ('Booking Cancelled' as any) ||
-        l.status === 'Cancelled' ||
-        l.bookingApprovalStatus === 'Cancelled' ||
-        (l as any).bookingStatus === 'Cancelled' ||
-        Boolean(l.cancellationReason) ||
-        Boolean((l as any).cancelledAt)
-      ).length;
-      const confirmedCount = staffLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l)).length;
-      const tentativeCount = staffLeads.filter(l =>
-        !(l.status === ('Booking Cancelled' as any) || l.status === 'Cancelled' || l.bookingApprovalStatus === 'Cancelled' || (l as any).bookingStatus === 'Cancelled' || Boolean(l.cancellationReason) || Boolean((l as any).cancelledAt)) &&
-        (l.bookingApprovalStatus === 'Pending Approval' || (l.bookingApprovalStatus as string) === 'Pending' || l.status === 'Opportunity')
-      ).length;
-
-      const statuses = [];
-      if (confirmedCount > 0) {
-        statuses.push({ name: 'Confirmed', count: confirmedCount, color: 'bg-[#5eead4]', text: 'text-teal-700', hex: '#5eead4' });
-      }
-      if (tentativeCount > 0) {
-        statuses.push({ name: 'Tentative', count: tentativeCount, color: 'bg-[#a7f3d0]', text: 'text-emerald-700', hex: '#a7f3d0' });
-      }
-      if (cancelledCount > 0) {
-        statuses.push({ name: 'Cancelled', count: cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' });
-      }
-
-      return {
-        id: st.id,
-        name: st.name,
-        designation: st.designation || `${st.role} (${st.location || 'Head Office'})`,
-        roleType: (st.role === 'Sales Executive' || st.role === 'Sales Manager' || st.role === 'Branch Head') ? 'Sales Staff' : 'Support / Presales',
-        branch: st.location || 'Head Office',
-        statuses
-      };
+  // Unified booking analysis dataset synced with Branch, Employee, Project, Source, Status, and Date filters
+  const filteredAnalysisEntries = React.useMemo(() => {
+    return filterBookingAnalysisRecords(realLeads, getStoredStaffList(), {
+      branchFilter: selectedBranchFilter,
+      employeeFilter: selectedEmployeeFilter,
+      projectFilter: selectedProjectFilter,
+      sourceFilter: selectedSourceFilter,
+      bookingStatusFilter: selectedBookingStatus,
+      dateFilterOption,
+      customStartDate,
+      customEndDate
     });
-  }, [realLeads, scopedStaffList, selectedProjectFilter, selectedSourceFilter, dateFilterOption, customStartDate, customEndDate]);
+  }, [
+    realLeads,
+    selectedBranchFilter,
+    selectedEmployeeFilter,
+    selectedProjectFilter,
+    selectedSourceFilter,
+    selectedBookingStatus,
+    dateFilterOption,
+    customStartDate,
+    customEndDate
+  ]);
 
-  // Apply Branch, Employee, and Status Filters to Raw Staff List
-  const filteredStaffList = React.useMemo(() => {
-    return rawStaffBookings.filter(s => {
-      if (selectedBranchFilter !== 'All' && s.branch.toLowerCase() !== selectedBranchFilter.toLowerCase()) return false;
-      if (selectedEmployeeFilter !== 'All' && s.id !== selectedEmployeeFilter && !s.name.toLowerCase().includes(selectedEmployeeFilter.toLowerCase())) return false;
-      if (activeTab === 'Sales' && s.roleType !== 'Sales Staff') return false;
-      return true;
-    });
-  }, [rawStaffBookings, selectedBranchFilter, selectedEmployeeFilter, activeTab]);
+  const analysisMetrics = React.useMemo(() => {
+    return computeBookingAnalysisMetrics(filteredAnalysisEntries);
+  }, [filteredAnalysisEntries]);
 
-  // Process data for each staff member with actual real booking counts
+  // Per-staff breakdown computed strictly from the same Branch + Employee + Project + Source + Status + Date dataset
   const processedStaff = React.useMemo(() => {
-    return filteredStaffList.map(st => {
-      const statuses = st.statuses
-        .filter(s => selectedBookingStatus === 'All' || s.name === selectedBookingStatus);
+    const allStaffPool = getStoredStaffList();
+    const staffPool = selectedEmployeeFilter !== 'All'
+      ? allStaffPool.filter(st => st.id === selectedEmployeeFilter || st.name.toLowerCase() === selectedEmployeeFilter.toLowerCase())
+      : (selectedBranchFilter !== 'All' ? scopedStaffList : allStaffPool);
 
-      const staffTotal = statuses.reduce((acc, curr) => acc + curr.count, 0);
+    return staffPool
+      .map(st => {
+        const matched = filteredAnalysisEntries.filter(({ lead }) =>
+          matchesEmployeeSelection(lead, st.id, allStaffPool) ||
+          matchesEmployeeSelection(lead, st.name, allStaffPool)
+        );
+        const confirmedCount = matched.filter(m => m.status === 'Confirmed').length;
+        const tentativeCount = matched.filter(m => m.status === 'Tentative').length;
+        const cancelledCount = matched.filter(m => m.status === 'Cancelled').length;
+        const staffTotal = matched.length;
 
-      const statusesWithPct = statuses.map(s => ({
-        ...s,
-        pct: staffTotal > 0 ? Number(((s.count / staffTotal) * 100).toFixed(1)) : 0
-      }));
+        let agreementTotal = 0;
+        let revenueTotal = 0;
+        let receivedTotal = 0;
+        matched.forEach(({ lead, status }) => {
+          if (status !== 'Cancelled') {
+            const fin = extractBookingFinancialNumbers(lead);
+            agreementTotal += fin.agreementValue;
+            revenueTotal += fin.revenue;
+            receivedTotal += fin.amountReceived;
+          }
+        });
 
-      return {
-        id: st.id,
-        name: st.name,
-        designation: st.designation,
-        roleType: st.roleType,
-        branch: st.branch,
-        staffTotal,
-        statuses: statusesWithPct
-      };
-    });
-  }, [filteredStaffList, selectedBookingStatus]);
+        const statusesRaw = [
+          ...(confirmedCount > 0 ? [{ name: 'Confirmed', count: confirmedCount, color: 'bg-[#5eead4]', text: 'text-teal-700', hex: '#5eead4' }] : []),
+          ...(tentativeCount > 0 ? [{ name: 'Tentative', count: tentativeCount, color: 'bg-[#a7f3d0]', text: 'text-emerald-700', hex: '#a7f3d0' }] : []),
+          ...(cancelledCount > 0 ? [{ name: 'Cancelled', count: cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' }] : []),
+        ];
+
+        const statuses = statusesRaw.map(s => ({
+          ...s,
+          pct: staffTotal > 0 ? Number(((s.count / staffTotal) * 100).toFixed(1)) : 0
+        }));
+
+        return {
+          id: st.id,
+          name: st.name,
+          designation: st.designation || `${st.role} (${st.location || 'Head Office'})`,
+          roleType: (st.role === 'Sales Executive' || st.role === 'Sales Manager' || st.role === 'Branch Head') ? 'Sales Staff' : 'Support / Presales',
+          branch: resolveStaffBranchLabel(st),
+          staffTotal,
+          agreementTotal,
+          revenueTotal,
+          receivedTotal,
+          statuses
+        };
+      })
+      .filter(s => s.staffTotal > 0)
+      .sort((a, b) => b.staffTotal - a.staffTotal);
+  }, [filteredAnalysisEntries, scopedStaffList, selectedBranchFilter, selectedEmployeeFilter]);
 
   const grandTotalBookings = React.useMemo(() => {
-    return processedStaff.reduce((acc, curr) => acc + curr.staffTotal, 0);
-  }, [processedStaff]);
+    return analysisMetrics.totalBookings;
+  }, [analysisMetrics]);
 
-  // Aggregate statuses across all staff for Donut Chart
+  // Aggregate statuses across all filtered bookings for Donut Chart
   const aggregateStatuses = React.useMemo(() => {
-    const map: Record<string, { name: string; count: number; color: string; text: string; hex: string }> = {};
+    const counts: Record<'Confirmed' | 'Tentative' | 'Cancelled', { name: string; count: number; color: string; text: string; hex: string }> = {
+      Confirmed: { name: 'Confirmed', count: analysisMetrics.confirmedCount, color: 'bg-[#5eead4]', text: 'text-teal-700', hex: '#5eead4' },
+      Tentative: { name: 'Tentative', count: analysisMetrics.tentativeCount, color: 'bg-[#a7f3d0]', text: 'text-emerald-700', hex: '#a7f3d0' },
+      Cancelled: { name: 'Cancelled', count: analysisMetrics.cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' },
+    };
 
-    processedStaff.forEach(st => {
-      st.statuses.forEach(s => {
-        if (!map[s.name]) {
-          map[s.name] = { name: s.name, count: 0, color: s.color, text: s.text, hex: s.hex };
-        }
-        map[s.name].count += s.count;
-      });
-    });
+    return (['Confirmed', 'Tentative', 'Cancelled'] as const)
+      .filter(k => counts[k].count > 0)
+      .map(k => ({
+        ...counts[k],
+        pct: grandTotalBookings > 0 ? Number(((counts[k].count / grandTotalBookings) * 100).toFixed(2)) : 0
+      }));
+  }, [analysisMetrics, grandTotalBookings]);
 
-    const statusOrder = ['Confirmed', 'Tentative', 'Cancelled'];
-    return statusOrder
-      .filter(stName => map[stName] && map[stName].count > 0)
-      .map(stName => {
-        const s = map[stName];
-        return {
-          ...s,
-          pct: grandTotalBookings > 0 ? Number(((s.count / grandTotalBookings) * 100).toFixed(2)) : 0
-        };
-      });
-  }, [processedStaff, grandTotalBookings]);
-
-  // Dynamic Branch Team Aggregation
+  // Dynamic Branch Team Aggregation driven by filtered booking metrics
   const branchTeamAggregates = React.useMemo(() => {
-    const map: Record<string, { branch: string; totalBookings: number; staffMembers: typeof processedStaff }> = {};
-    processedStaff.forEach(st => {
-      if (!map[st.branch]) {
-        map[st.branch] = { branch: st.branch, totalBookings: 0, staffMembers: [] };
-      }
-      map[st.branch].totalBookings += st.staffTotal;
-      map[st.branch].staffMembers.push(st);
-    });
-    return Object.values(map).sort((a, b) => b.totalBookings - a.totalBookings);
-  }, [processedStaff]);
+    return analysisMetrics.branchSummaries.map(bSum => ({
+      ...bSum,
+      staffMembers: processedStaff.filter(st => st.branch.toLowerCase() === bSum.branch.toLowerCase())
+    }));
+  }, [analysisMetrics.branchSummaries, processedStaff]);
 
   const filteredReportBookingLeads = React.useMemo(() => {
-    return realLeads.filter(l => {
-      const matchStaff = filteredStaffList.some(st => {
-        const assigned = (l.assignedTo || '').toLowerCase();
-        const sName = st.name.toLowerCase();
-        return l.assignedStaffId === st.id || (assigned && (assigned.includes(sName) || sName.includes(assigned)));
-      });
-      if (!matchStaff) return false;
-      const matchProject = selectedProjectFilter === 'All' ||
-        (l.projectInterested || l.project || '').toLowerCase().includes(selectedProjectFilter.toLowerCase()) ||
-        selectedProjectFilter.toLowerCase().includes((l.projectInterested || l.project || '').toLowerCase());
-      if (!matchProject) return false;
-      const matchSource = matchesReportSource(l.source || l.leadSource, selectedSourceFilter);
-      if (!matchSource) return false;
-      return isLeadMatchingReportDateFilter(l, dateFilterOption, customStartDate, customEndDate);
-    });
-  }, [realLeads, filteredStaffList, selectedProjectFilter, selectedSourceFilter, dateFilterOption, customStartDate, customEndDate]);
+    return filteredAnalysisEntries.map(entry => entry.lead);
+  }, [filteredAnalysisEntries]);
 
   const systemBookedLeads = React.useMemo(() => {
-    return filteredReportBookingLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l));
-  }, [filteredReportBookingLeads]);
+    return filteredAnalysisEntries.filter(entry => entry.status === 'Confirmed').map(entry => entry.lead);
+  }, [filteredAnalysisEntries]);
 
   const allInvoiceBookings = React.useMemo(() => {
     return (realLeads || []).filter(
@@ -8582,69 +8551,23 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   };
 
   const cancelledBookingsList = React.useMemo(() => {
-    return filteredReportBookingLeads.filter(l =>
-      l.status === ('Booking Cancelled' as any) ||
-      l.status === 'Cancelled' ||
-      l.bookingApprovalStatus === 'Cancelled' ||
-      l.bookingApprovalStatus === 'Rejected' ||
-      (l as any).bookingStatus === 'Cancelled' ||
-      Boolean(l.cancellationReason) ||
-      Boolean((l as any).cancelledAt)
-    );
-  }, [filteredReportBookingLeads]);
+    return filteredAnalysisEntries
+      .filter(entry => entry.status === 'Cancelled')
+      .map(entry => entry.lead);
+  }, [filteredAnalysisEntries]);
 
   const masterProjectBookingsSummary = React.useMemo(() => {
-    const projectMap: Record<string, {
-      project: string;
-      count: number;
-      totalArea: number;
-      totalValue: number;
-      totalReceived: number;
-    }> = {};
-
-    systemBookedLeads.forEach(l => {
-      const projName = l.projectInterested || l.project || 'Growmore Property';
-      if (!projectMap[projName]) {
-        projectMap[projName] = {
-          project: projName,
-          count: 0,
-          totalArea: 0,
-          totalValue: 0,
-          totalReceived: 0
-        };
-      }
-
-      const val = parseAgreementValue(l.agreementValue || l.budget || l.notes || '') || 3500000;
-      const area = Number((l as any).carpetArea || (l as any).area || (l as any).sqft) || 685;
-      const received = Number((l as any).bookingAmountReceived || (l as any).amountReceived || (l as any).tokenAmount) || Math.round(val * 0.25);
-
-      projectMap[projName].count += 1;
-      projectMap[projName].totalArea += area;
-      projectMap[projName].totalValue += val;
-      projectMap[projName].totalReceived += received;
-    });
-
-    const entries = Object.values(projectMap);
-
-    if (entries.length === 0) {
-      return [];
-    }
-
-    return entries.map(item => {
-      const avgRate = item.totalArea > 0 ? Math.round(item.totalValue / item.totalArea) : 0;
-      const balance = Math.max(0, item.totalValue - item.totalReceived);
-
-      return {
-        project: item.project,
-        count: item.count,
-        area: formatNumber(item.totalArea),
-        value: formatINR(item.totalValue),
-        avgRate: formatINR(avgRate),
-        received: formatINR(item.totalReceived),
-        balance: formatINR(balance)
-      };
-    }).sort((a, b) => b.count - a.count);
-  }, [systemBookedLeads]);
+    return analysisMetrics.projectSummaries.map(item => ({
+      project: item.project,
+      count: item.count,
+      area: formatNumber(item.totalArea),
+      value: formatINR(item.agreementValue),
+      revenue: formatINR(item.revenue),
+      avgRate: formatINR(item.avgRate),
+      received: formatINR(item.amountReceived),
+      balance: formatINR(item.balanceReceivable)
+    }));
+  }, [analysisMetrics.projectSummaries]);
 
   // Dynamic Campaign Dimension Aggregation from Real System Booked Leads
   const campaignAggregates = React.useMemo(() => {
@@ -8720,7 +8643,18 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   }, [systemBookedLeads]);
 
   const handleExportCSV = () => {
-    const headers = ['Sales Staff', 'Branch', 'Designation', 'Confirmed Bookings', 'Tentative Bookings', 'Cancelled Bookings', 'Total Bookings'];
+    const headers = [
+      'Sales Staff',
+      'Branch',
+      'Designation',
+      'Confirmed Bookings',
+      'Tentative Bookings',
+      'Cancelled Bookings',
+      'Total Bookings',
+      'Agreement Value',
+      'Revenue',
+      'Amount Received'
+    ];
     const rows = processedStaff.map(st => {
       const sMap: Record<string, number> = {};
       st.statuses.forEach(s => { sMap[s.name] = s.count; });
@@ -8731,7 +8665,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         sMap['Confirmed'] || 0,
         sMap['Tentative'] || 0,
         sMap['Cancelled'] || 0,
-        st.staffTotal
+        st.staffTotal,
+        formatINR(st.agreementTotal),
+        formatINR(st.revenueTotal),
+        formatINR(st.receivedTotal)
       ];
     });
     exportDataToCSV('booking_analysis_report', headers, rows);
@@ -8820,17 +8757,64 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           <button
             type="button"
             onClick={() => {
-              setSelectedBranchFilter('All');
+              setSelectedBranchFilter(isBranchRestricted ? userBranch : 'All');
               setSelectedEmployeeFilter('All');
               setSelectedProjectFilter('All');
               setSelectedSourceFilter('All');
               setSelectedBookingStatus('All');
+              setDateFilterOption('Today');
             }}
             className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition-colors cursor-pointer"
           >
             Reset Filters
           </button>
         </div>
+
+        {/* Quick Branch Filter Pills Row inside Booking Analysis */}
+        {!isBranchRestricted && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-1">
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mr-1">
+              Branch Filter:
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedBranchFilter('All');
+                setSelectedEmployeeFilter('All');
+              }}
+              className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                selectedBranchFilter === 'All'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              All Branches
+            </button>
+            {branchOptions.map(b => {
+              const isSelected = selectedBranchFilter.toLowerCase() === b.name.toLowerCase();
+              return (
+                <button
+                  key={b.name}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBranchFilter(b.name);
+                    setSelectedEmployeeFilter('All');
+                  }}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-[#6b52d1] text-white border-[#6b52d1] shadow-xs'
+                      : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <span>{b.name}</span>
+                  <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                    {b.staffCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
           {/* Branch Filter */}
@@ -8845,6 +8829,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                 setSelectedEmployeeFilter('All');
               }}
               disabled={isBranchRestricted}
+              aria-label="Filter Booking Analysis by Branch Location"
               className={`w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl p-2.5 font-bold focus:border-indigo-500 focus:bg-white focus:outline-none shadow-2xs ${isBranchRestricted ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
             >
               {isBranchRestricted ? (
@@ -8852,11 +8837,11 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               ) : (
                 <>
                   <option value="All" className="text-slate-900 bg-white font-bold">All Branches ({getStoredStaffList().length} Staff)</option>
-                  <option value="Boisar" className="text-slate-900 bg-white font-bold">Boisar (4 Staff)</option>
-                  <option value="Palghar" className="text-slate-900 bg-white font-bold">Palghar (6 Staff)</option>
-                  <option value="Virar" className="text-slate-900 bg-white font-bold">Virar (5 Staff)</option>
-                  <option value="Saphale" className="text-slate-900 bg-white font-bold">Saphale (3 Staff)</option>
-                  <option value="Head Office" className="text-slate-900 bg-white font-bold">Head Office (2 Staff)</option>
+                  {branchOptions.map(b => (
+                    <option key={b.name} value={b.name} className="text-slate-900 bg-white font-bold">
+                      {b.name} ({b.staffCount} Staff)
+                    </option>
+                  ))}
                 </>
               )}
             </select>
@@ -8885,12 +8870,17 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
           {/* Project Filter with SearchableSelect */}
           <div>
+            <label className="block text-[10px] font-black text-slate-600 uppercase tracking-widest mb-1">
+              🏢 PROPERTY PROJECT
+            </label>
             <SearchableSelect
               label="Property Project"
               icon={Building2}
               placeholder={`All Projects (${getStoredMasterProjects().length})`}
               value={selectedProjectFilter}
               onChange={setSelectedProjectFilter}
+              className="w-full"
+              buttonClassName="w-full justify-between bg-slate-50 border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 font-bold hover:bg-slate-100/80 shadow-2xs"
               options={getStoredMasterProjects().map(p => ({
                 id: p,
                 label: p
@@ -8934,6 +8924,64 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               <option value="Cancelled" className="text-rose-900 bg-white font-bold">❌ Cancelled Bookings</option>
             </select>
           </div>
+        </div>
+      </div>
+
+      {/* Branch & Filtered Booking Analysis Executive KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Bookings</span>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold truncate max-w-[105px]">
+              {selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}
+            </span>
+          </div>
+          <p className="text-xl font-black text-slate-900 font-mono">{analysisMetrics.totalBookings}</p>
+          <p className="text-[10.5px] font-semibold text-slate-500">
+            <span className="text-teal-700 font-bold">{analysisMetrics.confirmedCount} Conf</span> ·{' '}
+            <span className="text-emerald-700 font-bold">{analysisMetrics.tentativeCount} Tent</span> ·{' '}
+            <span className="text-rose-600 font-bold">{analysisMetrics.cancelledCount} Canc</span>
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Agreement Value</span>
+          <p className="text-xl font-black text-emerald-700 font-mono truncate" title={formatINR(analysisMetrics.totalAgreementValue)}>
+            {formatINRCompact(analysisMetrics.totalAgreementValue)}
+          </p>
+          <p className="text-[10.5px] font-semibold text-slate-500 font-mono truncate">
+            {formatINR(analysisMetrics.totalAgreementValue)}
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Total Revenue</span>
+          <p className="text-xl font-black text-indigo-700 font-mono truncate" title={formatINR(analysisMetrics.totalRevenue)}>
+            {formatINRCompact(analysisMetrics.totalRevenue)}
+          </p>
+          <p className="text-[10.5px] font-semibold text-slate-500 font-mono truncate">
+            {formatINR(analysisMetrics.totalRevenue)}
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Amount Received</span>
+          <p className="text-xl font-black text-teal-700 font-mono truncate" title={formatINR(analysisMetrics.totalAmountReceived)}>
+            {formatINRCompact(analysisMetrics.totalAmountReceived)}
+          </p>
+          <p className="text-[10.5px] font-semibold text-slate-500 font-mono truncate">
+            {formatINR(analysisMetrics.totalAmountReceived)}
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1 col-span-2 lg:col-span-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Balance Receivable</span>
+          <p className="text-xl font-black text-amber-700 font-mono truncate" title={formatINR(analysisMetrics.totalBalanceReceivable)}>
+            {formatINRCompact(analysisMetrics.totalBalanceReceivable)}
+          </p>
+          <p className="text-[10.5px] font-semibold text-slate-500 font-mono truncate">
+            {formatINR(analysisMetrics.totalBalanceReceivable)}
+          </p>
         </div>
       </div>
 
@@ -9033,27 +9081,39 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               );
             })()}
 
-            {/* TAB 2: BRANCH TEAMS */}
-            {activeTab === 'Team' && (() => {
-              const activeTeams = branchTeamAggregates.filter(t => t.totalBookings > 0);
-              return activeTeams.length === 0 ? (
+            {/* TAB 2: BRANCH BREAKDOWN */}
+            {activeTab === 'Branch' && (() => {
+              const activeBranches = branchTeamAggregates.filter(b => b.totalBookings > 0);
+              return activeBranches.length === 0 ? (
                 <div className="p-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-500 text-xs font-semibold">
-                  No branch team bookings recorded for the selected filters.
+                  No branch bookings recorded for the selected filters.
                 </div>
               ) : (
-                activeTeams.map((team) => (
+                activeBranches.map((team) => (
                 <div key={team.branch} className="pt-4 first:pt-0 space-y-3">
-                  <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
                     <div>
-                      <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                        🏢 {team.branch} Branch Team
+                      <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                        <span>🏢 {team.branch} Branch</span>
+                        {selectedBranchFilter === 'All' && !isBranchRestricted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBranchFilter(team.branch);
+                              setSelectedEmployeeFilter('All');
+                            }}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer normal-case"
+                          >
+                            Filter Branch →
+                          </button>
+                        )}
                       </h4>
-                      <p className="text-[11px] text-slate-500 font-medium">
-                        {team.staffMembers.filter(st => st.staffTotal > 0).length} Active Contributors
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        {team.staffMembers.filter(st => st.staffTotal > 0).length} Active Contributors · Agreement: <strong className="font-mono text-slate-800">{formatINR(team.agreementValue)}</strong> · Revenue: <strong className="font-mono text-indigo-700">{formatINR(team.revenue)}</strong>
                       </p>
                     </div>
                     <span className="px-3 py-1 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-lg font-mono">
-                      {team.totalBookings} Team Bookings
+                      {team.totalBookings} Branch Bookings
                     </span>
                   </div>
 
@@ -9061,7 +9121,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                     {team.staffMembers.filter(st => st.staffTotal > 0).map(st => (
                       <div key={st.id} className="flex justify-between items-center text-xs">
                         <ClickableStaffName name={st.name} designation={st.designation} />
-                        <span className="font-mono font-bold text-slate-800">{st.staffTotal} Bookings</span>
+                        <span className="font-mono font-bold text-slate-800">
+                          {st.staffTotal} Bookings · {formatINRCompact(st.agreementTotal)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -9434,6 +9496,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   <th className="p-3.5 border-r border-slate-200/60 text-right">UNITS BOOKED</th>
                   <th className="p-3.5 border-r border-slate-200/60 text-right">TOTAL AREA (SQFT)</th>
                   <th className="p-3.5 border-r border-slate-200/60 text-right">AGREEMENT VALUE</th>
+                  <th className="p-3.5 border-r border-slate-200/60 text-right">REVENUE</th>
                   <th className="p-3.5 border-r border-slate-200/60 text-right">AVG RATE / SQFT</th>
                   <th className="p-3.5 border-r border-slate-200/60 text-right">AMOUNT RECEIVED</th>
                   <th className="p-3.5 text-right">BALANCE RECEIVABLE</th>
@@ -9442,7 +9505,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               <tbody className="divide-y divide-slate-100 font-sans text-slate-700">
                 {masterProjectBookingsSummary.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-400 font-semibold">
+                    <td colSpan={8} className="p-8 text-center text-slate-400 font-semibold">
                       No system bookings recorded yet matching current filter criteria.
                     </td>
                   </tr>
@@ -9453,6 +9516,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                       <td className="p-3.5 text-right font-mono text-slate-800 border-r border-slate-200/60">{row.count}</td>
                       <td className="p-3.5 text-right font-mono text-slate-800 border-r border-slate-200/60">{row.area}</td>
                       <td className="p-3.5 text-right font-mono font-bold text-slate-900 border-r border-slate-200/60">{row.value}</td>
+                      <td className="p-3.5 text-right font-mono font-bold text-indigo-700 border-r border-slate-200/60">{row.revenue}</td>
                       <td className="p-3.5 text-right font-mono text-slate-700 border-r border-slate-200/60">{row.avgRate}</td>
                       <td className="p-3.5 text-right font-mono text-teal-700 font-bold border-r border-slate-200/60">{row.received}</td>
                       <td className="p-3.5 text-right font-mono font-bold text-slate-900">{row.balance}</td>
@@ -9460,6 +9524,22 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   ))
                 )}
               </tbody>
+              {masterProjectBookingsSummary.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-100/80 border-t-2 border-slate-200 font-black text-slate-900">
+                    <td className="p-3.5 border-r border-slate-200/60">
+                      TOTAL ({selectedBranchFilter === 'All' ? 'ALL BRANCHES' : selectedBranchFilter.toUpperCase()})
+                    </td>
+                    <td className="p-3.5 text-right font-mono border-r border-slate-200/60">{analysisMetrics.confirmedCount}</td>
+                    <td className="p-3.5 text-right font-mono border-r border-slate-200/60">—</td>
+                    <td className="p-3.5 text-right font-mono border-r border-slate-200/60">{formatINR(analysisMetrics.totalAgreementValue)}</td>
+                    <td className="p-3.5 text-right font-mono text-indigo-700 border-r border-slate-200/60">{formatINR(analysisMetrics.totalRevenue)}</td>
+                    <td className="p-3.5 text-right font-mono border-r border-slate-200/60">—</td>
+                    <td className="p-3.5 text-right font-mono text-teal-700 border-r border-slate-200/60">{formatINR(analysisMetrics.totalAmountReceived)}</td>
+                    <td className="p-3.5 text-right font-mono">{formatINR(analysisMetrics.totalBalanceReceivable)}</td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </div>
