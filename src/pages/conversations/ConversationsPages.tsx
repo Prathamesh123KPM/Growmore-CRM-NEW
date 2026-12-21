@@ -1024,6 +1024,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       const params = new URLSearchParams(window.location.search);
       const f = params.get('filter');
       if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) return 'Missed';
+      if (f && f.toLowerCase() === 'upcoming') return 'upcoming';
       if (f && f.toLowerCase() !== 'all') return f;
     } catch {}
     return 'All';
@@ -1037,9 +1038,24 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         const f = params.get('filter');
         if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) {
           setStatusFilter('Missed');
+        } else if (f && f.toLowerCase() === 'upcoming') {
+          setStatusFilter('upcoming');
         } else if (f) {
           setStatusFilter(f);
         }
+        const bParam = params.get('branch');
+        if (bParam) {
+          const normalizedBranch = bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam;
+          setBranchFilter(normalizedBranch);
+        }
+        const drParam = params.get('dateRange');
+        if (drParam) {
+          setDateRangeFilter(drParam);
+        }
+        const fromParam = params.get('from');
+        const toParam = params.get('to');
+        if (fromParam !== null) setFromDate(fromParam);
+        if (toParam !== null) setToDate(toParam);
       } catch {}
     };
     window.addEventListener('popstate', syncFromUrl);
@@ -1051,10 +1067,31 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const [projectFilter, setProjectFilter] = React.useState('All');
   const [campaignFilter, setCampaignFilter] = React.useState('All');
   const [sourceFilter, setSourceFilter] = React.useState('All');
-  const [branchFilter, setBranchFilter] = React.useState('All');
-  const [dateRangeFilter, setDateRangeFilter] = React.useState('All Time');
-  const [fromDate, setFromDate] = React.useState('');
-  const [toDate, setToDate] = React.useState('');
+  const [branchFilter, setBranchFilter] = React.useState(() => {
+    try {
+      const bParam = new URLSearchParams(window.location.search).get('branch');
+      if (bParam) return bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam;
+    } catch {}
+    return 'All';
+  });
+  const [dateRangeFilter, setDateRangeFilter] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('dateRange') || 'All Time';
+    } catch {}
+    return 'All Time';
+  });
+  const [fromDate, setFromDate] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('from') || '';
+    } catch {}
+    return '';
+  });
+  const [toDate, setToDate] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('to') || '';
+    } catch {}
+    return '';
+  });
   const [showUpcomingOnly, setShowUpcomingOnly] = React.useState(false);
   const [selectedRecord, setSelectedRecord] = React.useState<SiteVisitRecord | null>(null);
 
@@ -1852,6 +1889,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-thin min-w-0 flex-1">
           {[
             { id: 'All', label: 'All SV', count: allVisitsList.length, color: 'text-slate-900 font-extrabold' },
+            { id: 'upcoming', label: 'Site Visit Schedule', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'scheduled' || (v.status || '').toLowerCase() === 'pending').length, color: 'text-indigo-700 font-extrabold' },
             { id: 'Pending', label: 'Pending', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'pending').length, color: 'text-purple-600' },
             { id: 'Conducted', label: 'Conducted', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'conducted').length, color: 'text-emerald-600' },
             { id: 'Booked', label: 'Booked', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'booked').length, color: 'text-emerald-700 font-extrabold' },
@@ -1922,6 +1960,20 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
             </div>
           )}
 
+          {/* Searchable Branch Combobox Dropdown (Strictly visible only to Admin) */}
+          {isUserOwner && (
+            <div>
+              <SearchableSelect
+                label="Branch"
+                icon={MapPin}
+                placeholder="All Branches (4)"
+                value={branchFilter}
+                onChange={setBranchFilter}
+                options={['Palghar HO', 'Boisar', 'Virar', 'Saphale']}
+              />
+            </div>
+          )}
+
           {/* Searchable Employee Combobox Dropdown */}
           <div>
             <SearchableSelect
@@ -1979,10 +2031,12 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
             >
               <option value="All Time">📅 All Time</option>
               <option value="Today">📅 Today</option>
+              <option value="Tomorrow">📅 Tomorrow</option>
+              <option value="This Week">📅 This Week</option>
               <option value="Yesterday">📅 Yesterday</option>
               <option value="Last 7 days">📅 Last 7 days</option>
               <option value="Last 30 days">📅 Last 30 days</option>
-              <option value="This month">📅 This month</option>
+              <option value="This Month">📅 This Month</option>
               <option value="Last month">📅 Last month</option>
               <option value="Quarterly">📅 Quarterly</option>
               <option value="Six months">📅 Six months</option>
@@ -2838,6 +2892,17 @@ function matchesDateRange(dateStr: string, range: string, customStart?: string, 
   if (range === 'Today') {
     return d.toDateString() === today.toDateString();
   }
+  if (range === 'Tomorrow') {
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return d.toDateString() === tomorrow.toDateString();
+  }
+  if (range === 'This Week') {
+    const weekEnd = new Date(today);
+    weekEnd.setDate(weekEnd.getDate() + 6);
+    weekEnd.setHours(23, 59, 59, 999);
+    return d >= today && d <= weekEnd;
+  }
   if (range === 'Yesterday') {
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
@@ -2853,7 +2918,7 @@ function matchesDateRange(dateStr: string, range: string, customStart?: string, 
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     return d >= thirtyDaysAgo && d <= now;
   }
-  if (range === 'This month') {
+  if (range === 'This month' || range === 'This Month') {
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }
   if (range === 'Last month') {
@@ -3174,6 +3239,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       const params = new URLSearchParams(window.location.search);
       const f = params.get('filter');
       if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) return 'Missed';
+      if (f && f.toLowerCase() === 'pending') return 'Pending';
       if (f) return f;
     } catch {}
     return 'All';
@@ -3187,9 +3253,23 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         const f = params.get('filter');
         if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) {
           setStatusFilter('Missed');
+        } else if (f && f.toLowerCase() === 'pending') {
+          setStatusFilter('Pending');
         } else if (f) {
           setStatusFilter(f);
         }
+        const bParam = params.get('branch');
+        if (bParam) {
+          setBranchFilter(bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam);
+        }
+        const drParam = params.get('dateRange');
+        if (drParam) {
+          setDateRangeFilter(drParam);
+        }
+        const fromParam = params.get('from');
+        const toParam = params.get('to');
+        if (fromParam !== null) setFromDate(fromParam);
+        if (toParam !== null) setToDate(toParam);
       } catch {}
     };
     window.addEventListener('popstate', syncFromUrl);
@@ -3197,13 +3277,35 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
     return () => window.removeEventListener('popstate', syncFromUrl);
   }, []);
   const [followupTypeFilter, setFollowupTypeFilter] = React.useState('All');
+  const [branchFilter, setBranchFilter] = React.useState(() => {
+    try {
+      const bParam = new URLSearchParams(window.location.search).get('branch');
+      if (bParam) return bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam;
+    } catch {}
+    return 'All';
+  });
   const [employeeFilter, setEmployeeFilter] = React.useState('All');
   const [projectFilter, setProjectFilter] = React.useState('All');
   const [campaignFilter, setCampaignFilter] = React.useState('All');
   const [sourceFilter, setSourceFilter] = React.useState('All');
-  const [dateRangeFilter, setDateRangeFilter] = React.useState('All Time');
-  const [fromDate, setFromDate] = React.useState('');
-  const [toDate, setToDate] = React.useState('');
+  const [dateRangeFilter, setDateRangeFilter] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('dateRange') || 'All Time';
+    } catch {}
+    return 'All Time';
+  });
+  const [fromDate, setFromDate] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('from') || '';
+    } catch {}
+    return '';
+  });
+  const [toDate, setToDate] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('to') || '';
+    } catch {}
+    return '';
+  });
   const [showUpcomingOnly, setShowUpcomingOnly] = React.useState(false);
   const [selectedRecord, setSelectedRecord] = React.useState<any | null>(null);
 
@@ -3631,6 +3733,12 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       const s = statusFilter.toLowerCase();
       if (s === 'overdue' || s === 'missed') {
         result = result.filter(f => isOverdueFollowup(f));
+      } else if (s === 'pending') {
+        result = result.filter(f => {
+          if (isOverdueFollowup(f)) return false;
+          const st = (f.status || '').toLowerCase();
+          return st === 'pending' || st === 'scheduled' || st === 'followup scheduled';
+        });
       } else if (s === 'scheduled') {
         result = result.filter(f => {
           const st = (f.status || '').toLowerCase();
@@ -3675,6 +3783,20 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       });
     }
 
+    // 4D. Branch Filter (for Admin / Owner view)
+    if (isUserOwner && branchFilter !== 'All') {
+      const bLower = branchFilter.toLowerCase();
+      result = result.filter(f => {
+        const inferredBranch = getSiteVisitBranch(f).toLowerCase();
+        const rawBranch = String((f as any).branch || (f as any).location || '').toLowerCase();
+        return (
+          inferredBranch.includes(bLower) ||
+          bLower.includes(inferredBranch) ||
+          (rawBranch && (rawBranch.includes(bLower) || bLower.includes(rawBranch)))
+        );
+      });
+    }
+
     // 5. Date Range & Custom From/To Filter
     if (fromDate || toDate) {
       result = result.filter(f => {
@@ -3700,7 +3822,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
     }
 
     return result;
-  }, [allFollowupsList, searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
+  }, [allFollowupsList, searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, isUserOwner, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
 
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(50);
@@ -3708,7 +3830,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
   // Reset pagination on filter change
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
+  }, [searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
 
   const totalPages = Math.ceil(filteredFollowups.length / pageSize) || 1;
   const paginatedFollowups = React.useMemo(() => {
@@ -3720,6 +3842,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
     setSearchTerm('');
     setStatusFilter('All');
     setFollowupTypeFilter('All');
+    setBranchFilter('All');
     setEmployeeFilter('All');
     setProjectFilter('All');
     setCampaignFilter('All');
@@ -3731,7 +3854,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
     setCurrentPage(1);
   };
 
-  const hasActiveFilters = searchTerm !== '' || statusFilter !== 'All' || followupTypeFilter !== 'All' || employeeFilter !== 'All' || projectFilter !== 'All' || campaignFilter !== 'All' || sourceFilter !== 'All' || dateRangeFilter !== 'All Time' || fromDate !== '' || toDate !== '' || showUpcomingOnly;
+  const hasActiveFilters = searchTerm !== '' || statusFilter !== 'All' || followupTypeFilter !== 'All' || branchFilter !== 'All' || employeeFilter !== 'All' || projectFilter !== 'All' || campaignFilter !== 'All' || sourceFilter !== 'All' || dateRangeFilter !== 'All Time' || fromDate !== '' || toDate !== '' || showUpcomingOnly;
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200 font-sans">
@@ -3753,7 +3876,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-thin min-w-0 flex-1">
           {[
             { id: 'All', label: 'All Follow-ups', count: allFollowupsList.length },
-            { id: 'Pending', label: 'Pending', count: allFollowupsList.filter(f => f.status === 'Pending').length },
+            { id: 'Pending', label: 'Pending', count: allFollowupsList.filter(f => !isOverdueFollowup(f) && ['pending', 'scheduled', 'followup scheduled'].includes((f.status || '').toLowerCase())).length },
             { id: 'Conducted', label: 'Conducted', count: allFollowupsList.filter(f => f.status === 'Conducted').length },
             { id: 'Scheduled', label: 'Scheduled', count: allFollowupsList.filter(f => f.status === 'Scheduled' || f.status === 'Followup Scheduled').length },
             { id: 'Missed', label: 'Missed', count: allFollowupsList.filter(isOverdueFollowup).length },
@@ -3826,6 +3949,20 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
             </select>
           </div>
 
+          {/* Searchable Branch Combobox Dropdown (Strictly visible only to Admin) */}
+          {isUserOwner && (
+            <div>
+              <SearchableSelect
+                label="Branch"
+                icon={MapPin}
+                placeholder="All Branches (4)"
+                value={branchFilter}
+                onChange={setBranchFilter}
+                options={['Palghar HO', 'Boisar', 'Virar', 'Saphale']}
+              />
+            </div>
+          )}
+
           {/* Searchable Employee Combobox Dropdown */}
           <div>
             <SearchableSelect
@@ -3883,10 +4020,12 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
             >
               <option value="All Time">📅 All Time</option>
               <option value="Today">📅 Today</option>
+              <option value="Tomorrow">📅 Tomorrow</option>
+              <option value="This Week">📅 This Week</option>
               <option value="Yesterday">📅 Yesterday</option>
               <option value="Last 7 days">📅 Last 7 days</option>
               <option value="Last 30 days">📅 Last 30 days</option>
-              <option value="This month">📅 This month</option>
+              <option value="This Month">📅 This Month</option>
               <option value="Last month">📅 Last month</option>
               <option value="Quarterly">📅 Quarterly</option>
               <option value="Six months">📅 Six months</option>
