@@ -11,6 +11,12 @@ import { goBackInCRM } from '../utils/navigationHistory';
 
 import { isBookedLead, parseAgreementValue } from '../leadRouting';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatLeadId, formatBookingId, getLeadAdminTooltip, getBookingAdminTooltip } from '../utils/formatUtils';
+import {
+  isAccountantUser,
+  isCancelledBookingRecord,
+  getBrokerageReceivedYesNo,
+  applyBrokerageReceivedUpdate
+} from '../utils/accountantBookingUtils';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -26,10 +32,11 @@ export default function BookingDetailsView({
   onUpdateLead
 }: BookingDetailsViewProps) {
   const isOwnerSandeep = !currentUser || currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || (currentUser.name || '').toLowerCase().includes('sandeep sharma');
+  const isAccountant = isAccountantUser(currentUser);
 
-  // Extract all confirmed active booked leads
+  // Extract all active booked leads plus cancelled booking records for audit tracking
   const bookedLeads = useMemo(() => {
-    return leads.filter(isBookedLead);
+    return leads.filter(l => isBookedLead(l) || isCancelledBookingRecord(l));
   }, [leads]);
 
   // Filters State
@@ -102,6 +109,7 @@ export default function BookingDetailsView({
   const [updateBankName, setUpdateBankName] = useState('');
   const [updateLoanAmount, setUpdateLoanAmount] = useState('');
   const [updateBrokerageStatus, setUpdateBrokerageStatus] = useState<'Pending' | 'Invoice Raised' | 'Partially Received' | 'Fully Received'>('Pending');
+  const [updateBrokerageReceivedYesNo, setUpdateBrokerageReceivedYesNo] = useState<'Yes' | 'No'>('No');
   const [updateBrokeragePercent, setUpdateBrokeragePercent] = useState('2');
   const [updateBrokerageAmount, setUpdateBrokerageAmount] = useState('');
   const [updateBrokerageReceivedAmount, setUpdateBrokerageReceivedAmount] = useState('');
@@ -169,6 +177,7 @@ export default function BookingDetailsView({
 
   // Open Update Milestone Modal
   const handleOpenUpdateModal = (lead: Lead) => {
+    if (isAccountant && isCancelledBookingRecord(lead)) return;
     setEditingLead(lead);
     setUpdateAgreementStatus(lead.agreementStatus || 'Pending');
     setUpdateAgreementDate(lead.agreementDate || '');
@@ -177,6 +186,7 @@ export default function BookingDetailsView({
     setUpdateBankName(lead.bankName || '');
     setUpdateLoanAmount(lead.loanAmount || '');
     setUpdateBrokerageStatus(lead.brokerageStatus || 'Pending');
+    setUpdateBrokerageReceivedYesNo(getBrokerageReceivedYesNo(lead));
     setUpdateBrokeragePercent(lead.brokeragePercent || '2');
     setUpdateBrokerageAmount(lead.brokerageAmount || '');
     setUpdateBrokerageReceivedAmount(lead.brokerageReceivedAmount || '');
@@ -189,6 +199,17 @@ export default function BookingDetailsView({
   const handleSaveMilestones = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLead) return;
+    if (isCancelledBookingRecord(editingLead)) {
+      setEditingLead(null);
+      return;
+    }
+
+    if (isAccountant) {
+      const updatedForAccountant = applyBrokerageReceivedUpdate(editingLead, updateBrokerageReceivedYesNo, currentUser);
+      onUpdateLead(updatedForAccountant);
+      setEditingLead(null);
+      return;
+    }
 
     const nowStr = formatDate(new Date());
     const logDetails = `Booking Milestone Updated. Loan: ${updateLoanStatus}${updateBankName ? ` (${updateBankName})` : ''}, Agreement: ${updateAgreementStatus}${updateAgreementNumber ? ` (Reg #${updateAgreementNumber})` : ''}, Brokerage: ${updateBrokerageStatus}${updateBrokerageReceivedAmount ? ` (₹${updateBrokerageReceivedAmount} received)` : ''}`;
@@ -202,6 +223,7 @@ export default function BookingDetailsView({
       bankName: updateBankName.trim(),
       loanAmount: updateLoanAmount.trim(),
       brokerageStatus: updateBrokerageStatus,
+      brokerageReceived: updateBrokerageReceivedYesNo,
       brokeragePercent: updateBrokeragePercent.trim(),
       brokerageAmount: updateBrokerageAmount.trim(),
       brokerageReceivedAmount: updateBrokerageReceivedAmount.trim(),
@@ -332,6 +354,7 @@ export default function BookingDetailsView({
     let conductedCount = 0;
 
     bookedLeads.forEach(l => {
+      if (isCancelledBookingRecord(l)) return;
       if (l.bookingConducted === true || l.bookingStatus === 'Conducted' || Boolean(l.bookingConductedAt) || Boolean(l.bookedAt)) {
         conductedCount++;
       }
@@ -822,13 +845,19 @@ export default function BookingDetailsView({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                      <button
-                        onClick={() => handleOpenUpdateModal(lead)}
-                        className="px-3 py-1.5 sm:px-3.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-2xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" /> Update Milestone
-                      </button>
-                      {lead.bookingApprovalStatus !== 'Cancelled' && (lead.status as string) !== 'Booking Cancelled' && (
+                      {!(isAccountant && isCancelledBookingRecord(lead)) ? (
+                        <button
+                          onClick={() => handleOpenUpdateModal(lead)}
+                          className="px-3 py-1.5 sm:px-3.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-2xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" /> {isAccountant ? 'Update Brokerage Status' : 'Update Milestone'}
+                        </button>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-2xl bg-slate-100 text-slate-500 border border-slate-200 font-bold text-xs">
+                          View Only (Cancelled)
+                        </span>
+                      )}
+                      {!isAccountant && lead.bookingApprovalStatus !== 'Cancelled' && (lead.status as string) !== 'Booking Cancelled' && (
                         <button
                           onClick={() => handleOpenCancelModal(lead)}
                           className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs rounded-2xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
@@ -1070,12 +1099,18 @@ export default function BookingDetailsView({
                       {lead.brokerageReceivedAmount && <span className="text-[10px] text-purple-700 font-bold block mt-0.5">₹{lead.brokerageReceivedAmount}</span>}
                     </td>
                     <td className="p-4 text-right">
-                      <button
-                        onClick={() => handleOpenUpdateModal(lead)}
-                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px] rounded-xl cursor-pointer"
-                      >
-                        Update
-                      </button>
+                      {!(isAccountant && isCancelledBookingRecord(lead)) ? (
+                        <button
+                          onClick={() => handleOpenUpdateModal(lead)}
+                          className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px] rounded-xl cursor-pointer"
+                        >
+                          {isAccountant ? 'Brokerage Status' : 'Update'}
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-1 bg-slate-100 text-slate-500 border border-slate-200 font-bold text-[10px] rounded-xl inline-block">
+                          View Only
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -1144,8 +1179,9 @@ export default function BookingDetailsView({
                     </label>
                     <select
                       value={updateLoanStatus}
+                      disabled={isAccountant}
                       onChange={(e) => setUpdateLoanStatus(e.target.value as any)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     >
                       <option value="Self Funded">Self Funded</option>
                       <option value="Applied">Applied</option>
@@ -1194,8 +1230,9 @@ export default function BookingDetailsView({
                     </label>
                     <select
                       value={updateAgreementStatus}
+                      disabled={isAccountant}
                       onChange={(e) => setUpdateAgreementStatus(e.target.value as any)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     >
                       <option value="Pending">Pending</option>
                       <option value="Drafted">Drafted</option>
@@ -1239,12 +1276,31 @@ export default function BookingDetailsView({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
+                      BROKERAGE RECEIVED (YES / NO)
+                    </label>
+                    <select
+                      value={updateBrokerageReceivedYesNo}
+                      onChange={(e) => {
+                        const val = e.target.value as 'Yes' | 'No';
+                        setUpdateBrokerageReceivedYesNo(val);
+                        setUpdateBrokerageStatus(val === 'Yes' ? 'Fully Received' : 'Pending');
+                      }}
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="No">No (Pending)</option>
+                      <option value="Yes">Yes (Received)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
                       BROKERAGE STATUS
                     </label>
                     <select
                       value={updateBrokerageStatus}
+                      disabled={isAccountant}
                       onChange={(e) => setUpdateBrokerageStatus(e.target.value as any)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     >
                       <option value="Pending">Pending</option>
                       <option value="Invoice Raised">Invoice Raised</option>
@@ -1261,10 +1317,11 @@ export default function BookingDetailsView({
                     </label>
                     <input
                       type="text"
+                      disabled={isAccountant}
                       placeholder="e.g. 75,000"
                       value={updateBrokerageReceivedAmount}
                       onChange={(e) => setUpdateBrokerageReceivedAmount(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>

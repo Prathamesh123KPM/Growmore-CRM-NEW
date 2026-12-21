@@ -52,6 +52,13 @@ import { isScheduledForTargetDate, isScheduledForToday, isDateExceeded, parseDat
 export { isScheduledForTargetDate, isScheduledForToday, isDateExceeded, parseDateSafe, isDateInFuture, isDateTodayOrFuture, getDaysDifferenceFromToday, formatDateHeading, isLeadTodayOrLast24Hours, isLeadToday, isLeadYesterdayOnwards };
 import { UnassignedLeadsAlertBanner } from '../../components/UnassignedLeadsAlertBanner';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../../services/pipelineStagesService';
+import {
+  isCancelledBookingRecord,
+  isTrackedBookingRecord,
+  getBrokerageReceivedYesNo,
+  applyBrokerageReceivedUpdate,
+  isAccountantUser
+} from '../../utils/accountantBookingUtils';
 
 // Sell.Do Metric Card helper
 export function SellDoMetricCard({
@@ -4285,39 +4292,48 @@ export function ExecutiveDashboardPage() {
   );
 }
 
-// 8. Accounts & Financial Money Dashboard (Strictly Money, Bookings, Collections & Revenue - NO LEADS)
+// 8. Accounts & Financial Money Dashboard (Active & Cancelled Bookings + Brokerage Tracking)
 export function AccountsDashboardPage({
   currentUser,
   leads = getCloudLeads(),
-  onViewChange
+  onViewChange,
+  onUpdateLead
 }: {
   currentUser?: Staff;
   leads?: Lead[];
   onViewChange?: (view: string, extraParam?: string) => void;
+  onUpdateLead?: (updatedLead: Lead) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [branchFilter, setBranchFilter] = useState('All');
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<'All' | 'Active' | 'Cancelled'>('All');
+  const [selectedBookingDetails, setSelectedBookingDetails] = useState<Lead | null>(null);
+  const [brokerageToast, setBrokerageToast] = useState<string | null>(null);
 
-  // Filter booked units / financial records created from staff work
+  // Include both active and cancelled bookings for complete financial & audit tracking
   const bookedUnits = useMemo(() => {
-    return leads.filter(l =>
-      l.status === 'Booked' ||
-      l.status === 'Deal Closed' ||
-      (l.status as string) === 'Won' ||
-      !!l.bookingValue ||
-      !!l.bookingCustomerName
-    );
+    return (leads || []).filter(isTrackedBookingRecord);
   }, [leads]);
 
-  // Financial Statistics Computation based on real staff bookings
+  const activeBookedUnits = useMemo(
+    () => bookedUnits.filter(u => !isCancelledBookingRecord(u)),
+    [bookedUnits]
+  );
+
+  const cancelledBookedUnits = useMemo(
+    () => bookedUnits.filter(isCancelledBookingRecord),
+    [bookedUnits]
+  );
+
+  // Financial Statistics Computation based on live active staff bookings (cancelled excluded from revenue totals)
   const stats = useMemo(() => {
     let totalRevenue = 0;
     let totalCollected = 0;
     let pendingApprovalsCount = 0;
 
-    bookedUnits.forEach(unit => {
-      const valStr = String(unit.bookingValue || unit.budget || '4500000').replace(/[^0-9]/g, '');
-      const val = parseInt(valStr, 10) || 4500000;
+    activeBookedUnits.forEach(unit => {
+      const valNum = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000);
+      const val = valNum > 0 ? valNum : 4500000;
       totalRevenue += val;
 
       const tokenVal = parseInt(String(unit.bookingTokenAmount || '100000').replace(/[^0-9]/g, ''), 10) || 100000;
@@ -4328,22 +4344,19 @@ export function AccountsDashboardPage({
       }
     });
 
-    // Baseline fallbacks if initial database has no bookings
-    if (totalRevenue === 0) totalRevenue = 425000000;
-    if (totalCollected === 0) totalCollected = 318000000;
-    const pendingBalance = totalRevenue - totalCollected;
+    const pendingBalance = Math.max(totalRevenue - totalCollected, 0);
 
     return {
       totalRevenue,
       totalCollected,
       pendingBalance,
-      bookedUnitsCount: Math.max(bookedUnits.length, 24),
-      demandLettersCount: 18,
-      pendingApprovalsCount: Math.max(pendingApprovalsCount, 3)
+      bookedUnitsCount: activeBookedUnits.length,
+      cancelledUnitsCount: cancelledBookedUnits.length,
+      pendingApprovalsCount
     };
-  }, [bookedUnits]);
+  }, [activeBookedUnits, cancelledBookedUnits]);
 
-  // Dynamic Branch Sales & Money Performance computed from staff work
+  // Dynamic Branch Sales & Money Performance computed from live active staff work
   const branchPerformance = useMemo(() => {
     const branches = [
       { branch: 'Palghar HO', target: 50000000, key: 'palghar' },
@@ -4356,22 +4369,15 @@ export function AccountsDashboardPage({
       let bRevenue = 0;
       let bCollected = 0;
 
-      bookedUnits.forEach(unit => {
-        const proj = (unit.projectInterested || unit.city || '').toLowerCase();
+      activeBookedUnits.forEach(unit => {
+        const proj = (unit.projectInterested || unit.city || unit.branch || '').toLowerCase();
         if (proj.includes(b.key)) {
-          const val = parseInt(String(unit.bookingValue || unit.budget || '4500000').replace(/[^0-9]/g, ''), 10) || 4500000;
+          const val = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000) || 4500000;
           const token = parseInt(String(unit.bookingTokenAmount || '100000').replace(/[^0-9]/g, ''), 10) || 100000;
           bRevenue += val;
           bCollected += token + Math.round(val * 0.4);
         }
       });
-
-      if (bRevenue === 0) {
-        if (b.key === 'palghar') { bRevenue = 50000000; bCollected = 46000000; }
-        else if (b.key === 'boisar') { bRevenue = 50000000; bCollected = 42000000; }
-        else if (b.key === 'virar') { bRevenue = 50000000; bCollected = 39000000; }
-        else if (b.key === 'saphale') { bRevenue = 45000000; bCollected = 35000000; }
-      }
 
       const pct = b.target > 0 ? Math.round((bCollected / b.target) * 100) : 0;
       return {
@@ -4381,26 +4387,52 @@ export function AccountsDashboardPage({
         pct
       };
     });
-  }, [bookedUnits]);
+  }, [activeBookedUnits]);
 
   const filteredBookedUnits = useMemo(() => {
     return bookedUnits.filter(u => {
+      const isCancelled = isCancelledBookingRecord(u);
+      if (bookingStatusFilter === 'Active' && isCancelled) return false;
+      if (bookingStatusFilter === 'Cancelled' && !isCancelled) return false;
+
       const q = searchQuery.toLowerCase().trim();
       const name = (u.bookingCustomerName || u.name || '').toLowerCase();
-      const proj = (u.projectInterested || '').toLowerCase();
-      const unitNo = (u.bookingUnitNo || '').toLowerCase();
+      const proj = (u.bookingProjectName || u.projectInterested || '').toLowerCase();
+      const unitNo = (u.bookingUnitNo || u.unitNumber || '').toLowerCase();
       const staffName = (u.assignedTo || u.siteVisitConductedByName || '').toLowerCase();
+      const reason = (u.cancellationReason || '').toLowerCase();
 
-      const matchesSearch = !q || name.includes(q) || proj.includes(q) || unitNo.includes(q) || staffName.includes(q);
-      const matchesBranch = branchFilter === 'All' || (u.projectInterested || '').toLowerCase().includes(branchFilter.toLowerCase());
+      const matchesSearch =
+        !q ||
+        name.includes(q) ||
+        proj.includes(q) ||
+        unitNo.includes(q) ||
+        staffName.includes(q) ||
+        reason.includes(q) ||
+        String(u.id || '').toLowerCase().includes(q);
+      const matchesBranch = branchFilter === 'All' || (u.projectInterested || u.branch || u.city || '').toLowerCase().includes(branchFilter.toLowerCase());
 
       return matchesSearch && matchesBranch;
     });
-  }, [bookedUnits, searchQuery, branchFilter]);
+  }, [bookedUnits, bookingStatusFilter, searchQuery, branchFilter]);
+
+  const handleToggleBrokerageReceived = (unit: Lead, nextVal: 'Yes' | 'No') => {
+    if (isCancelledBookingRecord(unit)) return;
+    if (!onUpdateLead) return;
+    const updated = applyBrokerageReceivedUpdate(unit, nextVal, currentUser);
+    onUpdateLead(updated);
+    if (selectedBookingDetails?.id === unit.id) {
+      setSelectedBookingDetails(updated);
+    }
+    setBrokerageToast(`Brokerage Received for ${unit.bookingCustomerName || unit.name} updated to ${nextVal}.`);
+    setTimeout(() => setBrokerageToast(null), 3500);
+  };
 
   const formatRupees = (amt: number) => {
     return formatINRCompact(amt);
   };
+
+  const isAccountant = isAccountantUser(currentUser);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200 font-sans pb-10">
@@ -4443,12 +4475,24 @@ export function AccountsDashboardPage({
         </div>
       </div>
 
+      {brokerageToast && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 shadow-xs">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {brokerageToast}
+          </span>
+          <button type="button" onClick={() => setBrokerageToast(null)} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 6 Executive Financial KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-emerald-500 transition-all">
           <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Total Revenue</span>
           <p className="text-xl font-black text-slate-800 font-mono truncate">{formatRupees(stats.totalRevenue)}</p>
-          <span className="text-[10px] text-emerald-600 font-bold block">Gross Sales Value</span>
+          <span className="text-[10px] text-emerald-600 font-bold block">Active Gross Sales</span>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-emerald-500 transition-all">
@@ -4463,22 +4507,28 @@ export function AccountsDashboardPage({
           <span className="text-[10px] text-amber-600 font-bold block">Pending Milestone Dues</span>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-[#00AFD1] transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Booked Property Units</span>
+        <div
+          onClick={() => setBookingStatusFilter('Active')}
+          className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-[#00AFD1] transition-all cursor-pointer"
+        >
+          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Active Booked Units</span>
           <p className="text-xl font-black text-[#00AFD1] font-mono truncate">{stats.bookedUnitsCount} Units</p>
-          <span className="text-[10px] text-slate-400 font-bold block">Confirmed Deals</span>
+          <span className="text-[10px] text-slate-400 font-bold block">Click to view active</span>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-emerald-500 transition-all">
-          <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Confirmed Allottees</span>
-          <p className="text-xl font-black text-emerald-600 font-mono truncate">{stats.bookedUnitsCount} Customers</p>
-          <span className="text-[10px] text-emerald-600 font-bold block">100% KYC Verified</span>
+        <div
+          onClick={() => setBookingStatusFilter('Cancelled')}
+          className="bg-rose-50/50 p-4 rounded-2xl border border-rose-200 shadow-2xs space-y-1.5 hover:border-rose-500 transition-all cursor-pointer"
+        >
+          <span className="text-[10px] font-black text-rose-700 uppercase tracking-wider block truncate">Cancelled Bookings</span>
+          <p className="text-xl font-black text-rose-600 font-mono truncate">{stats.cancelledUnitsCount} Cancelled</p>
+          <span className="text-[10px] text-rose-700 font-bold block">View-Only Tracking →</span>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-rose-500 transition-all">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5 hover:border-amber-500 transition-all">
           <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Pending Verification</span>
-          <p className="text-xl font-black text-rose-600 font-mono truncate">{stats.pendingApprovalsCount} Bookings</p>
-          <span className="text-[10px] text-rose-600 font-bold block">Action Required</span>
+          <p className="text-xl font-black text-amber-600 font-mono truncate">{stats.pendingApprovalsCount} Bookings</p>
+          <span className="text-[10px] text-amber-700 font-bold block">Admin Approval Queue</span>
         </div>
       </div>
 
@@ -4576,17 +4626,42 @@ export function AccountsDashboardPage({
 
       {/* Customer Money & Booking Ledger Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row justify-between sm:items-center gap-3 bg-slate-50/50">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row justify-between lg:items-center gap-3 bg-slate-50/50">
           <div>
             <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-emerald-500" />
-              Customer Booking Payment Ledger (Staff Deal Work)
+              Customer Booking & Cancelled Bookings Ledger
             </h3>
-            <p className="text-xs text-slate-400">Flat bookings, total agreement values, received payments, and assigned staff member</p>
+            <p className="text-xs text-slate-400">
+              Track active & cancelled bookings, view details, and update Brokerage Received (Yes/No) for active deals.
+            </p>
           </div>
 
-          {/* Search & Branch Filter */}
-          <div className="flex items-center gap-2">
+          {/* Filter Pills, Search & Branch Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center bg-white border border-slate-200 rounded-xl p-0.5 text-[11px] font-bold">
+              {([
+                { id: 'All', label: `All (${bookedUnits.length})` },
+                { id: 'Active', label: `Active (${activeBookedUnits.length})` },
+                { id: 'Cancelled', label: `Cancelled (${cancelledBookedUnits.length})` },
+              ] as const).map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setBookingStatusFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                    bookingStatusFilter === tab.id
+                      ? tab.id === 'Cancelled'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
               <input
@@ -4621,80 +4696,272 @@ export function AccountsDashboardPage({
                 <th className="px-4 py-3">Closing Staff Member</th>
                 <th className="px-4 py-3 text-right">Agreement Value</th>
                 <th className="px-4 py-3 text-right">Token Paid</th>
-                <th className="px-4 py-3 text-right">Balance Due</th>
+                <th className="px-4 py-3 text-center">Brokerage Received</th>
                 <th className="px-4 py-3 text-center">Accounts Status</th>
                 <th className="px-4 py-3 text-center">Quick Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(filteredBookedUnits.length > 0 ? filteredBookedUnits : [
-                { id: 'b1', name: 'Rohan Mehta', projectInterested: 'Palghar Fair Township', bookingUnitNo: 'A-102', bookingValue: '₹45,00,000', bookingTokenAmount: '₹1,00,000', bookingApprovalStatus: 'Approved', assignedTo: 'Pooja Pandey' },
-                { id: 'b2', name: 'Suresh Patil', projectInterested: 'Boisar Decent Skyrise', bookingUnitNo: 'B-304', bookingValue: '₹38,50,000', bookingTokenAmount: '₹50,000', bookingApprovalStatus: 'Pending Approval', assignedTo: 'Shubham Pandey' },
-                { id: 'b3', name: 'Ankita Shah', projectInterested: 'Virar Royal Heights', bookingUnitNo: 'C-501', bookingValue: '₹52,00,000', bookingTokenAmount: '₹2,00,000', bookingApprovalStatus: 'Approved', assignedTo: 'Arvind Sharma' },
-                { id: 'b4', name: 'Vikram Joshi', projectInterested: 'Saphale Rajlaxmi Park', bookingUnitNo: 'D-201', bookingValue: '₹42,00,000', bookingTokenAmount: '₹1,00,000', bookingApprovalStatus: 'Approved', assignedTo: 'Nandani Yadav' },
-              ]).map((unit: any) => {
-                const valStr = (unit.bookingValue || '₹45,00,000').replace(/[^0-9]/g, '');
-                const val = parseInt(valStr, 10) || 4500000;
-                const tokenStr = (unit.bookingTokenAmount || '₹1,00,000').replace(/[^0-9]/g, '');
-                const token = parseInt(tokenStr, 10) || 100000;
-                const pending = Math.max(val - token - Math.round(val * 0.3), 0);
-                const isPendingApprove = unit.bookingApprovalStatus === 'Pending Approval';
-                const staffName = unit.assignedTo || unit.siteVisitConductedByName || 'Pooja Pandey';
+              {filteredBookedUnits.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500 font-medium">
+                    {bookingStatusFilter === 'Cancelled'
+                      ? 'No cancelled booking records match your current filters.'
+                      : 'No booking records match your current filters.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredBookedUnits.map((unit) => {
+                  const val = parseAgreementValue(unit.bookingAgreementValue || (unit as any).agreementValue || unit.bookingValue || unit.budget || 4500000) || 4500000;
+                  const tokenStr = String(unit.bookingTokenAmount || '0').replace(/[^0-9]/g, '');
+                  const token = parseInt(tokenStr, 10) || 0;
+                  const isCancelled = isCancelledBookingRecord(unit);
+                  const isPendingApprove = unit.bookingApprovalStatus === 'Pending Approval';
+                  const staffName = unit.assignedTo || unit.siteVisitConductedByName || 'Unassigned';
+                  const brokerageYesNo = getBrokerageReceivedYesNo(unit);
 
-                return (
-                  <tr key={unit.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="font-bold text-slate-800">{unit.bookingCustomerName || unit.name}</p>
-                      <p className="text-[10px] text-slate-400">ID: {unit.id}</p>
-                    </td>
+                  return (
+                    <tr key={unit.id} className={`transition-colors ${isCancelled ? 'bg-rose-50/35 hover:bg-rose-50/60' : 'hover:bg-slate-50'}`}>
+                      <td className="px-4 py-3">
+                        <p className="font-bold text-slate-800">{unit.bookingCustomerName || unit.name}</p>
+                        <p className="text-[10px] text-slate-400">ID: {formatLeadId(unit)} {unit.phone ? `· ${unit.phone}` : ''}</p>
+                      </td>
 
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-slate-700">{unit.projectInterested || 'Growmore Township'}</p>
-                      <p className="text-[10px] font-bold text-[#00AFD1]">Unit {unit.bookingUnitNo || 'A-102'}</p>
-                    </td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-slate-700">{unit.bookingProjectName || unit.projectInterested || 'Growmore Township'}</p>
+                        <p className="text-[10px] font-bold text-[#00AFD1]">Unit {unit.bookingUnitNo || unit.unitNumber || '—'}</p>
+                      </td>
 
-                    <td className="px-4 py-3">
-                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        {staffName}
-                      </span>
-                    </td>
+                      <td className="px-4 py-3">
+                        <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                          <span className={`w-2 h-2 rounded-full ${isCancelled ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+                          {staffName}
+                        </span>
+                      </td>
 
-                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">
-                      {formatINR(val)}
-                    </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">
+                        {formatINR(val)}
+                      </td>
 
-                    <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">
-                      {formatINR(token)}
-                    </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">
+                        {token > 0 ? formatINR(token) : '—'}
+                      </td>
 
-                    <td className="px-4 py-3 text-right font-mono font-bold text-amber-600">
-                      {formatINR(pending)}
-                    </td>
+                      <td className="px-4 py-3 text-center">
+                        {isCancelled ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 border border-slate-200 font-bold text-[10px]"
+                            title="Cancelled bookings are view-only"
+                          >
+                            {brokerageYesNo} · View Only
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                            {(['Yes', 'No'] as const).map(opt => (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={!onUpdateLead}
+                                onClick={() => handleToggleBrokerageReceived(unit, opt)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition-colors cursor-pointer ${
+                                  brokerageYesNo === opt
+                                    ? opt === 'Yes'
+                                      ? 'bg-emerald-600 text-white shadow-2xs'
+                                      : 'bg-slate-700 text-white shadow-2xs'
+                                    : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
 
-                    <td className="px-4 py-3 text-center">
-                      <Badge variant={isPendingApprove ? 'amber' : 'emerald'}>
-                        {isPendingApprove ? 'Pending Verification' : 'Verified & Approved'}
-                      </Badge>
-                    </td>
+                      <td className="px-4 py-3 text-center">
+                        {isCancelled ? (
+                          <div className="inline-flex flex-col items-center">
+                            <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 font-black text-[10px]">
+                              🚫 Cancelled
+                            </span>
+                            {unit.cancellationReason && (
+                              <span className="text-[9.5px] text-rose-700 truncate max-w-[140px] mt-0.5" title={unit.cancellationReason}>
+                                {unit.cancellationReason}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge variant={isPendingApprove ? 'amber' : 'emerald'}>
+                            {isPendingApprove ? 'Pending Verification' : 'Verified & Approved'}
+                          </Badge>
+                        )}
+                      </td>
 
-                    <td className="px-4 py-3 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          onClick={() => onViewChange?.('bookings/details')}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px] border border-emerald-200 transition-colors cursor-pointer"
-                        >
-                          View Booking Details
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      <td className="px-4 py-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBookingDetails(unit)}
+                            className={`px-2.5 py-1 rounded-lg font-bold text-[10px] border transition-colors cursor-pointer ${
+                              isCancelled
+                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {isCancelled ? 'View Cancelled Details' : 'View Details'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Booking & Cancelled Booking Details Modal */}
+      {selectedBookingDetails && (() => {
+        const bk = selectedBookingDetails;
+        const isCancelled = isCancelledBookingRecord(bk);
+        const agreementNum = parseAgreementValue(bk.bookingAgreementValue || (bk as any).agreementValue || bk.bookingValue || bk.budget || 0);
+        const brokerageYesNo = getBrokerageReceivedYesNo(bk);
+
+        return (
+          <div
+            className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+            onClick={() => setSelectedBookingDetails(null)}
+          >
+            <div
+              className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={`p-5 text-white flex items-center justify-between ${isCancelled ? 'bg-gradient-to-r from-rose-900 via-slate-900 to-rose-950' : 'bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900'}`}>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white/15">
+                      {formatLeadId(bk)}
+                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                      isCancelled ? 'bg-rose-500/30 text-rose-200 border border-rose-400/40' : 'bg-emerald-500/30 text-emerald-200 border border-emerald-400/40'
+                    }`}>
+                      {isCancelled ? '🚫 Cancelled Booking — View Only' : 'Active Booking Record'}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-black mt-1">{bk.bookingCustomerName || bk.name}</h3>
+                  <p className="text-xs text-slate-300">
+                    {bk.bookingProjectName || bk.projectInterested || 'Growmore Project'} · Unit {bk.bookingUnitNo || bk.unitNumber || '—'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBookingDetails(null)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto text-xs">
+                {isCancelled && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black text-rose-800 uppercase text-[11px]">Cancellation Details (View-Only)</span>
+                      {bk.refundStatus && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-800 font-bold text-[10px]">
+                          Refund: {bk.refundStatus}
+                        </span>
+                      )}
+                    </div>
+                    <p><strong>Reason:</strong> {bk.cancellationReason || 'Cancelled Booking'}</p>
+                    {bk.cancellationNotes && <p><strong>Notes:</strong> {bk.cancellationNotes}</p>}
+                    <p className="text-[11px] text-rose-700">
+                      {bk.cancelledBy ? `Cancelled By: ${bk.cancelledBy}` : ''}{bk.cancelledAt ? ` · Cancelled At: ${formatDate(bk.cancelledAt)}` : ''}
+                    </p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
+                    <span className="text-[10px] font-black uppercase text-slate-400">Customer & Sales Attribution</span>
+                    <p className="font-bold text-slate-900">{bk.bookingCustomerName || bk.name}</p>
+                    <p className="font-mono text-slate-600">{bk.bookingCustomerPhone || bk.phone || '—'}</p>
+                    {bk.email && <p className="text-slate-500 truncate">{bk.email}</p>}
+                    <p className="text-slate-600 pt-1">Closing Executive: <strong>{bk.assignedTo || '—'}</strong></p>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
+                    <span className="text-[10px] font-black uppercase text-slate-400">Financial & Agreement Summary</span>
+                    <p className="font-black text-emerald-700 font-mono text-sm">
+                      Agreement: {agreementNum > 0 ? formatINR(agreementNum) : (bk.bookingValue || '—')}
+                    </p>
+                    <p className="text-slate-700">Token Paid: <strong>{bk.bookingTokenAmount || '—'}</strong></p>
+                    <p className="text-slate-700">Loan: <strong>{bk.loanStatus || 'Self Funded'}</strong>{bk.bankName ? ` (${bk.bankName})` : ''}</p>
+                    <p className="text-slate-700">Agreement Status: <strong>{bk.agreementStatus || 'Pending'}</strong>{bk.agreementNumber ? ` (#${bk.agreementNumber})` : ''}</p>
+                  </div>
+                </div>
+
+                {/* Brokerage Received Status Section */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-slate-500 block">
+                      Brokerage Received Status
+                    </span>
+                    <p className="text-xs font-bold text-slate-800 mt-0.5">
+                      Current Status: <span className={brokerageYesNo === 'Yes' ? 'text-emerald-700' : 'text-slate-700'}>{brokerageYesNo}</span>
+                      {bk.brokerageStatus ? ` (${bk.brokerageStatus})` : ''}
+                      {bk.brokerageReceivedAmount ? ` · ₹${bk.brokerageReceivedAmount}` : ''}
+                    </p>
+                    {isCancelled && (
+                      <p className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                        Editing is disabled because cancelled booking details are strictly view-only.
+                      </p>
+                    )}
+                    {!isCancelled && isAccountant && (
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        Accountant permissions: only Brokerage Received (Yes/No) can be edited here.
+                      </p>
+                    )}
+                  </div>
+
+                  {!isCancelled && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(['Yes', 'No'] as const).map(opt => (
+                        <button
+                          key={opt}
+                          type="button"
+                          disabled={!onUpdateLead}
+                          onClick={() => handleToggleBrokerageReceived(bk, opt)}
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-black border transition-colors cursor-pointer ${
+                            brokerageYesNo === opt
+                              ? opt === 'Yes'
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'bg-slate-800 border-slate-800 text-white'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Brokerage Received: {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBookingDetails(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer hover:bg-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

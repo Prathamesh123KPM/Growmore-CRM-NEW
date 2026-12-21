@@ -15,6 +15,12 @@ import { getStoredMasterProjects } from '../../projectsData';
 import { getStoredActiveCampaigns } from '../../services/metaApiService';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
+import {
+  isAccountantUser,
+  isCancelledBookingRecord,
+  getBrokerageReceivedYesNo,
+  applyBrokerageReceivedUpdate
+} from '../../utils/accountantBookingUtils';
 import { Lead, Staff } from '../../types';
 import { isBookedLead, isBookingPendingApproval, isBookingConfirmed, parseAgreementValue, formatLeadSourceDisplay } from '../../leadRouting';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
@@ -2079,6 +2085,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
   const [isEditingPopupRevenue, setIsEditingPopupRevenue] = useState(false);
 
   const isSandeepSharmaAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.role === 'Super Admin' || String(currentUser.name || '').toLowerCase().includes('sandeep sharma');
+  const isAccountant = isAccountantUser(currentUser);
 
   const handleAddPropertyBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2413,19 +2420,21 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
           >
             📋 Open 4-Step Tracker
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const res = runLocalStorageBookingCleanup();
-              setCleanupToast(`🧹 Cleanup complete: ${res.duplicatesRemoved} duplicates removed, ${res.orphansRemoved} orphans removed, ${res.fixedAmounts} amounts corrected.`);
-              setTimeout(() => setCleanupToast(null), 5000);
-              setSavedBookings([]);
-            }}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs rounded-xl shadow-xs cursor-pointer transition-all flex items-center gap-1.5"
-            title="Deduplicate bookings, remove orphans, and fix amounts"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Clean Duplicates
-          </button>
+          {!isAccountant && (
+            <button
+              type="button"
+              onClick={() => {
+                const res = runLocalStorageBookingCleanup();
+                setCleanupToast(`🧹 Cleanup complete: ${res.duplicatesRemoved} duplicates removed, ${res.orphansRemoved} orphans removed, ${res.fixedAmounts} amounts corrected.`);
+                setTimeout(() => setCleanupToast(null), 5000);
+                setSavedBookings([]);
+              }}
+              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs rounded-xl shadow-xs cursor-pointer transition-all flex items-center gap-1.5"
+              title="Deduplicate bookings, remove orphans, and fix amounts"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Clean Duplicates
+            </button>
+          )}
         </div>
       </div>
 
@@ -2500,12 +2509,14 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
             </div>
 
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="px-4 py-2 bg-gradient-to-r from-[#6b52d1] to-[#8b5cf6] hover:from-[#5b42c1] hover:to-[#7c3aed] text-white font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all flex items-center gap-1.5 shrink-0"
-            >
-              <Plus className="w-4 h-4" /> + Add Property Booking
-            </button>
+            {!isAccountant && (
+              <button
+                onClick={() => setIsAddModalOpen(true)}
+                className="px-4 py-2 bg-gradient-to-r from-[#6b52d1] to-[#8b5cf6] hover:from-[#5b42c1] hover:to-[#7c3aed] text-white font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all flex items-center gap-1.5 shrink-0"
+              >
+                <Plus className="w-4 h-4" /> + Add Property Booking
+              </button>
+            )}
           </div>
         </div>
 
@@ -3037,7 +3048,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <p className="text-emerald-800 font-semibold">Token Paid: {tokenStr}</p>
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-emerald-200/70">
                       <p className="text-purple-800 font-extrabold font-mono">Revenue: {revStr}</p>
-                      {!isEditingPopupRevenue && (
+                      {!isEditingPopupRevenue && !isAccountant && !isCancelledBookingRecord(ld || bk) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3050,7 +3061,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                         </button>
                       )}
                     </div>
-                    {isEditingPopupRevenue && (
+                    {isEditingPopupRevenue && !isAccountant && !isCancelledBookingRecord(ld || bk) && (
                       <div className="flex items-center gap-1.5 pt-1">
                         <input
                           type="text"

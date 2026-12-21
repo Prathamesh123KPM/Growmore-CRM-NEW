@@ -1803,6 +1803,7 @@ export default function App() {
                       currentUser={currentUser}
                       leads={leads}
                       onViewChange={changeView}
+                      onUpdateLead={handleUpdateLead}
                     />
                   ) : (
                     <DashboardPage

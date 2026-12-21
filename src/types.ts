@@ -226,6 +226,7 @@ export interface Lead {
   bankName?: string;
   loanAmount?: string;
   brokerageStatus?: 'Pending' | 'Invoice Raised' | 'Partially Received' | 'Fully Received';
+  brokerageReceived?: 'Yes' | 'No';
   brokeragePercent?: string;
   brokerageAmount?: string;
   brokerageReceivedAmount?: string;
