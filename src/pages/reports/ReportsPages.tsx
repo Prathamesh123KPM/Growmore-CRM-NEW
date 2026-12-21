@@ -28,6 +28,7 @@ import { SelectedEmployeeBookingOverviewCard } from '../../components/shared/Sel
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatTimeOnly, formatNumber, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { getBookingTimelineSummary } from '../../utils/bookingDatesUtils';
 import { extractBookingTokenAmount, formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
+import { extractAllInclusiveValueDisplay, resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { MASTER_PROJECTS_LIST, getProjectColor, getStoredMasterProjects, getProjectLocation, INITIAL_PROJECT_LOCATIONS, getActiveCRMStaff, getEmployeeLocation } from '../../projectsData';
 import { Lead, Staff } from '../../types';
@@ -1379,12 +1380,10 @@ export function ReportBuilderPage({
           rawVal = count * 4200000;
           valStr = `₹ ${(rawVal / 100000).toFixed(1)} Lakhs`;
         } else if (metric === 'Agreement Value (INR)') {
-          rawVal = staffLeads.reduce((acc, l) => {
-            const val = parseFloat((l.bookingValue || l.budget || '0').replace(/[^0-9.]/g, ''));
-            return acc + (isNaN(val) ? 3500000 : val * 100000);
-          }, 0);
-          count = Math.max(0, Math.round(rawVal / 3500000));
-          valStr = `₹ ${(rawVal / 10000000).toFixed(2)} Cr`;
+          const confirmedStaffLeads = staffLeads.filter(l => isLeadBookingConfirmed(l) || isBookingConfirmed(l));
+          rawVal = confirmedStaffLeads.reduce((acc, l) => acc + resolveOfficialAgreementValue(l), 0);
+          count = confirmedStaffLeads.length;
+          valStr = formatINRCompact(rawVal);
         } else {
           // First Contact SLA
           count = 12;
@@ -8568,7 +8567,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Brokerage Status', 'Booking Status', 'Closing Staff'
     ];
     const rows = filteredInvoiceRecords.map(inv => {
-      const val = parseAgreementValue(inv.bookingAgreementValue || (inv as any).agreementValue || inv.bookingValue || inv.budget || 0);
+      const val = resolveOfficialAgreementValue(inv);
       return [
         inv.invoiceNumber || 'Not Issued',
         inv.invoiceDate || '—',
@@ -8724,11 +8723,12 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       'Carpet Area',
       'Other Charges / Things',
       'Token Amount',
-      'Agreement Value',
+      'Agreement Value (Property Cost)',
+      'All-Inclusive Value (Reference)',
     ];
     const rows = filteredReportBookingLeads.map(lead => {
       const timeline = getBookingTimelineSummary(lead);
-      const val = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
+      const val = resolveOfficialAgreementValue(lead);
       return [
         lead.bookingCustomerName || lead.name,
         `${lead.bookingProjectName || lead.projectInterested || 'Project'}${lead.bookingUnitNo || lead.unitNumber ? ` · Unit ${lead.bookingUnitNo || lead.unitNumber}` : ''}`,
@@ -8746,6 +8746,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         lead.otherCharges || (lead as any).otherThings || '—',
         formatBookingTokenDisplay(lead),
         val > 0 ? formatINR(val) : '—',
+        extractAllInclusiveValueDisplay(lead) || '—',
       ];
     });
     exportDataToCSV('booking_submission_approval_accountability_report', headers, rows);
@@ -9675,7 +9676,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   </tr>
                 ) : (
                   filteredInvoiceRecords.map(inv => {
-                    const val = parseAgreementValue(inv.bookingAgreementValue || (inv as any).agreementValue || inv.bookingValue || inv.budget || 0);
+                    const val = resolveOfficialAgreementValue(inv);
                     const isCancelled = isCancelledBookingRecord(inv);
                     const brokYesNo = getBrokerageReceivedYesNo(inv);
                     return (
@@ -9988,8 +9989,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       });
 
       const achievedSales = staffBookedLeads.reduce((acc, l) => {
-        const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || (l as any).propertyValue || 0) || 0;
-        return acc + val;
+        return acc + resolveOfficialAgreementValue(l);
       }, 0);
 
       const resolvedTarget = resolveEmployeeTarget(st, getStoredEmployeeTargets());
@@ -10056,7 +10056,7 @@ export function RevenueReportPage({ currentUser }: { currentUser?: Staff }) {
       const pName = l.projectInterested || l.project || 'General Project Site';
       if (!projMap[pName]) projMap[pName] = { count: 0, value: 0, collected: 0 };
       projMap[pName].count += 1;
-      const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || (l as any).propertyValue || 0) || 0;
+      const val = resolveOfficialAgreementValue(l);
       projMap[pName].value += val;
       const rev = getBookingRevenue(l) || parseRupees((l as any).paidAmount || (l as any).bookingAmountPaid || l.bookingTokenAmount || (l as any).tokenAmount || 0);
       projMap[pName].collected += rev;

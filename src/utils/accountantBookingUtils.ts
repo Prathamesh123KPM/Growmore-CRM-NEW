@@ -1,5 +1,6 @@
 import type { Lead, Staff } from '../types';
 import { formatDate, parseRupees, getBookingRevenue } from './formatUtils';
+import { resolveOfficialAgreementValue } from './bookingAgreementUtils';
 
 export function isAccountantUser(user?: Staff | null): boolean {
   if (!user) return false;
@@ -634,8 +635,7 @@ export function computeAccountantBookingReportSummary(
     const brokYesNo = getBrokerageReceivedYesNo(unit);
     const staffName = resolveBookingEmployeeName(unit, staffList);
     const branch = resolveAccountantBookingBranch(unit, staffList);
-    const rawVal = unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0;
-    const agreementVal = parseRupees(rawVal) || 0;
+    const agreementVal = resolveOfficialAgreementValue(unit);
     const rawCollected =
       (unit as any).bookingAmountReceived ??
       (unit as any).amountReceived ??
@@ -733,13 +733,7 @@ export function computeAccountantDashboardStats(records: Lead[] = []): Accountan
 
     bookedUnitsCount += 1;
 
-    const rawAgreement =
-      unit.bookingAgreementValue ??
-      (unit as any).agreementValue ??
-      unit.bookingValue ??
-      unit.budget ??
-      0;
-    const agreementVal = Math.max(0, parseRupees(rawAgreement) || 0);
+    const agreementVal = resolveOfficialAgreementValue(unit);
     const commissionRevenue = Math.max(0, getBookingRevenue(unit) || 0);
 
     const rawCollected =
@@ -830,8 +824,7 @@ export function computeSelectedEmployeeAccountantOverview(params: {
       continue;
     }
     completedBookings.push(bk);
-    const agVal =
-      parseRupees(bk.bookingAgreementValue ?? (bk as any).agreementValue ?? bk.bookingValue ?? bk.budget ?? 0) || 0;
+    const agVal = resolveOfficialAgreementValue(bk);
     const revVal = getBookingRevenue(bk) || 0;
     totalAgreementValue += agVal;
     totalRevenue += revVal;

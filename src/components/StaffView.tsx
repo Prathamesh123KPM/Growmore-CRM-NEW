@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Staff, UserRole, Lead } from '../types';
+import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
 import { isBookingConfirmed } from '../leadRouting';
 import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getStoredRoles } from './SettingsView';
@@ -770,8 +771,7 @@ export default function StaffView({
             });
 
             const staffRealAchieved = staffBooked.reduce((acc, l) => {
-              const val = parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget) || 4500000;
-              return acc + val;
+              return acc + resolveOfficialAgreementValue(l);
             }, 0);
 
             const displayAchieved = staffRealAchieved > 0 ? staffRealAchieved : (staff.salesAchieved || 0);

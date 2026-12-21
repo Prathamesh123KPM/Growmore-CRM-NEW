@@ -18,6 +18,7 @@ import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services
 import { formatINR, formatINRCompact, formatDateOnly } from '../../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages } from '../../services/pipelineStagesService';
 import { isCancelledBookingRecord } from '../../utils/accountantBookingUtils';
+import { resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
 
 interface EmployeeProfilePageProps {
   staffId?: string;
@@ -127,7 +128,7 @@ export function EmployeeProfilePage({
   });
 
   const actualBookedTotal = bookedStaffLeads.reduce((acc, l) => {
-    return acc + (parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
+    return acc + resolveOfficialAgreementValue(l);
   }, 0);
 
   const achievedSales = actualBookedTotal;

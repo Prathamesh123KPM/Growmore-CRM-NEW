@@ -5,6 +5,7 @@ import { SelectedEmployeeAccountantOverview, getBrokerageReceivedYesNo, getInvoi
 import { resolveBookingApprovedAt, resolveBookingSubmittedAt } from '../../utils/bookingDatesUtils';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getBookingRevenue } from '../../utils/formatUtils';
 import { parseAgreementValue } from '../../leadRouting';
+import { resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
 
 interface SelectedEmployeeBookingOverviewCardProps {
   overview: SelectedEmployeeAccountantOverview;
@@ -167,10 +168,7 @@ export const SelectedEmployeeBookingOverviewCard: React.FC<SelectedEmployeeBooki
                   </tr>
                 ) : (
                   overview.completedBookings.map(bk => {
-                    const agVal =
-                      parseAgreementValue(
-                        bk.bookingAgreementValue ?? (bk as any).agreementValue ?? bk.bookingValue ?? bk.budget ?? 0
-                      ) || 0;
+                    const agVal = resolveOfficialAgreementValue(bk);
                     const revVal = getBookingRevenue(bk) || 0;
                     const subAt = resolveBookingSubmittedAt(bk);
                     const appAt = resolveBookingApprovedAt(bk);

@@ -117,6 +117,11 @@ import {
   isBookingOfferStage,
   resolveLeadBookingStage,
 } from '../utils/bookingStageUtils';
+import {
+  computeRevenueFromAgreementValue,
+  extractAllInclusiveValueDisplay,
+  resolveOfficialAgreementValueRaw,
+} from '../utils/bookingAgreementUtils';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
@@ -5377,8 +5382,9 @@ export default function LeadsView({
     setCustomProjectInput(existingProject);
     setIsCustomProjectMode(false);
 
-    // Save exact entered amount without budget fallback like "25 L"
-    setBookingAgreementValue(lead.bookingAgreementValue ? String(lead.bookingAgreementValue) : (lead.bookingValue && !lead.bookingValue.includes('-') ? String(lead.bookingValue) : ''));
+    // Official Property Cost is strictly Agreement Value (never All-Inclusive Value)
+    const rawAg = resolveOfficialAgreementValueRaw(lead);
+    setBookingAgreementValue(rawAg !== undefined && rawAg !== null ? String(rawAg).trim() : '');
     const existingToken = extractBookingTokenAmount(lead);
     setBookingTokenAmount(existingToken || '100000');
     setBookingUnitNumber(lead.unitNumber || '');
@@ -5391,7 +5397,7 @@ export default function LeadsView({
     setBookingOtherCharges(extractBookingOtherCharges(lead));
     setBookingFieldErrors({});
     setBookingBasicCost(lead.basicPropertyCost || '');
-    setBookingAllInclusive(lead.allInclusivePackage || '');
+    setBookingAllInclusive(extractAllInclusiveValueDisplay(lead));
     setBookingOffer(lead.offerApplied || '');
     setBookingCampaign(lead.campaign || '');
     setBookingSource(lead.source || 'Meta Ads');
@@ -5497,10 +5503,12 @@ export default function LeadsView({
       const approvalStatus = 'Pending Approval';
 
       const nowStr = formatDate(new Date());
-      // Exact entered amount preservation without hardcoded or budget fallback
-      const rawVal = (bookingAgreementValue || bookingAllInclusive || bookingBasicCost || '').trim();
+      // Exact entered Agreement Value (official property cost) preservation — NEVER mix All-Inclusive Value
+      const rawVal = (bookingAgreementValue || bookingBasicCost || '').trim();
       const valNum = parseAgreementValue(rawVal);
-      const formattedAgreementValue = rawVal ? (rawVal.startsWith('₹') ? rawVal : `₹ ${rawVal}`) : (valNum > 0 ? formatINR(valNum) : '—');
+      const formattedAgreementValue = valNum > 0
+        ? formatINR(valNum)
+        : (rawVal ? (rawVal.startsWith('₹') ? rawVal : `₹ ${rawVal}`) : '—');
       const targetStatus: LeadStatus = (bookingTargetStage ? resolveConfiguredStageName(bookingTargetStage, pipelineStages) : 'Booked') as LeadStatus;
 
       const isConducted = isBookingConducted;
@@ -5578,6 +5586,8 @@ export default function LeadsView({
         budget: formattedAgreementValue,
         bookingValue: formattedAgreementValue,
         bookingAgreementValue: formattedAgreementValue,
+        agreementValue: formattedAgreementValue !== '—' ? formattedAgreementValue : undefined,
+        agreementValueSource: bookingAgreementValue.trim() ? 'explicit_agreement_value' : 'basic_cost_fallback',
         unitNumber: activeUnit,
         propertyType: bookingPropertyType,
         unitType: bookingUnitType,
@@ -5586,6 +5596,7 @@ export default function LeadsView({
         saleableAreaSqft: bookingSaleableArea.trim(),
         basicPropertyCost: bookingBasicCost.trim(),
         allInclusivePackage: bookingAllInclusive.trim(),
+        allInclusiveValue: bookingAllInclusive.trim() || undefined,
         ...applyCanonicalTokenAmountFields({}, tokenCheck.numericValue),
         offerApplied: bookingOffer.trim(),
         brokerageAmount: bookingBrokerageAmount.trim(),
@@ -14851,27 +14862,53 @@ export default function LeadsView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
-                      BASIC PROPERTY COST
+                      AGREEMENT VALUE (OFFICIAL PROPERTY COST) <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. ₹ 40,00,000"
-                      value={bookingBasicCost}
-                      onChange={(e) => setBookingBasicCost(e.target.value)}
-                      className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-600 focus:outline-none"
+                      placeholder="e.g. ₹ 40,00,000 (Revenue calculation basis)"
+                      value={bookingAgreementValue}
+                      onChange={(e) => {
+                        const nextAg = e.target.value;
+                        setBookingAgreementValue(nextAg);
+                        const autoRev = computeRevenueFromAgreementValue(nextAg, bookingBrokeragePercent);
+                        if (autoRev > 0) {
+                          setBookingBrokerageAmount(String(autoRev));
+                        }
+                      }}
+                      className="w-full bg-white border border-emerald-400 rounded-xl p-2.5 text-xs text-emerald-950 font-extrabold focus:border-emerald-600 focus:outline-none"
                     />
+                    <span className="text-[9.5px] text-emerald-700 font-semibold block mt-0.5">
+                      Primary property cost used across all revenue &amp; branch reports.
+                    </span>
                   </div>
 
                   <div>
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      ALL-INCLUSIVE PACKAGE / STAMP DUTY INCLUDED?
+                      ALL-INCLUSIVE VALUE <span className="text-slate-400 text-[9px] font-normal lowercase">(reference only)</span>
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. All-Inclusive package with Stamp Duty & Registration"
+                      placeholder="e.g. ₹ 46,00,000 (incl. Stamp Duty & Reg)"
                       value={bookingAllInclusive}
                       onChange={(e) => setBookingAllInclusive(e.target.value)}
                       className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-500 focus:outline-none"
+                    />
+                    <span className="text-[9.5px] text-slate-400 font-medium block mt-0.5">
+                      Stored for reference only — never used for revenue calculation.
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                      BASIC PROPERTY COST <span className="text-slate-400 text-[9px] font-normal lowercase">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. ₹ 38,00,000"
+                      value={bookingBasicCost}
+                      onChange={(e) => setBookingBasicCost(e.target.value)}
+                      className="w-full bg-white border border-emerald-200 rounded-xl p-2.5 text-xs text-slate-800 font-medium focus:border-emerald-600 focus:outline-none"
                     />
                   </div>
 
@@ -14902,12 +14939,33 @@ export default function LeadsView({
 
                   <div>
                     <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
+                      BROKERAGE % (OF AGREEMENT VALUE)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 2"
+                      value={bookingBrokeragePercent}
+                      onChange={(e) => {
+                        const nextPct = e.target.value;
+                        setBookingBrokeragePercent(nextPct);
+                        const autoRev = computeRevenueFromAgreementValue(bookingAgreementValue || bookingBasicCost, nextPct);
+                        if (autoRev > 0) {
+                          setBookingBrokerageAmount(String(autoRev));
+                        }
+                      }}
+                      className="w-full bg-white border border-emerald-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase tracking-widest mb-1">
                       BROKERAGE AMOUNT (₹) <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="e.g. ₹ 50,000 / 1,00,000"
+                      placeholder="e.g. ₹ 80,000 / 1,00,000"
                       value={bookingBrokerageAmount}
                       onChange={(e) => setBookingBrokerageAmount(e.target.value)}
                       className="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-emerald-950 font-bold focus:border-emerald-600 focus:outline-none"

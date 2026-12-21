@@ -47,6 +47,11 @@ import {
   extractBookingTokenAmount,
   formatBookingTokenDisplay,
 } from '../utils/bookingValidationUtils';
+import {
+  computeRevenueFromAgreementValue,
+  extractAllInclusiveValueDisplay,
+  resolveOfficialAgreementValue,
+} from '../utils/bookingAgreementUtils';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -461,7 +466,7 @@ export default function BookingDetailsView({
         conductedCount++;
       }
       // Agreement Value Parse
-      const aVal = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
+      const aVal = resolveOfficialAgreementValue(l);
       if (aVal > 0) totalAgreementVal += aVal;
       // Step 2: Loan
       if (l.loanStatus === 'Sanctioned' || l.loanStatus === 'Disbursed') {
@@ -501,7 +506,7 @@ export default function BookingDetailsView({
   const handleExportCSV = () => {
     const headers = [
       'Customer Name', 'Phone', 'Email', 'Project Name', 'Unit Type', 'Unit No', 'Booking Stage', 'Carpet Area', 'Other Charges / Things',
-      'Agreement Value', 'Token Amount', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
+      'Agreement Value (Property Cost)', 'All-Inclusive Value (Reference)', 'Token Amount', 'Booking Submitted Date', 'Submitted By', 'Booking Approved Date', 'Approved By', 'Approval Turnaround',
       'Loan Status', 'Bank Name', 'Loan Sanction Amount',
       'Agreement Status', 'Agreement Reg No', 'Brokerage Status',
       'Invoice Number', 'Invoice Date',
@@ -520,9 +525,10 @@ export default function BookingDetailsView({
         l.carpetAreaSqft || (l as any).carpetArea || '',
         l.otherCharges || (l as any).otherThings || '',
         (() => {
-          const num = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget);
+          const num = resolveOfficialAgreementValue(l);
           return num > 0 ? formatINR(num) : '';
         })(),
+        extractAllInclusiveValueDisplay(l) || '—',
         formatBookingTokenDisplay(l),
         timeline.submittedAt ? formatDate(timeline.submittedAt) : (l.createdDate ? formatDate(l.createdDate) : ''),
         l.bookingApprovalRequestedBy || l.assignedTo || 'Unassigned',
@@ -973,8 +979,9 @@ export default function BookingDetailsView({
         /* CARD VIEW LAYOUT */
         <div className="space-y-4">
           {filteredBookingsWithInvoice.map((lead) => {
-            const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
-            const agreementVal = valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : 'Not specified');
+            const valNum = resolveOfficialAgreementValue(lead);
+            const agreementVal = valNum > 0 ? formatINR(valNum) : 'Not specified';
+            const allInclusiveRef = extractAllInclusiveValueDisplay(lead);
             const revNum = getBookingRevenue(lead);
             const expectedBrokerageNum = parseRupees(lead.brokerageAmount) || revNum;
             const brokerageRecdNum = parseRupees(lead.brokerageReceivedAmount) || 0;
@@ -1042,11 +1049,16 @@ export default function BookingDetailsView({
                   <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto justify-between sm:justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                     <div className="text-left sm:text-right">
                       <span className="text-[9px] sm:text-[10px] font-black text-slate-400 uppercase tracking-widest block">
-                        AGREEMENT VALUE
+                        AGREEMENT VALUE (COST)
                       </span>
                       <span className="text-xs sm:text-sm font-black text-emerald-700">
                         {agreementVal}
                       </span>
+                      {allInclusiveRef && (
+                        <span className="block text-[9.5px] text-slate-500 font-medium">
+                          All-Incl. (Ref): {allInclusiveRef}
+                        </span>
+                      )}
                     </div>
                     <div className="text-left sm:text-right border-l border-slate-200 pl-3">
                       <span className="text-[9px] sm:text-[10px] font-black text-slate-400 uppercase tracking-widest block">
@@ -1325,10 +1337,15 @@ export default function BookingDetailsView({
                     <td className="p-4 font-bold text-emerald-700 font-mono">
                       <div>
                         {(() => {
-                          const valNum = parseAgreementValue(lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? lead.budget);
-                          return valNum > 0 ? formatINR(valNum) : (typeof lead.bookingValue === 'string' && lead.bookingValue && !lead.bookingValue.includes('[object') ? lead.bookingValue : '-');
+                          const valNum = resolveOfficialAgreementValue(lead);
+                          return valNum > 0 ? formatINR(valNum) : '-';
                         })()}
                       </div>
+                      {extractAllInclusiveValueDisplay(lead) && (
+                        <span className="block text-[10px] font-sans font-semibold text-slate-500 mt-0.5">
+                          All-Incl. (Ref): {extractAllInclusiveValueDisplay(lead)}
+                        </span>
+                      )}
                       {extractBookingTokenAmount(lead) && (
                         <span className="block text-[10px] font-bold text-slate-500 mt-0.5">
                           Token: {formatBookingTokenDisplay(lead)}
@@ -1457,9 +1474,9 @@ export default function BookingDetailsView({
                   Update 4-Step Progress for {editingLead.bookingCustomerName || editingLead.name}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  Project: {editingLead.projectInterested} · Unit: {editingLead.unitNumber || 'N/A'} · Value: {(() => {
-                    const num = parseAgreementValue(editingLead.bookingAgreementValue ?? (editingLead as any).agreementValue ?? editingLead.bookingValue ?? editingLead.budget);
-                    return num > 0 ? formatINR(num) : (typeof editingLead.bookingValue === 'string' && editingLead.bookingValue && !editingLead.bookingValue.includes('[object') ? editingLead.bookingValue : 'Not specified');
+                  Project: {editingLead.projectInterested} · Unit: {editingLead.unitNumber || 'N/A'} · Agreement Value: {(() => {
+                    const num = resolveOfficialAgreementValue(editingLead);
+                    return num > 0 ? formatINR(num) : 'Not specified';
                   })()}
                 </p>
               </div>
@@ -1636,14 +1653,21 @@ export default function BookingDetailsView({
 
                   <div>
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                      BROKERAGE %
+                      BROKERAGE % (OF AGREEMENT VALUE)
                     </label>
                     <input
                       type="text"
                       disabled={isAccountant}
                       placeholder="e.g. 2"
                       value={updateBrokeragePercent}
-                      onChange={(e) => setUpdateBrokeragePercent(e.target.value)}
+                      onChange={(e) => {
+                        const nextPct = e.target.value;
+                        setUpdateBrokeragePercent(nextPct);
+                        const autoBrok = computeRevenueFromAgreementValue(editingLead, nextPct);
+                        if (autoBrok > 0) {
+                          setUpdateBrokerageAmount(String(autoBrok));
+                        }
+                      }}
                       className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold font-mono text-slate-800 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-700 disabled:cursor-not-allowed"
                     />
                   </div>

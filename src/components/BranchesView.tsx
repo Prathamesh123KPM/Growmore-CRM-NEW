@@ -43,6 +43,7 @@ import { updateStoredStaff } from '../data';
 import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted, isActualBranchHead } from '../leadRouting';
 import { isLeadSiteVisitConducted } from '../services/crmMetricsService';
 import { formatINR, formatINRCompact, getBookingRevenue } from '../utils/formatUtils';
+import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
 import { DEFAULT_EMPLOYEE_TARGETS } from './EmployeeTargetsPage';
 
@@ -306,7 +307,7 @@ export default function BranchesView({
       // Check Booking Closed (Only confirmed bookings)
       if (isBookingConfirmed(l)) {
         map[bName].bookingsClosed += 1;
-        const dealVal = parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget);
+        const dealVal = resolveOfficialAgreementValue(l);
         map[bName].salesAchieved += dealVal;
         const revVal = getBookingRevenue(l);
         map[bName].revenueCollected += revVal;
@@ -814,7 +815,7 @@ export default function BranchesView({
         const mySvDone = myOwnLeads.filter(l => (isLeadSiteVisitConducted(l) || isSiteVisitCompleted(l)) && !isBookedLead(l)).length;
         const myConfirmed = myOwnLeads.filter(isBookingConfirmed);
         const myBkDone = myConfirmed.length;
-        const mySalesDone = myConfirmed.reduce((sum, l) => sum + parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget), 0);
+        const mySalesDone = myConfirmed.reduce((sum, l) => sum + resolveOfficialAgreementValue(l), 0);
         const myRevDone = myConfirmed.reduce((sum, l) => sum + getBookingRevenue(l), 0);
 
         return (

@@ -182,6 +182,8 @@ export interface Lead {
   starredNoteIds?: string[];
   basicPropertyCost?: string;
   allInclusivePackage?: string;
+  allInclusiveValue?: string | number;
+  agreementValueSource?: 'explicit_agreement_value' | 'basic_cost_fallback' | string;
   offerApplied?: string;
   address?: string;
   district?: string;

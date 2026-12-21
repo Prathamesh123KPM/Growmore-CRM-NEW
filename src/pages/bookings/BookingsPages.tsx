@@ -61,6 +61,10 @@ import {
   resolveLeadBookingStage,
 } from '../../utils/bookingStageUtils';
 import {
+  extractAllInclusiveValueDisplay,
+  resolveOfficialAgreementValue,
+} from '../../utils/bookingAgreementUtils';
+import {
   buildBookingSubmissionMetadata,
   buildBookingApprovalMetadata,
   resolveBookingSubmittedAt,
@@ -124,11 +128,7 @@ export function computeBookingsTotalRevenue(bookingsList: BookingItem[], leads: 
  */
 export function safeGetAgreementValue(lead?: Lead | null): number {
   if (!lead) return 0;
-  const rawBudget = lead.budget;
-  const budgetStr = typeof rawBudget === 'string' ? rawBudget : (typeof rawBudget === 'number' ? String(rawBudget) : '');
-  const budgetClean = budgetStr && !budgetStr.includes('-') ? budgetStr : '';
-  const candidate = lead.bookingAgreementValue ?? (lead as any).agreementValue ?? lead.bookingValue ?? budgetClean;
-  return parseAgreementValue(candidate);
+  return resolveOfficialAgreementValue(lead);
 }
 
 // 👑 Full Booking Review & Confirmation Modal
@@ -169,6 +169,7 @@ function FullBookingModal({
   const [editRevenue, setEditRevenue] = useState(initialRevNum > 0 ? String(initialRevNum) : '');
   const [editTokenAmount, setEditTokenAmount] = useState(extractBookingTokenAmount(lead));
   const [editBasicCost, setEditBasicCost] = useState(lead.basicPropertyCost || '');
+  const [editAllInclusive, setEditAllInclusive] = useState(extractAllInclusiveValueDisplay(lead));
   const [editLoanStatus, setEditLoanStatus] = useState(lead.loanStatus || '');
   const [editBankName, setEditBankName] = useState(lead.bankName || '');
   const [editLoanAmount, setEditLoanAmount] = useState(lead.loanAmount || '');
@@ -177,8 +178,12 @@ function FullBookingModal({
   React.useEffect(() => {
     if (isEditing) return;
     const rev = getBookingRevenue(lead);
+    const agVal = safeGetAgreementValue(lead);
     setEditRevenue(rev > 0 ? String(rev) : '');
+    setEditAgreementValue(agVal > 0 ? String(agVal) : '');
     setEditTokenAmount(extractBookingTokenAmount(lead));
+    setEditBasicCost(lead.basicPropertyCost || '');
+    setEditAllInclusive(extractAllInclusiveValueDisplay(lead));
     setEditCarpetArea(extractBookingCarpetArea(lead));
     setEditOtherCharges(extractBookingOtherCharges(lead));
     setEditBookingStage(resolveLeadBookingStage(lead));
@@ -250,6 +255,8 @@ function FullBookingModal({
       bookingConfirmationStage: stageFields.bookingConfirmationStage,
       bookingOfferCategory: stageFields.bookingOfferCategory,
       bookingAgreementValue: parseAgreementValue(editAgreementValue) || (editAgreementValue ? String(editAgreementValue).trim() : undefined),
+      agreementValue: parseAgreementValue(editAgreementValue) || (editAgreementValue ? String(editAgreementValue).trim() : undefined),
+      agreementValueSource: 'explicit_agreement_value',
       bookingValue: parseAgreementValue(editAgreementValue) > 0 ? formatINR(parseAgreementValue(editAgreementValue)) : (editAgreementValue ? String(editAgreementValue).trim() : undefined),
       bookingRevenue: revValue,
       revenue: revValue,
@@ -260,6 +267,8 @@ function FullBookingModal({
         ? applyCanonicalTokenAmountFields({}, tokenCheck.numericValue)
         : {}),
       basicPropertyCost: editBasicCost.trim(),
+      allInclusivePackage: editAllInclusive.trim(),
+      allInclusiveValue: editAllInclusive.trim() || undefined,
       loanStatus: editLoanStatus as any,
       bankName: editBankName.trim(),
       loanAmount: editLoanAmount.trim(),
@@ -375,13 +384,18 @@ function FullBookingModal({
         {/* ── TOP KPI SUMMARY TILES ── */}
         <div className="px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
-            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Total Agreement Value</span>
+            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Agreement Value (Cost)</span>
             <p className="text-xl font-black text-emerald-700 font-mono mt-0.5">
               {(() => {
                 const num = safeGetAgreementValue(lead);
                 return num > 0 ? formatINR(num) : '—';
               })()}
             </p>
+            {extractAllInclusiveValueDisplay(lead) && (
+              <span className="text-[9.5px] font-semibold text-slate-500 block truncate mt-0.5" title="Reference only — not included in revenue">
+                All-Incl. (Ref): {extractAllInclusiveValueDisplay(lead)}
+              </span>
+            )}
           </div>
           <div className="bg-purple-50/70 p-3.5 rounded-2xl border border-purple-200/80">
             <div className="flex items-center justify-between gap-1">
@@ -563,13 +577,23 @@ function FullBookingModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Agreement Value *</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">Agreement Value (Property Cost) *</label>
                   <input
                     type="text"
                     required
                     value={editAgreementValue}
                     onChange={(e) => setEditAgreementValue(e.target.value)}
                     className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-emerald-700 focus:outline-none focus:border-purple-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase mb-1">All-Inclusive Value (Ref)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ₹ 46,00,000"
+                    value={editAllInclusive}
+                    onChange={(e) => setEditAllInclusive(e.target.value)}
+                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-mono text-slate-700 focus:outline-none focus:border-purple-600"
                   />
                 </div>
                 <div>
@@ -795,7 +819,7 @@ function FullBookingModal({
 
                   <div className="space-y-2">
                     <div className="flex justify-between items-center bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200">
-                      <span className="font-bold text-emerald-900">Total Agreement Value:</span>
+                      <span className="font-bold text-emerald-900">Agreement Value (Official Property Cost):</span>
                       <strong className="text-base font-black text-emerald-800 font-mono">
                         {(() => {
                           const num = safeGetAgreementValue(lead);
@@ -834,8 +858,8 @@ function FullBookingModal({
                     </div>
 
                     <div className="flex justify-between items-center text-xs px-1">
-                      <span className="text-slate-500 font-medium">Package / Inclusions:</span>
-                      <span className="text-slate-700 font-semibold">{lead.allInclusivePackage || '—'}</span>
+                      <span className="text-slate-500 font-medium">All-Inclusive Value (Reference Only):</span>
+                      <span className="text-slate-700 font-semibold font-mono">{extractAllInclusiveValueDisplay(lead) || '—'}</span>
                     </div>
 
                     <div className="flex justify-between items-center text-xs px-1">
@@ -1044,6 +1068,7 @@ export function AdminBookingsPage({
   const [newBookingFieldErrors, setNewBookingFieldErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [newBookingStage, setNewBookingStage] = useState('Confirmed');
   const [newAgreementValue, setNewAgreementValue] = useState('4500000');
+  const [newAllInclusive, setNewAllInclusive] = useState('');
   const [newTokenPaid, setNewTokenPaid] = useState('100000');
   const [newSalesExecutive, setNewSalesExecutive] = useState('Nilesh Bhagat');
   const [newNotes, setNewNotes] = useState('');
@@ -1359,7 +1384,11 @@ export function AdminBookingsPage({
         unitNumber: newUnitNumber.trim() || targetLead.unitNumber || '',
         unitType: newConfig || targetLead.unitType || '',
         bookingAgreementValue: valStr,
+        agreementValue: valStr,
+        agreementValueSource: 'explicit_agreement_value',
         bookingValue: valStr,
+        allInclusivePackage: newAllInclusive.trim(),
+        allInclusiveValue: newAllInclusive.trim() || undefined,
         ...applyCanonicalTokenAmountFields({}, tokenCheck.numericValue),
         bookingIdempotencyKey: idemKey,
         status: 'Booked',
@@ -1391,6 +1420,7 @@ export function AdminBookingsPage({
       setNewUnitNumber('');
       setNewCarpetArea('');
       setNewOtherCharges('');
+      setNewAllInclusive('');
       setNewTokenPaid('100000');
       setNewBookingFieldErrors({});
       setNewNotes('');
@@ -1442,10 +1472,14 @@ export function AdminBookingsPage({
       otherCharges: 'Parking ₹ 1,50,000 + Club & Society Charges',
       otherThings: 'Parking ₹ 1,50,000 + Club & Society Charges',
       bookingAgreementValue: valStr,
+      agreementValue: valStr,
+      agreementValueSource: 'explicit_agreement_value',
       bookingValue: valStr,
       bookingTokenAmount: '₹1,00,000',
       tokenAmount: 100000,
-      basicPropertyCost: formatINR(valNum * 0.9),
+      basicPropertyCost: formatINR(Math.round(valNum * 0.9)),
+      allInclusivePackage: formatINR(Math.round(valNum * 1.12)),
+      allInclusiveValue: formatINR(Math.round(valNum * 1.12)),
       loanStatus: 'Applied',
       bankName: 'HDFC Bank',
       loanAmount: formatINR(valNum * 0.8),
@@ -1995,13 +2029,23 @@ export function AdminBookingsPage({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Agreement Value (₹) *</label>
+                  <label className="block text-slate-700 font-bold mb-1">Agreement Value (Property Cost) (₹) *</label>
                   <input
                     type="number"
                     required
                     value={newAgreementValue}
                     onChange={(e) => setNewAgreementValue(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">All-Inclusive Value (Ref)</label>
+                  <input
+                    type="text"
+                    placeholder="Optional (not for revenue)"
+                    value={newAllInclusive}
+                    onChange={(e) => setNewAllInclusive(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono text-slate-700 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
                 <div>
@@ -2433,6 +2477,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
   const [otherChargesInput, setOtherChargesInput] = useState('');
   const [addBookingErrors, setAddBookingErrors] = useState<{ carpetArea?: string; otherCharges?: string; tokenAmount?: string }>({});
   const [dealValue, setDealValue] = useState('3500000');
+  const [allInclusiveInput, setAllInclusiveInput] = useState('');
   const [bookingRevenueInput, setBookingRevenueInput] = useState('');
   const [tokenPaid, setTokenPaid] = useState('100000');
   const [bookedBySales, setBookedBySales] = useState(currentUser?.name || 'Sandeep Sharma');
@@ -2540,7 +2585,11 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         bookingUnitNo: unitNumber.trim() || targetLead.bookingUnitNo || '101',
         unitNumber: unitNumber.trim() || targetLead.unitNumber || '101',
         bookingAgreementValue: valStr,
+        agreementValue: valStr,
+        agreementValueSource: 'explicit_agreement_value',
         bookingValue: valStr,
+        allInclusivePackage: allInclusiveInput.trim(),
+        allInclusiveValue: allInclusiveInput.trim() || undefined,
         bookingRevenue: revValue ?? getBookingRevenue(targetLead) ?? undefined,
         revenue: revValue ?? (targetLead as any).revenue,
         revenueAmount: revValue ?? (targetLead as any).revenueAmount,
@@ -2609,6 +2658,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       setUnitNumber('');
       setCarpetAreaInput('');
       setOtherChargesInput('');
+      setAllInclusiveInput('');
       setTokenPaid('100000');
       setAddBookingErrors({});
       setBookingRevenueInput('');
@@ -3322,7 +3372,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
-                    Total Deal Value (₹) <span className="text-rose-500">*</span>
+                    Agreement Value (Property Cost) (₹) <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="number"
@@ -3404,6 +3454,19 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                     <p className="text-[10px] font-bold text-rose-600 mt-1">{addBookingErrors.otherCharges}</p>
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  All-Inclusive Value <span className="text-slate-400 text-[10px] font-normal lowercase">(reference only — not used for revenue)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. ₹ 40,00,000 (incl. Stamp Duty & Reg)"
+                  value={allInclusiveInput}
+                  onChange={(e) => setAllInclusiveInput(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono text-slate-700 focus:outline-none focus:border-emerald-500"
+                />
               </div>
 
               <div>
@@ -3582,7 +3645,12 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
                   <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-1.5">
                     <span className="block text-[10px] font-black text-emerald-800 uppercase tracking-wider">Financials</span>
-                    <p className="font-black text-emerald-900 text-sm font-mono mt-1">Agreement: {bk.agreementValue || '—'}</p>
+                    <p className="font-black text-emerald-900 text-sm font-mono mt-1">Agreement Value (Cost): {bk.agreementValue || '—'}</p>
+                    {extractAllInclusiveValueDisplay(ld || bk) && (
+                      <p className="text-slate-600 text-[11px] font-medium">
+                        All-Inclusive (Ref): <strong className="font-mono text-slate-700">{extractAllInclusiveValueDisplay(ld || bk)}</strong>
+                      </p>
+                    )}
                     <p className="text-emerald-800 font-semibold">Token Paid: {tokenStr}</p>
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-emerald-200/70">
                       <p className="text-purple-800 font-extrabold font-mono">Revenue: {revStr}</p>

@@ -2,6 +2,7 @@ import { Lead, Staff } from '../types';
 import { getLeadBranch, isBookingConfirmed, isAdminStaff, parseAgreementValue } from '../leadRouting';
 import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getBookingRevenue, parseRupees } from './formatUtils';
+import { resolveOfficialAgreementValue } from './bookingAgreementUtils';
 import { isLeadMatchingReportDateFilter } from './dateUtils';
 import { isCancelledBookingRecord } from './accountantBookingUtils';
 import { matchesBookingStageFilter } from './bookingStageUtils';
@@ -186,14 +187,7 @@ export interface BookingFinancialNumbers {
 }
 
 export function extractBookingFinancialNumbers(lead: Partial<Lead>): BookingFinancialNumbers {
-  const agreementValue =
-    parseAgreementValue(
-      lead.bookingAgreementValue ??
-        (lead as any).agreementValue ??
-        lead.bookingValue ??
-        lead.budget ??
-        0
-    ) || 0;
+  const agreementValue = resolveOfficialAgreementValue(lead);
 
   const revenue = getBookingRevenue(lead) || 0;
 

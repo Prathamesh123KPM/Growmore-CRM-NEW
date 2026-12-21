@@ -1,6 +1,7 @@
 import { Lead } from '../types';
 import { parseAgreementValue } from '../leadRouting';
 import { formatINR } from './formatUtils';
+import { resolveOfficialAgreementValue, resolveOfficialAgreementValueRaw } from './bookingAgreementUtils';
 export { parseAgreementValue };
 
 export interface BookingRecord {
@@ -243,11 +244,11 @@ export function cleanupDuplicateOrphanBookings(
       unitNumber: b.unitNumber || unit || '101'
     };
 
-    // 5. Clean up corrupted or default '25 L'/'₹25.0 Lakh' / '[object Object]' values
+    // 5. Clean up corrupted or default '25 L'/'₹25.0 Lakh' / '[object Object]' values (strictly using Agreement Value, never All-Inclusive Value)
     if (isHardcodedOrRangeValue(cleanedBk.agreementValue)) {
       if (matchingLead) {
-        const raw = matchingLead.bookingAgreementValue ?? (matchingLead as any).agreementValue ?? matchingLead.bookingValue ?? matchingLead.basicPropertyCost ?? matchingLead.allInclusivePackage;
-        const num = parseAgreementValue(raw);
+        const raw = resolveOfficialAgreementValueRaw(matchingLead);
+        const num = resolveOfficialAgreementValue(matchingLead);
 
         if (num > 0) {
           const formatted = formatINR(num);

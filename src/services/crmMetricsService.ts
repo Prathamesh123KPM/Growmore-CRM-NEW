@@ -15,6 +15,7 @@ import { getCloudLeads } from './cloudLeadState';
 
 import { computeReengagedConflicts } from '../utils/reengagedUtils';
 import { formatDate, formatINR, formatINRCompact, parseRupees, getBookingRevenue } from '../utils/formatUtils';
+import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
 import {
   isLeadBookedOrTerminalForFollowUp,
   stopScheduledFollowUpReminders,
@@ -1043,7 +1044,7 @@ export function getBookingsWonMetric(leads: any[], options?: MetricScopeOptions)
   const pending = combinedItems.filter(isLeadBookingPending);
 
   const salesValue = confirmed.reduce((acc, l) => {
-    return acc + (parseRupees(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
+    return acc + resolveOfficialAgreementValue(l);
   }, 0);
 
   const revenueValue = confirmed.reduce((acc, l) => {
@@ -1181,10 +1182,10 @@ export function getAchievedBookings(
   const pending = filtered.filter(b => !isConfirmed(b) && !isCancelled(b) && isPending(b));
   const cancelled = filtered.filter(isCancelled);
 
-  const achievedSales = achieved.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 0) || 0), 0);
+  const achievedSales = achieved.reduce((acc, b) => acc + resolveOfficialAgreementValue(b), 0);
   const achievedRevenue = achieved.reduce((acc, b) => acc + getBookingRevenue(b), 0);
 
-  const pendingSales = pending.reduce((acc, b) => acc + (parseRupees(b.agreementValue || b.bookingAgreementValue || b.bookingValue || b.budget || 0) || 0), 0);
+  const pendingSales = pending.reduce((acc, b) => acc + resolveOfficialAgreementValue(b), 0);
   const pendingRevenue = pending.reduce((acc, b) => acc + getBookingRevenue(b), 0);
 
   return {

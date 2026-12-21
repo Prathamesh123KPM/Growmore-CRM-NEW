@@ -23,6 +23,7 @@ import { BranchTargetConfig, DEFAULT_BRANCH_TARGETS } from './BranchesView';
 import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { formatINRCompact } from '../utils/formatUtils';
+import { resolveOfficialAgreementValue } from '../utils/bookingAgreementUtils';
 
 export interface EmployeeTargetConfig {
   staffId: string;
@@ -500,7 +501,7 @@ export function EmployeeTargetsPage({
             l.createdDate ||
             l.createdAt;
           if (matchesSelectedPeriod(bookingDate)) {
-            const val = parseAgreementValue(l.bookingAgreementValue ?? (l as any).agreementValue ?? l.bookingValue ?? l.budget ?? 0) || 0;
+            const val = resolveOfficialAgreementValue(l);
             p.revenue += val;
             p.units += 1;
           }

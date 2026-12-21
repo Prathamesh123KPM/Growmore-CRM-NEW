@@ -27,6 +27,7 @@ import { canAccessRevenueReports } from '../../auth/permissionService';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
+import { resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
@@ -346,17 +347,17 @@ export function DashboardPage({
       return d.getMonth() === curMonth && d.getFullYear() === curYear;
     });
 
-    // Calculate gross sales achieved from actual active confirmed bookings (no synthetic defaults)
+    // Calculate gross sales achieved from actual active confirmed bookings strictly using Agreement Value (no synthetic defaults)
     let achievedInRupees = 0;
     monthlyBookedLeads.forEach(l => {
-      achievedInRupees += parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
+      achievedInRupees += resolveOfficialAgreementValue(l);
     });
 
     // If no current month bookings exist in sample data, include all active booked deals for branch
     if (achievedInRupees === 0) {
       const allBooked = branchLeads.filter(isBookingCompleted);
       allBooked.forEach(l => {
-        achievedInRupees += parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
+        achievedInRupees += resolveOfficialAgreementValue(l);
       });
     }
 
@@ -1401,7 +1402,7 @@ export function DashboardPage({
     });
 
     const userCalculatedAchieved = userBookedLeads.reduce((acc, l) => {
-      return acc + (parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0);
+      return acc + resolveOfficialAgreementValue(l);
     }, 0);
 
     const achievedNum = userCalculatedAchieved > 0
@@ -1698,7 +1699,7 @@ export function DashboardPage({
           const mySvDone = myOwnLeads.filter(l => isLeadSiteVisitConducted(l) && !isBookedLead(l)).length;
           const myConfirmedBookings = myOwnLeads.filter(isBookingConfirmed);
           const myBkDone = myConfirmedBookings.length;
-          const mySalesDone = myConfirmedBookings.reduce((sum, l) => sum + parseAgreementValue(l.bookingAgreementValue || l.bookingValue || l.budget), 0);
+          const mySalesDone = myConfirmedBookings.reduce((sum, l) => sum + resolveOfficialAgreementValue(l), 0);
           const myRevDone = myConfirmedBookings.reduce((sum, l) => sum + getBookingRevenue(l), 0);
 
           return (
@@ -3307,8 +3308,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
   // Total Agreement Value from completed active booked leads in filteredLeads (no synthetic fallbacks)
   const totalAgreementValue = useMemo(() => {
     return filteredLeads.filter(isBookingCompleted).reduce((acc, l) => {
-      const val = parseAgreementValue(l.bookingAgreementValue || (l as any).agreementValue || l.bookingValue || l.budget || 0) || 0;
-      return acc + val;
+      return acc + resolveOfficialAgreementValue(l);
     }, 0);
   }, [filteredLeads]);
 
@@ -3985,7 +3985,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                             <p className="text-[11px] text-slate-500 mt-0.5">{l.bookingProjectName || l.projectInterested || 'Township'} • Unit: {l.bookingUnitNo || 'N/A'}</p>
                           </div>
                           <div className="text-right">
-                            <span className="font-black text-emerald-700 block">{l.bookingAgreementValue ? formatINRCompact(l.bookingAgreementValue) : 'Booked'}</span>
+                            <span className="font-black text-emerald-700 block">{resolveOfficialAgreementValue(l) > 0 ? formatINRCompact(resolveOfficialAgreementValue(l)) : 'Booked'}</span>
                             <span className="text-[10px] text-slate-400 font-medium">By {l.assignedTo || 'Executive'}</span>
                           </div>
                         </div>
@@ -4007,7 +4007,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                               <p className="text-[11px] text-slate-500 mt-0.5">{l.bookingProjectName || l.projectInterested || 'Township'} • Unit: {l.bookingUnitNo || 'N/A'}</p>
                             </div>
                             <div className="text-right">
-                              <span className="font-black text-amber-700 block">{l.bookingAgreementValue ? formatINRCompact(l.bookingAgreementValue) : 'Pending approval'}</span>
+                              <span className="font-black text-amber-700 block">{resolveOfficialAgreementValue(l) > 0 ? formatINRCompact(resolveOfficialAgreementValue(l)) : 'Pending approval'}</span>
                               <span className="text-[10px] text-amber-600 font-bold bg-amber-100 px-1.5 py-0.5 rounded">Pending approval</span>
                             </div>
                           </div>
@@ -4427,7 +4427,7 @@ export function AccountsDashboardPage({
       displayedActive.forEach(unit => {
         const proj = (unit.projectInterested || unit.city || unit.branch || resolveAccountantBookingBranch(unit, liveStaff) || '').toLowerCase();
         if (proj.includes(b.key)) {
-          const val = parseAgreementValue(unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0) || 0;
+          const val = resolveOfficialAgreementValue(unit);
           const rawCollected =
             (unit as any).bookingAmountReceived ??
             (unit as any).amountReceived ??
@@ -4528,7 +4528,7 @@ export function AccountsDashboardPage({
     ];
     const rows = filteredBookedUnits.map(u => {
       const isCancelled = isCancelledBookingRecord(u);
-      const val = parseAgreementValue(u.bookingAgreementValue || (u as any).agreementValue || u.bookingValue || u.budget || 0);
+      const val = resolveOfficialAgreementValue(u);
       const subAt = resolveBookingSubmittedAt(u);
       const appAt = resolveBookingApprovedAt(u);
       return [
@@ -5066,7 +5066,7 @@ export function AccountsDashboardPage({
                 </tr>
               ) : (
                 filteredBookedUnits.map((unit) => {
-                  const val = parseAgreementValue(unit.bookingAgreementValue ?? (unit as any).agreementValue ?? unit.bookingValue ?? unit.budget ?? 0) || 0;
+                  const val = resolveOfficialAgreementValue(unit);
                   const revVal = parseRupees(unit.brokerageAmount) || getBookingRevenue(unit);
                   const rawReceived =
                     (unit as any).bookingAmountReceived ??
@@ -5319,7 +5319,7 @@ export function AccountsDashboardPage({
       {selectedBookingDetails && (() => {
         const bk = selectedBookingDetails;
         const isCancelled = isCancelledBookingRecord(bk);
-        const agreementNum = parseAgreementValue(bk.bookingAgreementValue || (bk as any).agreementValue || bk.bookingValue || bk.budget || 0);
+        const agreementNum = resolveOfficialAgreementValue(bk);
         const brokerageYesNo = getBrokerageReceivedYesNo(bk);
 
         return (

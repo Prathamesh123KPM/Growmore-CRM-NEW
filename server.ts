@@ -63,6 +63,7 @@ import {
   validateBookingMandatoryFields,
   validateBookingTokenFieldsIfPresent,
 } from './src/utils/bookingValidationUtils';
+import { resolveOfficialAgreementValueRaw } from './src/utils/bookingAgreementUtils';
 import { buildBookingStageFields } from './src/utils/bookingStageUtils';
 import {
   extractUserFromRequest,
@@ -1784,8 +1785,13 @@ app.post('/api/bookings', (req, res) => {
       tokenValidation.numericValue !== null
         ? applyCanonicalTokenAmountFields(payload, tokenValidation.numericValue)
         : preserveBookingTokenAmountOnMerge(existingLead, payload);
+    const officialAgRaw = resolveOfficialAgreementValueRaw(tokenAppliedPayload);
+    const agSyncPatch =
+      officialAgRaw !== undefined
+        ? { bookingAgreementValue: officialAgRaw, agreementValue: officialAgRaw }
+        : {};
     const mergedCandidate = applyCanonicalBookingDetailAliases(
-      { ...(existingLead || {}), ...tokenAppliedPayload, ...stagePatch, status: payload.status || 'Booked' },
+      { ...(existingLead || {}), ...tokenAppliedPayload, ...agSyncPatch, ...stagePatch, status: payload.status || 'Booked' },
       validation.carpetArea,
       validation.otherCharges
     );
