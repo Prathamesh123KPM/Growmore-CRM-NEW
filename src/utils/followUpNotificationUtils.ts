@@ -173,13 +173,58 @@ export function isLeadEligibleForFollowUpNotification(
 
   if (isSiteVisit) {
     if (lead.siteVisitDone === true) return false;
+
+    const svNotifLower = String(lead.siteVisitNotificationStatus || '').toLowerCase().trim();
+    if (STOPPED_NOTIFICATION_STATUSES.has(svNotifLower) || svNotifLower === 'conducted') {
+      return false;
+    }
+
     const statusLower = String(lead.status || '').toLowerCase().trim();
-    if (statusLower === 'visit done' || statusLower === 'missed visit' || statusLower === 'missed site visit') {
+    if (
+      statusLower === 'visit done' ||
+      statusLower === 'post visit' ||
+      statusLower === 'sv done' ||
+      statusLower === 'missed visit' ||
+      statusLower === 'missed site visit' ||
+      statusLower === 'visit cancelled' ||
+      statusLower === 'site visit cancelled'
+    ) {
       return false;
     }
-    if (expectedScheduledTime && lead.siteVisitScheduledAt && !isSameScheduledInstant(expectedScheduledTime, lead.siteVisitScheduledAt)) {
+
+    // Must have an active scheduled site visit timestamp; clearing it on Conduct/Cancel stops visit alerts
+    if (!lead.siteVisitScheduledAt || String(lead.siteVisitScheduledAt).trim() === '' || String(lead.siteVisitScheduledAt).trim() === 'undefined') {
       return false;
     }
+
+    if (expectedScheduledTime && !isSameScheduledInstant(expectedScheduledTime, lead.siteVisitScheduledAt)) {
+      return false;
+    }
+
+    // Reject if latest visitHistory entry is already Conducted/Completed/Cancelled/Did Not Visit
+    if (Array.isArray(lead.visitHistory) && lead.visitHistory.length > 0) {
+      const latestVisitStatus = String(lead.visitHistory[0]?.status || '').toLowerCase().trim();
+      if (
+        latestVisitStatus === 'conducted' ||
+        latestVisitStatus === 'completed' ||
+        latestVisitStatus === 'done' ||
+        latestVisitStatus === 'cancelled' ||
+        latestVisitStatus === 'canceled' ||
+        latestVisitStatus === 'did not visit' ||
+        latestVisitStatus === 'stopped'
+      ) {
+        return false;
+      }
+    }
+
+    if (
+      lead.lastFollowUp &&
+      String(lead.lastFollowUp.type || '').toLowerCase().trim() === 'site visit' &&
+      isFollowUpItemCompletedOrStopped(lead.lastFollowUp)
+    ) {
+      return false;
+    }
+
     return true;
   }
 
@@ -516,3 +561,153 @@ export function buildLeadFollowUpStoppedFields(
     nextFollowUpDate: undefined,
   };
 }
+
+export interface SiteVisitLeadStateUpdateOptions {
+  lead: any;
+  outcome: 'Conducted' | 'Cancelled' | 'Booked' | 'Did Not Visit';
+  nowFormatted?: string;
+  reason?: string;
+  targetStageOverride?: string;
+  visitDoneStageName?: string;
+  bookedStageName?: string;
+}
+
+/**
+ * Computes synchronized database fields for a Lead when a scheduled Site Visit is marked
+ * Conducted, Cancelled, Booked, or Did Not Visit.
+ * - Stops all pending site visit reminders cleanly.
+ * - Preserves lead stage and lead score when cancelling a visit (never auto-downgrades).
+ */
+export function buildSiteVisitOutcomeLeadUpdate(options: SiteVisitLeadStateUpdateOptions): {
+  status: any;
+  stage: any;
+  aiScore?: number;
+  siteVisitDone?: boolean;
+  siteVisitScheduledAt: undefined;
+  siteVisitCompletedAt?: string;
+  siteVisitNotificationStatus: 'Stopped';
+  siteVisitNotificationStoppedAt: string;
+  followUpNotificationStatus?: 'Stopped' | string;
+  followUpNotificationStoppedAt?: string;
+  nextFollowUpDate?: string;
+  lastFollowUp?: any;
+  visitHistory: any[];
+  followUpHistory: any[];
+} {
+  const { lead, outcome } = options;
+  const nowFormatted = options.nowFormatted || formatDate(new Date());
+  const nowIso = new Date().toISOString();
+  const isCancelled = outcome === 'Cancelled';
+  const isConducted = outcome === 'Conducted';
+  const isBooked = outcome === 'Booked';
+  const isDidNotVisit = outcome === 'Did Not Visit';
+
+  const entryStatus = isCancelled
+    ? 'Cancelled'
+    : (isDidNotVisit ? 'Did Not Visit' : 'Completed');
+
+  const visitHistoryStatus = isCancelled
+    ? 'Cancelled'
+    : (isDidNotVisit ? 'Did Not Visit' : 'Conducted');
+
+  const updatedVisitHistory = (Array.isArray(lead?.visitHistory) ? lead.visitHistory : []).map((v: any) => {
+    if (!v) return v;
+    const vst = String(v.status || '').toLowerCase().trim();
+    if (vst === 'scheduled' || vst === 'pending' || vst === 'missed' || vst === '') {
+      return {
+        ...v,
+        status: visitHistoryStatus,
+        resolved: true,
+        ...(isCancelled && options.reason
+          ? { feedback: `${v.feedback ? `${v.feedback} | ` : ''}Cancelled: ${options.reason}` }
+          : {}),
+      };
+    }
+    return v;
+  });
+
+  const updatedFollowUpHistory = (Array.isArray(lead?.followUpHistory) ? lead.followUpHistory : []).map((f: any) => {
+    if (!f) return f;
+    const fType = String(f.type || '').toLowerCase();
+    if (!fType.includes('visit')) return f;
+    if (isFollowUpItemCompletedOrStopped(f)) return f;
+
+    return {
+      ...f,
+      status: entryStatus,
+      completed: !isCancelled && !isDidNotVisit,
+      cancelled: isCancelled,
+      resolved: true,
+      isMissed: false,
+      notificationStatus: 'Stopped',
+      ...(isCancelled ? { cancelledAt: nowFormatted, ...(options.reason ? { cancelReason: options.reason } : {}) } : { completedAt: nowFormatted }),
+      ...(isCancelled && options.reason ? { notes: `${f.notes ? `${f.notes} | ` : ''}Cancelled: ${options.reason}` } : {}),
+    };
+  });
+
+  const lastFu = lead?.lastFollowUp;
+  const lastFuIsVisit = Boolean(lastFu && String(lastFu.type || '').toLowerCase().includes('visit'));
+  const nextDateMatchesVisit = Boolean(
+    lead?.nextFollowUpDate &&
+    lead?.siteVisitScheduledAt &&
+    isSameScheduledInstant(lead.nextFollowUpDate, lead.siteVisitScheduledAt)
+  );
+  const currentStatusLower = String(lead?.status || '').toLowerCase().trim();
+  const isCurrentStageVisit = currentStatusLower === 'visit scheduled' || currentStatusLower === 'site visit';
+  const shouldClearNextDate = lastFuIsVisit || nextDateMatchesVisit || isCurrentStageVisit;
+
+  const updatedLastFollowUp = lastFuIsVisit
+    ? {
+        ...lastFu,
+        status: entryStatus,
+        completed: !isCancelled && !isDidNotVisit,
+        cancelled: isCancelled,
+        resolved: true,
+        isMissed: false,
+        notificationStatus: 'Stopped',
+        nextFollowUpDate: undefined,
+      }
+    : lastFu;
+
+  // Stage transition strictly follows business rules:
+  // Cancelled visits NEVER automatically decrease lead score or alter lead stage unless explicitly chosen.
+  let nextStatus = lead?.status;
+  if (isConducted) {
+    nextStatus = options.visitDoneStageName || 'Visit done';
+  } else if (isBooked) {
+    nextStatus = options.bookedStageName || 'Booked';
+  } else if (isDidNotVisit) {
+    nextStatus = 'Missed Visit';
+  } else if (isCancelled) {
+    const explicitStage = options.targetStageOverride && options.targetStageOverride !== 'Keep Current Stage'
+      ? options.targetStageOverride
+      : null;
+    nextStatus = explicitStage || lead?.status;
+  }
+
+  return {
+    status: nextStatus,
+    stage: isCancelled && (!options.targetStageOverride || options.targetStageOverride === 'Keep Current Stage')
+      ? (lead?.stage || lead?.status)
+      : nextStatus,
+    ...(lead?.aiScore !== undefined ? { aiScore: lead.aiScore } : {}),
+    siteVisitDone: isBooked ? false : (isConducted ? true : lead?.siteVisitDone),
+    siteVisitScheduledAt: undefined,
+    ...(isConducted ? { siteVisitCompletedAt: nowIso } : {}),
+    siteVisitNotificationStatus: 'Stopped',
+    siteVisitNotificationStoppedAt: nowIso,
+    ...(shouldClearNextDate ? {
+      followUpNotificationStatus: 'Stopped',
+      followUpNotificationStoppedAt: nowIso,
+      nextFollowUpDate: undefined,
+    } : {
+      followUpNotificationStatus: lead?.followUpNotificationStatus,
+      followUpNotificationStoppedAt: lead?.followUpNotificationStoppedAt,
+      nextFollowUpDate: lead?.nextFollowUpDate,
+    }),
+    ...(updatedLastFollowUp ? { lastFollowUp: updatedLastFollowUp } : {}),
+    visitHistory: updatedVisitHistory,
+    followUpHistory: updatedFollowUpHistory,
+  };
+}
+

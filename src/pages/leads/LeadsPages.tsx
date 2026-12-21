@@ -1903,6 +1903,8 @@ export function DuplicateLeadsPage({
       followUpNotificationStatus: 'Pending',
       followUpNotificationStoppedAt: undefined,
       ...(isVisit ? {
+        siteVisitNotificationStatus: 'Pending',
+        siteVisitNotificationStoppedAt: undefined,
         siteVisitScheduledAt: scheduledDateTimeStr,
         visitHistory: [
           {

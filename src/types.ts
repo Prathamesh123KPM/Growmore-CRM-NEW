@@ -257,6 +257,8 @@ export interface Lead {
   lastFollowUp?: FollowUpItem;
   followUpNotificationStatus?: 'Pending' | 'Stopped' | 'Completed' | 'Cancelled' | string;
   followUpNotificationStoppedAt?: string;
+  siteVisitNotificationStatus?: 'Pending' | 'Stopped' | 'Conducted' | 'Cancelled' | string;
+  siteVisitNotificationStoppedAt?: string;
 
   // Continuous Ringing Algorithm & Escalation Tracking (3-4 Days, 9-10 Calls)
   callCount?: number; // Total unanswered call attempts (e.g. 9-10 calls)

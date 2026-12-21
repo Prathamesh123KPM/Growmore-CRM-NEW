@@ -16,7 +16,10 @@ import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveM
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
-import { stopScheduledFollowUpReminders } from '../../utils/followUpNotificationUtils';
+import {
+  buildSiteVisitOutcomeLeadUpdate,
+  stopScheduledFollowUpReminders,
+} from '../../utils/followUpNotificationUtils';
 
 export interface CallLogItem {
   id: string;
@@ -1246,12 +1249,19 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   };
 
   const handleUpdateRecordStatus = (record: SiteVisitRecord, newStatus: SiteVisitRecord['status'], extraProps?: Partial<SiteVisitRecord>) => {
+    const isStoppingVisitNotifs =
+      newStatus === 'Conducted' ||
+      newStatus === 'Booked' ||
+      newStatus === 'Cancelled' ||
+      newStatus === 'Did Not Visit';
+
     const cleanId = record.leadId.replace('#', '').trim();
     const updatedProps: Partial<SiteVisitRecord> = {
       ...record,
       leadId: record.leadId,
       leadName: record.leadName,
       status: newStatus,
+      ...(isStoppingVisitNotifs ? { notificationStatus: 'Stopped' } as any : {}),
       ...extraProps
     };
 
@@ -1343,20 +1353,22 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       } catch (err) { }
     }
 
-    if (targetLead && onUpdateLead) {
-      const existingHistory = Array.isArray(targetLead.visitHistory) ? targetLead.visitHistory : [];
-      const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
-      const isClearingVisit = newStatus === 'Conducted' || newStatus === 'Booked';
+    if (isStoppingVisitNotifs) {
+      stopScheduledFollowUpReminders({
+        leadId: targetLead?.id || record.leadId,
+        displayId: (targetLead as any)?.displayId || record.leadId,
+        phone: targetLead?.phone || record.phone,
+        leadName: targetLead?.name || record.leadName,
+        followUpType: 'Site Visit',
+        reason: `Site visit marked ${newStatus}`,
+      });
+    }
 
-      const cleanedHistory = isClearingVisit
-        ? existingHistory.map((v: any) => {
-            const vSt = String(v?.status || '').toLowerCase();
-            if (vSt === 'missed' || vSt === 'scheduled' || !v?.status) {
-              return { ...v, status: 'Conducted', resolved: true };
-            }
-            return v;
-          })
-        : existingHistory;
+    if (targetLead && onUpdateLead) {
+      const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
+      const configuredStages = getStoredPipelineStages();
+      const visitDoneStage = resolveConfiguredStageName('Visit done', configuredStages);
+      const bookedStage = resolveConfiguredStageName('Booked', configuredStages);
 
       const newVisitEntry = {
         id: `sv_${Date.now()}`,
@@ -1365,23 +1377,49 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         scheduledTime: extraProps?.scheduledTime || record.scheduledTime || 'Today',
         rawDate: extraProps?.rawDate || record.rawDate || new Date().toISOString(),
         notes: extraProps?.notes || record.notes || actionTitle,
-        projectName: record.project
+        projectName: record.project,
+        resolved: isStoppingVisitNotifs,
       };
 
-      const configuredStages = getStoredPipelineStages();
-      const visitDoneStage = resolveConfiguredStageName('Visit done', configuredStages);
-      const bookedStage = resolveConfiguredStageName('Booked', configuredStages);
-      const nextStatus = isBooked ? bookedStage : (newStatus === 'Conducted' ? visitDoneStage : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : targetLead.status)))));
+      let svStateUpdate: any = null;
+      if (isStoppingVisitNotifs) {
+        const outcome: 'Conducted' | 'Cancelled' | 'Booked' | 'Did Not Visit' =
+          newStatus === 'Conducted' || newStatus === 'Booked' || newStatus === 'Cancelled' || newStatus === 'Did Not Visit'
+            ? newStatus
+            : 'Conducted';
+        svStateUpdate = buildSiteVisitOutcomeLeadUpdate({
+          lead: targetLead,
+          outcome,
+          nowFormatted: nowStr,
+          reason: extraProps?.notes,
+          visitDoneStageName: visitDoneStage,
+          bookedStageName: bookedStage,
+        });
+      }
+
+      const nextStatus = svStateUpdate
+        ? svStateUpdate.status
+        : (newStatus === 'Scheduled'
+            ? 'Visit Scheduled'
+            : (newStatus === 'Lost'
+                ? 'Lost'
+                : (newStatus === 'Unqualified' ? 'Unqualified' : targetLead.status)));
+
+      const nextStage = svStateUpdate
+        ? svStateUpdate.stage
+        : (newStatus === 'Scheduled'
+            ? 'Visit Scheduled'
+            : (newStatus === 'Lost'
+                ? 'Lost'
+                : (newStatus === 'Unqualified' ? 'Unqualified' : (targetLead.stage || targetLead.status))));
+
+      const existingHistory = svStateUpdate ? svStateUpdate.visitHistory : (Array.isArray(targetLead.visitHistory) ? targetLead.visitHistory : []);
 
       const baseUpdatedLead: any = {
         ...targetLead,
+        ...(svStateUpdate || {}),
         status: nextStatus,
-        stage: isBooked ? bookedStage : (newStatus === 'Conducted' ? visitDoneStage : (newStatus === 'Scheduled' ? 'Visit Scheduled' : (newStatus === 'Did Not Visit' || newStatus === 'Cancelled' ? 'Missed Visit' : (newStatus === 'Lost' ? 'Lost' : (newStatus === 'Unqualified' ? 'Unqualified' : (targetLead.stage || targetLead.status)))))),
-        siteVisitDone: isBooked ? false : (newStatus === 'Conducted' ? true : targetLead.siteVisitDone),
-        ...(isClearingVisit ? {
-          siteVisitScheduledAt: undefined,
-          siteVisitCompletedAt: new Date().toISOString()
-        } : {}),
+        stage: nextStage,
         ...(isBooked ? {
           bookedAt: (extraProps as any)?.bookingDate || targetLead.bookedAt || new Date().toISOString(),
           bookingDate: (extraProps as any)?.bookingDate || new Date().toISOString().split('T')[0],
@@ -1409,11 +1447,11 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
             }]
           } : {})
         } : {}),
-        visitHistory: [newVisitEntry, ...cleanedHistory],
+        visitHistory: [newVisitEntry, ...existingHistory],
         changeLogs: [newLog, ...existingLogs]
       };
 
-      const updatedLead = isClearingVisit ? resolveMissedLeadState(baseUpdatedLead, nextStatus) : baseUpdatedLead;
+      const updatedLead = isStoppingVisitNotifs ? resolveMissedLeadState(baseUpdatedLead, nextStatus) : baseUpdatedLead;
       onUpdateLead(updatedLead);
     }
 

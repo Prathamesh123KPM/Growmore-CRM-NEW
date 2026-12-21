@@ -94,12 +94,28 @@ export function getCombinedSiteVisits(memoryOverrides?: Record<string, Partial<S
           if (leadName) {
             const displayLeadId = formatLeadId(merged);
 
+            const latestVisitStatus = Array.isArray(merged.visitHistory) && merged.visitHistory.length > 0
+              ? String(merged.visitHistory[0]?.status || '').toLowerCase().trim()
+              : '';
+            const isExplicitlyConducted =
+              merged.siteVisitDone === true ||
+              st === 'visit done' ||
+              st === 'sv done' ||
+              latestVisitStatus === 'conducted' ||
+              latestVisitStatus === 'completed' ||
+              (Array.isArray(merged.visitHistory) && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed'));
+            const isExplicitlyCancelled =
+              !isExplicitlyConducted &&
+              (latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || st === 'visit cancelled' || st === 'site visit cancelled');
+
             let visitStatus: SiteVisitRecord['status'] = 'Pending';
-            if (isMissedVisit) {
-              visitStatus = 'Missed';
-            } else if (merged.siteVisitDone === true || st === 'visit done' || st === 'sv done' || (merged.visitHistory && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed'))) {
+            if (isExplicitlyConducted) {
               visitStatus = 'Conducted';
-            } else if (st === 'did not visit' || st === 'cancelled') {
+            } else if (isExplicitlyCancelled) {
+              visitStatus = 'Cancelled';
+            } else if (isMissedVisit) {
+              visitStatus = 'Missed';
+            } else if (st === 'did not visit' || st === 'cancelled' || latestVisitStatus === 'did not visit') {
               visitStatus = 'Did Not Visit';
             } else if (st === 'booked') {
               visitStatus = 'Booked';

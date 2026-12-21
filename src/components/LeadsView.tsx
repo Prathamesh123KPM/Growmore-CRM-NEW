@@ -97,7 +97,9 @@ import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, r
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../auth/permissionService';
 import {
   buildLeadFollowUpStoppedFields,
+  buildSiteVisitOutcomeLeadUpdate,
   isCallOutcomeConnected,
+  isSameScheduledInstant,
   stopScheduledFollowUpReminders,
   upsertScheduledFollowUpReminder,
 } from '../utils/followUpNotificationUtils';
@@ -698,7 +700,7 @@ export default function LeadsView({
   const [cancelSiteVisitReason, setCancelSiteVisitReason] = useState('Client Postponed / Rescheduled Request');
   const [cancelCustomReason, setCancelCustomReason] = useState('');
   const [cancelSiteVisitRemarks, setCancelSiteVisitRemarks] = useState('');
-  const [cancelTargetStage, setCancelTargetStage] = useState('Opportunity');
+  const [cancelTargetStage, setCancelTargetStage] = useState('Keep Current Stage');
 
   // Detailed Manual Booking Specification States
   const [bookingCustomerName, setBookingCustomerName] = useState('');
@@ -1254,7 +1256,8 @@ export default function LeadsView({
         leadName: activeDetailLead.name,
         phone: activeDetailLead.phone,
         project: assignedSiteVisitInfo?.project || activeDetailLead.projectInterested || 'Project',
-        status: 'Did Not Visit',
+        status: 'Cancelled',
+        notificationStatus: 'Stopped',
         cancelReason: finalReason,
         cancelRemarks: cancelSiteVisitRemarks.trim(),
         cancelledAt: nowFormatted,
@@ -1269,7 +1272,7 @@ export default function LeadsView({
       window.dispatchEvent(new Event('storage'));
     } catch (e) {}
 
-    // 2. Stop reminder in boss_crm_scheduled_reminders
+    // 2. Stop all pending reminders for this site visit
     stopScheduledFollowUpReminders({
       leadId: activeDetailLead.id,
       displayId,
@@ -1279,36 +1282,16 @@ export default function LeadsView({
       reason: `Site visit cancelled: ${finalReason}`,
     });
 
-    // 3. Update followUpHistory
-    const updatedFollowUpHistory = (activeDetailLead.followUpHistory || []).map(f => {
-      if (f.type === 'Site Visit' && f.status !== 'Cancelled' && f.status !== 'Completed' && f.status !== 'Conducted') {
-        return {
-          ...f,
-          status: 'Cancelled',
-          cancelReason: finalReason,
-          cancelledAt: nowFormatted,
-          notes: `${f.notes ? f.notes + ' | ' : ''}Cancelled: ${finalReason}`
-        };
-      }
-      return f;
+    // 3. Synchronize visit status while preserving existing lead stage & lead score unless explicitly changed
+    const svUpdate = buildSiteVisitOutcomeLeadUpdate({
+      lead: activeDetailLead,
+      outcome: 'Cancelled',
+      nowFormatted,
+      reason: finalReason,
+      targetStageOverride: cancelTargetStage,
     });
 
-    // 4. Update visitHistory
-    const updatedVisitHistory = (activeDetailLead.visitHistory || []).map(v => {
-      if (v.status === 'Scheduled' || v.status === 'Pending') {
-        return {
-          ...v,
-          status: 'Cancelled',
-          feedback: `${v.feedback ? v.feedback + ' | ' : ''}Cancelled: ${finalReason}`
-        };
-      }
-      return v;
-    });
-
-    // 5. Determine target stage
-    const nextStage: LeadStatus = (cancelTargetStage === 'Keep Current Stage')
-      ? (activeDetailLead.status === 'Site Visit' || (activeDetailLead.status as any) === 'Visit Scheduled' ? 'Opportunity' : activeDetailLead.status)
-      : (cancelTargetStage as LeadStatus);
+    const nextStage = svUpdate.status as LeadStatus;
 
     const newChangeLog = {
       id: `log_cancel_sv_${Date.now()}`,
@@ -1316,15 +1299,13 @@ export default function LeadsView({
       user: currentUser.name,
       role: currentUser.role,
       action: 'Site Visit Cancelled',
-      details: `${fullCancellationDetails} by ${currentUser.name} (${currentUser.role}). Stage set to ${nextStage}.`
+      details: `${fullCancellationDetails} by ${currentUser.name} (${currentUser.role}). Stage preserved as ${nextStage}.`
     };
 
     const updatedLead: Lead = {
       ...activeDetailLead,
+      ...svUpdate,
       status: nextStage,
-      siteVisitScheduledAt: undefined,
-      followUpHistory: updatedFollowUpHistory,
-      visitHistory: updatedVisitHistory,
       changeLogs: [newChangeLog, ...(activeDetailLead.changeLogs || [])],
       notes: `${activeDetailLead.notes ? activeDetailLead.notes + '\n' : ''}[${nowFormatted}] ${fullCancellationDetails}`
     };
@@ -1338,6 +1319,7 @@ export default function LeadsView({
     setIsCancelSiteVisitModalOpen(false);
     setCancelSiteVisitRemarks('');
     setCancelCustomReason('');
+    setCancelTargetStage('Keep Current Stage');
 
     // Remove action=cancel_sv from URL
     try {
@@ -4700,6 +4682,7 @@ export default function LeadsView({
       followUpNotificationStatus: 'Pending',
       followUpNotificationStoppedAt: undefined,
       siteVisitScheduledAt: followUpType === 'Site Visit' ? scheduledDateTimeStr : followUpLead.siteVisitScheduledAt,
+      ...(followUpType === 'Site Visit' ? { siteVisitNotificationStatus: 'Pending', siteVisitNotificationStoppedAt: undefined } : {}),
       followUpHistory: updatedFollowUpHistory,
       changeLogs: [{
         id: `log_fup_${Date.now()}`,
@@ -5788,12 +5771,16 @@ export default function LeadsView({
       const updatedVisited = Array.from(new Set([...(targetLead.visitedProperties || []), ...propsList]));
 
       const hasOverdueFollowup = targetLead.nextFollowUpDate && isDateExceeded(targetLead.nextFollowUpDate);
-      const resolvedNextDate = hasOverdueFollowup ? undefined : targetLead.nextFollowUpDate;
+      const isVisitFollowup = Boolean(
+        (targetLead.lastFollowUp && String(targetLead.lastFollowUp.type || '').toLowerCase().includes('visit')) ||
+        (targetLead.nextFollowUpDate && targetLead.siteVisitScheduledAt && isSameScheduledInstant(targetLead.nextFollowUpDate, targetLead.siteVisitScheduledAt))
+      );
+      const resolvedNextDate = (hasOverdueFollowup || isVisitFollowup) ? undefined : targetLead.nextFollowUpDate;
 
       const cleanedPriorVisitHistory = (targetLead.visitHistory || []).map((v: any) => {
         const vst = String(v?.status || '').toLowerCase().trim();
         if (vst === 'scheduled' || vst === 'pending' || vst === 'missed') {
-          return { ...v, status: 'Completed' as const, resolved: true };
+          return { ...v, status: 'Conducted' as const, resolved: true };
         }
         return v;
       });
@@ -5801,11 +5788,34 @@ export default function LeadsView({
       const cleanedPriorFollowUpHistory = (targetLead.followUpHistory || []).map((f: any) => {
         const fType = String(f?.type || '').toLowerCase();
         const fst = String(f?.status || '').toLowerCase().trim();
-        if (fType.includes('visit') && (fst === 'scheduled' || fst === 'pending' || fst === 'upcoming' || fst === 'rescheduled' || fst === 'missed')) {
-          return { ...f, status: 'Completed', resolved: true };
+        if (fType.includes('visit') && (fst === 'scheduled' || fst === 'pending' || fst === 'upcoming' || fst === 'rescheduled' || fst === 'missed' || fst === '')) {
+          return { ...f, status: 'Conducted', completed: true, resolved: true, notificationStatus: 'Stopped' };
         }
         return f;
       });
+
+      const updatedLastFollowUp = targetLead.lastFollowUp && String(targetLead.lastFollowUp.type || '').toLowerCase().includes('visit')
+        ? {
+            ...targetLead.lastFollowUp,
+            status: 'Conducted',
+            completed: true,
+            resolved: true,
+            isMissed: false,
+            notificationStatus: 'Stopped',
+            nextFollowUpDate: undefined,
+          }
+        : targetLead.lastFollowUp;
+
+      stopScheduledFollowUpReminders({
+        leadId: targetLead.id,
+        displayId: (targetLead as any).displayId,
+        phone: targetLead.phone,
+        leadName: targetLead.name,
+        followUpType: 'Site Visit',
+        reason: 'Site visit marked as Conducted',
+      });
+
+      const stoppedTimestampIso = new Date().toISOString();
 
       const updatedLead: Lead = {
         ...targetLead,
@@ -5823,7 +5833,14 @@ export default function LeadsView({
         bookingValue: undefined,
         bookingAgreementValue: undefined,
         nextFollowUpDate: resolvedNextDate,
+        ...(updatedLastFollowUp ? { lastFollowUp: updatedLastFollowUp as any } : {}),
         siteVisitScheduledAt: undefined,
+        siteVisitNotificationStatus: 'Stopped',
+        siteVisitNotificationStoppedAt: stoppedTimestampIso,
+        ...(isVisitFollowup ? {
+          followUpNotificationStatus: 'Stopped',
+          followUpNotificationStoppedAt: stoppedTimestampIso,
+        } : {}),
         assignedStaffId: conductorStaff.id,
         assignedTo: conductorStaff.name,
         siteVisitDone: true,
@@ -5841,7 +5858,10 @@ export default function LeadsView({
             date: new Date().toISOString().split('T')[0],
             type: isRevisit ? 'Revisit' : 'Site Visit',
             notes: `${isRevisit ? 'Revisit' : 'Site Visit'} completed for ${props} by ${conductorStaff.name}.${notes ? ` Remarks: ${notes}` : ''}`,
-            status: isRevisit ? 'Revisit Completed' : 'Site Visit Completed'
+            status: isRevisit ? 'Revisit Completed' : 'Site Visit Completed',
+            completed: true,
+            resolved: true,
+            notificationStatus: 'Stopped',
           },
           ...cleanedPriorFollowUpHistory
         ],
@@ -5893,8 +5913,8 @@ export default function LeadsView({
       const savedVisits = localStorage.getItem('growmore_site_visit_records_v1');
       const visitsMap = savedVisits ? JSON.parse(savedVisits) : {};
       const existingVisit = visitsMap[cleanId] || visitsMap[targetLead.id] || {};
-      visitsMap[cleanId] = { ...existingVisit, status: 'Conducted', conductedOn: nowStr, conductedBy: conductorStaff.name, project: props, properties: propsList };
-      visitsMap[targetLead.id] = { ...existingVisit, status: 'Conducted', conductedOn: nowStr, conductedBy: conductorStaff.name, project: props, properties: propsList };
+      visitsMap[cleanId] = { ...existingVisit, status: 'Conducted', notificationStatus: 'Stopped', conductedOn: nowStr, conductedBy: conductorStaff.name, project: props, properties: propsList };
+      visitsMap[targetLead.id] = { ...existingVisit, status: 'Conducted', notificationStatus: 'Stopped', conductedOn: nowStr, conductedBy: conductorStaff.name, project: props, properties: propsList };
       localStorage.setItem('growmore_site_visit_records_v1', JSON.stringify(visitsMap));
 
       window.dispatchEvent(new Event('storage'));
@@ -7301,7 +7321,10 @@ export default function LeadsView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsCancelSiteVisitModalOpen(true)}
+                    onClick={() => {
+                      setCancelTargetStage('Keep Current Stage');
+                      setIsCancelSiteVisitModalOpen(true);
+                    }}
                     className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-md transition-all flex items-center gap-1.5 border border-rose-400/40 cursor-pointer"
                     title="Cancel this assigned site visit"
                   >
@@ -8558,9 +8581,10 @@ export default function LeadsView({
                     onChange={(e) => setCancelTargetStage(e.target.value)}
                     className="w-full text-xs font-bold rounded-xl p-2.5 bg-slate-50 border border-slate-300 text-slate-900 focus:outline-none focus:border-rose-500 cursor-pointer"
                   >
+                    <option value="Keep Current Stage">Keep Current Stage ({activeDetailLead?.status || 'Current'}) — Recommended</option>
                     {pipelineStages.filter(s => !s.name.toLowerCase().includes('closed') && !s.name.toLowerCase().includes('booked')).map(st => (
                       <option key={st.id || st.name} value={st.name}>
-                        {st.name} {st.name === 'Interested' ? '(Recommended)' : ''}
+                        {st.name}
                       </option>
                     ))}
                     <option value="Keep Current Stage">Keep Current Stage ({activeDetailLead.status})</option>

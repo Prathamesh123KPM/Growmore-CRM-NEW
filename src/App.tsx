@@ -1132,8 +1132,14 @@ export default function App() {
         if (!('nextFollowUpDate' in guardedLead) || !guardedLead.nextFollowUpDate) {
           delete merged.nextFollowUpDate;
         }
+        if (!('siteVisitScheduledAt' in guardedLead) || !guardedLead.siteVisitScheduledAt) {
+          delete merged.siteVisitScheduledAt;
+        }
         if (!('followUpNotificationStoppedAt' in guardedLead) || !guardedLead.followUpNotificationStoppedAt) {
           delete merged.followUpNotificationStoppedAt;
+        }
+        if (!('siteVisitNotificationStoppedAt' in guardedLead) || !guardedLead.siteVisitNotificationStoppedAt) {
+          delete merged.siteVisitNotificationStoppedAt;
         }
         return merged as Lead;
       };
@@ -1195,6 +1201,9 @@ export default function App() {
         const merged: any = { ...l, ...found };
         if (!('nextFollowUpDate' in found) || !found.nextFollowUpDate) {
           delete merged.nextFollowUpDate;
+        }
+        if (!('siteVisitScheduledAt' in found) || !found.siteVisitScheduledAt) {
+          delete merged.siteVisitScheduledAt;
         }
         return merged;
       });
