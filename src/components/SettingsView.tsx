@@ -3768,34 +3768,6 @@ function SettingsOverviewHub({
             </button>
           </div>
 
-          {/* Our Sales Apps Widget */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              OUR SALES APPS
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium">
-              Mobile-ready web CRM works seamlessly on Android & iOS browsers.
-            </p>
-            <div className="space-y-2 pt-1">
-              <a
-                href="https://apps.apple.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
-              >
-                <span>🍎</span> App Store
-              </a>
-              <a
-                href="https://play.google.com/store"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
-              >
-                <span>▶</span> Google Play
-              </a>
-            </div>
-          </div>
-
         </div>
 
       </div>
