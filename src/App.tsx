@@ -51,6 +51,7 @@ import { telemetry } from './services/telemetry';
 import { recalibrateExistingLeadTimestamps } from './services/metaLeadTimestampService';
 import { isLeadAffectedByBatchOrPlaceholderTime } from './utils/metaTimestampUtils';
 import { isStaffDeleted, isLeadDeleted, recordDeletedStaffTombstone } from './utils/deletedRecords';
+import { resolveOfficialAgreementValue } from './utils/bookingAgreementUtils';
 
 // Helper for typed lazy named exports
 const lazyNamed = <T extends Record<string, any>, K extends keyof T>(
@@ -840,10 +841,19 @@ export default function App() {
     }
 
     if (extraParam) {
-      if (view === 'leads' || view.startsWith('leads') || view === 'lead-info') {
+      if (
+        view === 'leads' ||
+        view.startsWith('leads') ||
+        view === 'lead-info' ||
+        view === 'bookings/admin-approvals' ||
+        view === 'bookings/details' ||
+        view === 'bookings-details' ||
+        view === 'bookings'
+      ) {
+        const cleanView = view === 'lead-info' ? 'leads' : view;
         setAppActiveLeadId(extraParam);
-        setCurrentView('leads');
-        window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(extraParam)}`);
+        setCurrentView(cleanView);
+        window.history.pushState({}, '', `?view=${cleanView}&leadId=${encodeURIComponent(extraParam)}`);
         window.dispatchEvent(new Event('popstate'));
         return;
       }
@@ -1615,7 +1625,7 @@ export default function App() {
                                   {lead.bookingCustomerName || lead.name}
                                 </h4>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {lead.projectInterested || 'Growmore Property'} &bull; <strong className="text-slate-800 dark:text-slate-200">{formatINR(lead.bookingValue || lead.budget || 4500000)}</strong>
+                                  {lead.bookingProjectName || lead.projectInterested || 'Growmore Property'} &bull; <strong className="text-slate-800 dark:text-slate-200">{formatINR(resolveOfficialAgreementValue(lead) || lead.bookingValue || lead.budget || 4500000)}</strong>
                                 </p>
                                 <p className="text-[10px] text-slate-400 mt-0.5">
                                   Requested by: <strong>{lead.bookingApprovalRequestedBy || lead.assignedTo || 'Executive'}</strong>
@@ -1659,9 +1669,14 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setIsNotificationOpen(false);
-                                  changeView('bookings/admin-approvals');
+                                  if (canAccessView(currentUser, 'bookings/admin-approvals').allowed || isOwnerAdmin) {
+                                    changeView('bookings/admin-approvals', lead.id);
+                                  } else {
+                                    changeView('bookings/details', lead.id);
+                                  }
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold text-[11px] cursor-pointer transition-colors"
                               >
@@ -2171,18 +2186,30 @@ export default function App() {
 
                 {/* ── BOOKINGS & POST-SALES PAGES ── */}
                 {currentView === 'bookings/admin-approvals' && (
-                  (currentUser.id === 'emp_1' || currentUser.role === 'Super Admin' || currentUser.name.toLowerCase().includes('sandeep sharma')) ? (
+                  (canAccessView(currentUser, 'bookings/admin-approvals').allowed || isOwnerAdmin) ? (
                     <AdminBookingsPage
                       leads={leads}
                       onUpdateLead={handleUpdateLead}
                       currentUser={currentUser}
+                      initialReviewLeadId={appActiveLeadId}
+                      onClearInitialReviewLeadId={() => {
+                        setAppActiveLeadId(undefined);
+                        if (typeof window !== 'undefined') {
+                          const params = new URLSearchParams(window.location.search);
+                          if (params.has('leadId')) {
+                            params.delete('leadId');
+                            const nextSearch = params.toString();
+                            window.history.replaceState({}, '', nextSearch ? `?${nextSearch}` : '?view=bookings/admin-approvals');
+                          }
+                        }
+                      }}
                     />
                   ) : (
                     <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
                       <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
-                      <h3 className="text-base font-black text-slate-900">Access Restricted to Sandeep Sharma Admin</h3>
+                      <h3 className="text-base font-black text-slate-900">Access Restricted to Admin & Director</h3>
                       <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
-                        The Admin Booking Approvals view is strictly reserved for Admin Sandeep Sharma. Please log in as Sandeep Sharma Admin to access deal approval permissions.
+                        The Admin Booking Approvals view is restricted to Admin Sandeep Sharma and Director. Please log in with an authorized account to review and approve bookings.
                       </p>
                     </div>
                   )
@@ -2207,6 +2234,18 @@ export default function App() {
                       allStaff={staff}
                       currentUser={currentUser}
                       onUpdateLead={handleUpdateLead}
+                      initialSelectedLeadId={appActiveLeadId}
+                      onClearInitialSelectedLeadId={() => {
+                        setAppActiveLeadId(undefined);
+                        if (typeof window !== 'undefined') {
+                          const params = new URLSearchParams(window.location.search);
+                          if (params.has('leadId')) {
+                            params.delete('leadId');
+                            const nextSearch = params.toString();
+                            window.history.replaceState({}, '', nextSearch ? `?${nextSearch}` : '?view=bookings/details');
+                          }
+                        }
+                      }}
                     />
                   ) : (
                     <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">

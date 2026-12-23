@@ -59,13 +59,17 @@ interface BookingDetailsViewProps {
   allStaff: Staff[];
   currentUser: Staff;
   onUpdateLead: (updatedLead: Lead) => void;
+  initialSelectedLeadId?: string;
+  onClearInitialSelectedLeadId?: () => void;
 }
 
 export default function BookingDetailsView({
   leads,
   allStaff,
   currentUser,
-  onUpdateLead
+  onUpdateLead,
+  initialSelectedLeadId,
+  onClearInitialSelectedLeadId
 }: BookingDetailsViewProps) {
   const isOwnerSandeep = !currentUser || currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || (currentUser.name || '').toLowerCase().includes('sandeep sharma');
   const isAccountant = isAccountantUser(currentUser);
@@ -82,6 +86,23 @@ export default function BookingDetailsView({
   // Filters State
   const [searchTerm, setSearchTerm] = useState('');
   const [branchFilter, setBranchFilter] = useState(hasAllBranchBookingAccess ? 'All' : userAssignedBranch);
+  const lastInitialLeadIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const targetId = (initialSelectedLeadId || '').trim();
+    if (!targetId || lastInitialLeadIdRef.current === targetId) return;
+    const matched = bookedLeads.find(l => l.id === targetId || (l as any).leadId === targetId) || leads.find(l => l.id === targetId || (l as any).leadId === targetId);
+    if (matched) {
+      lastInitialLeadIdRef.current = targetId;
+      const queryVal = matched.bookingCustomerName || matched.name || matched.phone || matched.id || '';
+      if (queryVal) {
+        setSearchTerm(queryVal);
+      }
+      if (hasAllBranchBookingAccess) {
+        setBranchFilter('All');
+      }
+    }
+  }, [initialSelectedLeadId, bookedLeads, leads, hasAllBranchBookingAccess]);
 
   useEffect(() => {
     if (!hasAllBranchBookingAccess) {
@@ -155,6 +176,8 @@ export default function BookingDetailsView({
     setStaffSearchQuery('');
     setIsProjectDropdownOpen(false);
     setIsStaffDropdownOpen(false);
+    lastInitialLeadIdRef.current = null;
+    onClearInitialSelectedLeadId?.();
   };
 
   // Milestone Update Modal State

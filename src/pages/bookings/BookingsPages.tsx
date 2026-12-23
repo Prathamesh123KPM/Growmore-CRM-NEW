@@ -1,6 +1,6 @@
 import { getCloudLeads } from '../../services/cloudLeadState';
 import { syncLeadToFirebase } from '../../firebaseSync';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   BookOpen, Users, FileText, DollarSign, Plus, Filter, Search, Calendar,
   ShieldCheck, CheckCircle2, XCircle, Clock, ArrowLeft, BarChart3,
@@ -1053,11 +1053,15 @@ function FullBookingModal({
 export function AdminBookingsPage({
   leads,
   onUpdateLead,
-  currentUser
+  currentUser,
+  initialReviewLeadId,
+  onClearInitialReviewLeadId
 }: {
   leads: Lead[];
   onUpdateLead: (lead: Lead) => void;
   currentUser: Staff;
+  initialReviewLeadId?: string;
+  onClearInitialReviewLeadId?: () => void;
 }) {
   const liveStaff = useLiveStaff();
   const canManageBookings = canUserEditBookingForm(currentUser, undefined, liveStaff);
@@ -1066,6 +1070,7 @@ export function AdminBookingsPage({
 
   // Selected Booking for Full Dossier Review
   const [selectedLeadForReview, setSelectedLeadForReview] = useState<Lead | null>(null);
+  const lastAutoOpenedIdRef = useRef<string | null>(null);
 
   // New Booking Creation Modal State
   const [isNewBookingModalOpen, setIsNewBookingModalOpen] = useState(false);
@@ -1129,13 +1134,16 @@ export function AdminBookingsPage({
       return (
         l.status === 'Booked' ||
         l.status === 'Deal Closed' ||
+        (l.status as string) === 'Booking Done' ||
         stLower === 'booking' ||
         stLower === 'bookings' ||
+        stLower === 'booking done' ||
         stLower === 'confirmed' ||
         stLower === 'tentative confirm' ||
         stLower === 'token paid' ||
         stageLower === 'booking' ||
         stageLower === 'bookings' ||
+        stageLower === 'booking done' ||
         (l.status as string) === 'Won' ||
         (l.status as string) === 'Booking Cancelled' ||
         l.bookingApprovalStatus === 'Cancelled' ||
@@ -1150,6 +1158,33 @@ export function AdminBookingsPage({
       );
     });
   }, [leads]);
+
+  useEffect(() => {
+    const targetId = (initialReviewLeadId || '').trim();
+    if (!targetId) {
+      lastAutoOpenedIdRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedIdRef.current === targetId) return;
+
+    const matchedLead =
+      bookedLeads.find(l => l.id === targetId || (l as any).leadId === targetId) ||
+      (leads || []).find(l => l.id === targetId || (l as any).leadId === targetId);
+
+    if (matchedLead) {
+      lastAutoOpenedIdRef.current = targetId;
+      if (isLeadCancelled(matchedLead)) {
+        setFilter('Cancelled');
+      } else if (isLeadPending(matchedLead)) {
+        setFilter('Pending');
+      } else if (isLeadConfirmed(matchedLead)) {
+        setFilter('Approved');
+      } else {
+        setFilter('All');
+      }
+      setSelectedLeadForReview(matchedLead);
+    }
+  }, [initialReviewLeadId, bookedLeads, leads]);
 
   const pendingCount = bookedLeads.filter(isLeadPending).length;
   const approvedCount = bookedLeads.filter(isLeadConfirmed).length;
@@ -1915,7 +1950,11 @@ export function AdminBookingsPage({
         <FullBookingModal
           lead={selectedLeadForReview}
           currentUser={currentUser}
-          onClose={() => setSelectedLeadForReview(null)}
+          onClose={() => {
+            setSelectedLeadForReview(null);
+            lastAutoOpenedIdRef.current = null;
+            onClearInitialReviewLeadId?.();
+          }}
           onConfirm={(leadToConfirm) => {
             handleAcceptBooking(leadToConfirm);
           }}
