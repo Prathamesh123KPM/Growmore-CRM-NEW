@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
 import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
 import type { LeadSyncStatus } from './services/cloudLeadState';
-import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity, Flame } from 'lucide-react';
+import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity } from 'lucide-react';
 import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView } from './utils/navigationHistory';
 
 // Models, typings, and seeded databases
@@ -1487,15 +1487,6 @@ export default function App() {
 
             <div className="flex items-center gap-2 shrink-0">
               <img src="/gm-logo.png" alt="Growmore Logo" className="w-8 h-8 object-contain rounded-lg bg-white/90 p-0.5 border border-white/60 shadow-xs" />
-              <button
-                type="button"
-                onClick={() => setIsEgressModalOpen(true)}
-                className="hidden 2xl:inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-500 hover:text-amber-600 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md border border-amber-500/30 transition-all cursor-pointer shrink-0 shadow-2xs group"
-                title="Database: Firebase Firestore (growmore-6e6b7) + Supabase (Click to open diagnostics)"
-              >
-                <Flame className="w-3.5 h-3.5 text-amber-500 group-hover:scale-110 transition-transform" />
-                <span>DATABASE: FIREBASE (growmore-6e6b7)</span>
-              </button>
             </div>
           </div>
 
