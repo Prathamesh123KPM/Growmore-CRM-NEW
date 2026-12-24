@@ -1820,7 +1820,7 @@ export function isBookingConfirmed(item: Partial<Lead> | any): boolean {
  * Shows pending bookings separately as 'Pending approval'.
  */
 export function isBookingPendingApproval(item: Partial<Lead> | any): boolean {
-  if (!item) return false;
+  if (!item || (item as any)._mergedIntoLeadId) return false;
 
   const st = typeof item.status === 'string' ? item.status.toLowerCase().trim() : '';
   const appStatus = typeof item.bookingApprovalStatus === 'string' 
@@ -1832,12 +1832,31 @@ export function isBookingPendingApproval(item: Partial<Lead> | any): boolean {
   const bookStatus = typeof item.bookingStatus === 'string' ? item.bookingStatus.toLowerCase().trim() : '';
 
   // Exclude cancelled or rejected
-  if (st === 'booking cancelled' || st === 'cancelled' || appStatus === 'cancelled' || appStatus === 'rejected' || stage === 'cancelled') {
+  if (
+    st === 'booking cancelled' ||
+    st === 'cancelled' ||
+    appStatus === 'cancelled' ||
+    appStatus === 'rejected' ||
+    stage === 'cancelled' ||
+    bookStatus === 'booking cancelled' ||
+    bookStatus === 'cancelled' ||
+    Boolean(item.bookingCancelled) ||
+    Boolean(item.cancelledAt) ||
+    Boolean(item.cancellationReason)
+  ) {
     return false;
   }
 
   // Explicitly approved/confirmed by Admin — never treat as pending
-  if (appStatus === 'approved' || appStatus === 'confirmed') {
+  if (
+    appStatus === 'approved' ||
+    appStatus === 'confirmed' ||
+    stage === 'confirmed' ||
+    bookStatus === 'confirmed' ||
+    st === 'confirmed' ||
+    st === 'booking approved' ||
+    Boolean(item.bookingApprovedAt)
+  ) {
     return false;
   }
 

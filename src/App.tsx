@@ -1,5 +1,5 @@
 import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
-import { getCloudLeads, removeCloudLead } from './services/cloudLeadState';
+import { getCloudLeads, removeCloudLead, upsertCloudLeads } from './services/cloudLeadState';
 import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
 import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
@@ -31,7 +31,7 @@ import { debounceSaveLeads, flushLeadsSaveNow, preserveLegacyCrmCache, pruneLega
 import FollowUpReminderToast from './components/FollowUpReminderToast';
 import { DEFAULT_EMPLOYEE_TARGETS } from './components/EmployeeTargetsPage';
 import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget, syncBranchTargetsFromEmployeeTargets } from './services/targetService';
-import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, saveStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, parseAgreementValue, isAdminStaff, isLeadAssignedToUser } from './leadRouting';
+import { applyAutomaticLeadRouting, applyRuleToLead, getRoutingRuleSortTime, process24HourUntouchedLeads, ensureTodayAnd24HourLeads, getStoredRoutingRules, saveStoredRoutingRules, processSequentialLeadEscalations, process15MinuteUnassignedLeads, formatLeadSourceDisplay, isCasaCityLead, isLeadAssignedToAdmin, isRuleMatchingLead, getLeadAssignedStaff, getLeadAssignedName, isNeetuOrNitu, isBookedLead, isBookingPendingApproval, parseAgreementValue, isAdminStaff, isLeadAssignedToUser } from './leadRouting';
 import { SearchableSelect } from './components/common/SearchableSelect';
 import { isLeadToday, isLeadTodayOrLast24Hours, isLeadWorkedOnOrContacted, isLeadYesterdayOnwards } from './utils/dateUtils';
 import { sanitizeLeadInsertTimestamps, fixExistingFutureDatedLeads } from './utils/metaTimestampUtils';
@@ -378,9 +378,8 @@ export default function App() {
   const isOwnerAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (currentUser.name || '').toLowerCase().includes('sandeep') || (currentUser.name || '').toLowerCase().includes('hemlata');
   const pendingBookingApprovals = React.useMemo(() => {
     if (!isOwnerAdmin) return [];
-    return (leads || []).filter(l =>
-      l.bookingApprovalStatus === 'Pending Approval' ||
-      (!l.bookingApprovalStatus && (l.status === 'Booked' || (l.status as string) === 'Booking Done' || (l.status as string) === 'Booking' || (l.status as string) === 'Won' || (l.status as string) === 'Deal Closed'))
+    return (leads || []).filter(
+      l => l && !isLeadDeleted(l) && !(l as any)._mergedIntoLeadId && isBookingPendingApproval(l)
     );
   }, [leads, isOwnerAdmin]);
 
@@ -1206,7 +1205,18 @@ export default function App() {
       const updated = exists
         ? prev.map(l => (l.id === guardedLead.id || (l as any).displayId === guardedLead.id || l.id === (guardedLead as any).displayId) ? mergeWithClearedFields(l) : l)
         : [guardedLead, ...prev];
-      debounceSaveLeads(updated);
+      const nextLeadRecord = updated.find(l => l.id === guardedLead.id) || guardedLead;
+      upsertCloudLeads(nextLeadRecord);
+      const isBookingApprovalTransition =
+        guardedLead.bookingApprovalStatus === 'Approved' ||
+        guardedLead.bookingApprovalStatus === 'Cancelled' ||
+        guardedLead.bookingApprovalStatus === 'Rejected' ||
+        Boolean(guardedLead.bookingApprovedAt);
+      if (isBookingApprovalTransition) {
+        flushLeadsSaveNow(updated);
+      } else {
+        debounceSaveLeads(updated);
+      }
       return updated;
     });
 
@@ -1268,6 +1278,7 @@ export default function App() {
         return merged;
       });
 
+      upsertCloudLeads(sanitizedList);
       debounceSaveLeads(nextList);
       return nextList;
     });
@@ -1641,7 +1652,8 @@ export default function App() {
                             <div className="flex items-center gap-1.5 justify-end pt-1">
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   const approvalNowIso = new Date().toISOString();
                                   const approvalPatch = buildBookingApprovalMetadata({
                                     existingLead: lead,
@@ -1662,6 +1674,9 @@ export default function App() {
                                       details: `Booking approved by ${currentUser?.name || 'Sandeep Sharma'} at ${formatDate(approvalNowIso)}.`,
                                     }, ...(lead.changeLogs || [])],
                                   });
+                                  if (pendingBookingApprovals.length <= 1) {
+                                    setIsNotificationOpen(false);
+                                  }
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                               >

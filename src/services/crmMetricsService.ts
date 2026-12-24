@@ -878,7 +878,7 @@ export function isLeadBookingConfirmed(item: any): boolean {
  * Strict check for bookings pending approval.
  */
 export function isLeadBookingPending(item: any): boolean {
-  if (!item) return false;
+  if (!item || item._mergedIntoLeadId) return false;
   const st = String(item.status || '').toLowerCase().trim();
   const appStatus = String(item.bookingApprovalStatus || '').toLowerCase().trim();
   const stage = String(item.bookingConfirmationStage || item.stage || '').toLowerCase().trim();
@@ -892,12 +892,21 @@ export function isLeadBookingPending(item: any): boolean {
     stage === 'cancelled' ||
     bookStatus === 'booking cancelled' ||
     bookStatus === 'cancelled' ||
+    Boolean(item.bookingCancelled) ||
     Boolean(item.cancellationReason) ||
     Boolean(item.cancelledAt)
   ) {
     return false;
   }
-  if (appStatus === 'approved' || appStatus === 'confirmed') {
+  if (
+    appStatus === 'approved' ||
+    appStatus === 'confirmed' ||
+    stage === 'confirmed' ||
+    bookStatus === 'confirmed' ||
+    st === 'confirmed' ||
+    st === 'booking approved' ||
+    Boolean(item.bookingApprovedAt)
+  ) {
     return false;
   }
   return (

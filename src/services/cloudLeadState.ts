@@ -5,6 +5,62 @@ export type LeadSyncStatus = 'connecting' | 'synced' | 'pending' | 'offline' | '
 export interface CloudLeadState { leads: Lead[]; status: LeadSyncStatus; error?: string; lastServerSync?: number; }
 export interface LeadDocumentChange { type: 'added' | 'modified' | 'removed'; id: string; lead?: Lead; }
 
+function parseTimestampMs(raw: unknown): number {
+  if (!raw) return 0;
+  const ms = Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Prevents stale cloud snapshots (e.g., an in-flight Pending Approval row from Firestore/Supabase)
+ * from regressing an already Approved/Cancelled/Rejected booking back to Pending Approval.
+ */
+export function preserveBookingApprovalProgression(existing: Lead | undefined, incoming: Lead): Lead {
+  if (!existing) return incoming;
+
+  const existingApp = String(existing.bookingApprovalStatus || '').toLowerCase().trim();
+  const incomingApp = String(incoming.bookingApprovalStatus || '').toLowerCase().trim();
+  const existingApprovedMs = parseTimestampMs(existing.bookingApprovedAt);
+  const existingCancelledMs = parseTimestampMs((existing as any).cancelledAt);
+  const incomingSubmittedMs = parseTimestampMs(
+    incoming.bookingSubmittedAt || incoming.bookingApprovalRequestedAt
+  );
+
+  const isExistingFinal =
+    existingApp === 'approved' ||
+    existingApp === 'confirmed' ||
+    existingApp === 'cancelled' ||
+    existingApp === 'rejected' ||
+    existingApprovedMs > 0 ||
+    existingCancelledMs > 0;
+
+  const isIncomingPendingOrUnset =
+    !incomingApp ||
+    incomingApp === 'pending approval' ||
+    incomingApp === 'pending';
+
+  const existingFinalMs = Math.max(existingApprovedMs, existingCancelledMs);
+
+  // If the booking was already approved/cancelled/rejected and the incoming record is still
+  // pending (and does NOT carry a strictly newer re-submission timestamp), keep the finalized status.
+  if (isExistingFinal && isIncomingPendingOrUnset && (existingFinalMs === 0 || incomingSubmittedMs <= existingFinalMs)) {
+    return {
+      ...incoming,
+      status: existing.status,
+      ...(existing.bookingApprovalStatus ? { bookingApprovalStatus: existing.bookingApprovalStatus } : {}),
+      ...(existing.bookingApprovedAt ? { bookingApprovedAt: existing.bookingApprovedAt } : {}),
+      ...(existing.bookingApprovedBy ? { bookingApprovedBy: existing.bookingApprovedBy } : {}),
+      ...(existing.bookingConfirmationStage ? { bookingConfirmationStage: existing.bookingConfirmationStage } : {}),
+      ...(existing.bookingStatus ? { bookingStatus: existing.bookingStatus } : {}),
+      ...((existing as any).cancelledAt ? { cancelledAt: (existing as any).cancelledAt } : {}),
+      ...((existing as any).cancelledBy ? { cancelledBy: (existing as any).cancelledBy } : {}),
+      ...((existing as any).cancellationReason ? { cancellationReason: (existing as any).cancellationReason } : {}),
+    };
+  }
+
+  return incoming;
+}
+
 /** An initial snapshot replaces caches completely, including a legitimate empty database. */
 export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentChange[], initial = false): Lead[] {
   const records = new Map<string, Lead>(initial ? [] : previous.map(lead => [lead.id, lead]));
@@ -22,7 +78,10 @@ export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentCha
       if (isLeadDeleted(change.lead, removedIds)) {
         records.delete(change.id);
       } else {
-        records.set(change.id, { ...change.lead, id: change.id });
+        const nextLead = initial
+          ? { ...change.lead, id: change.id }
+          : preserveBookingApprovalProgression(records.get(change.id), { ...change.lead, id: change.id });
+        records.set(change.id, nextLead);
       }
     }
   }
@@ -57,6 +116,22 @@ export function publishCloudLeadState(next: CloudLeadState) {
       localStorage.removeItem('boss_crm_leads_cache_v1');
     } catch {}
   }
+}
+
+export function upsertCloudLeads(leadsToUpsert: Lead | Lead[]): Lead[] {
+  const list = (Array.isArray(leadsToUpsert) ? leadsToUpsert : [leadsToUpsert]).filter(
+    l => l && l.id && !isLeadDeleted(l)
+  );
+  if (list.length === 0) return state.leads;
+  const nextLeads = applyCloudLeadChanges(
+    state.leads,
+    list.map(l => ({ type: 'modified' as const, id: l.id, lead: l }))
+  );
+  publishCloudLeadState({
+    ...state,
+    leads: nextLeads,
+  });
+  return nextLeads;
 }
 
 export function removeCloudLead(leadIds: string | string[]): Lead[] {
