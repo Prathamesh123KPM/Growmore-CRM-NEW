@@ -106,7 +106,7 @@ export const CENTRAL_PERMISSION_MATRIX: Record<string, Record<PermissionModule, 
   'Telecaller': {
     Leads: true,
     Pipeline: false,
-    Bookings: false,
+    Bookings: true, // Strictly own bookings only (scoped via canUserAccessBookingRecord)
     Reports: false,
     RevenueReports: false, // Blocked -> 403 / Access Restricted
     Staff: false,          // Blocked from settings/users -> 403 / Access Restricted

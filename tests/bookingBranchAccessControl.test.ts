@@ -120,6 +120,16 @@ const telecaller: Staff = {
   status: 'Active',
 };
 
+const readOnlyUser: Staff = {
+  id: 'emp_ro',
+  name: 'Read Only Viewer',
+  email: 'ro@growmore.com',
+  role: 'Read-only' as any,
+  location: 'Palghar',
+  branch: 'Palghar',
+  status: 'Active',
+};
+
 const staffPool: Staff[] = [
   superAdmin,
   accountant,
@@ -131,6 +141,7 @@ const staffPool: Staff[] = [
   boisarExecYogesh,
   palgharManager,
   telecaller,
+  readOnlyUser,
 ];
 
 function makeBookedLead(overrides: Partial<Lead> & { bookingApprovalRequestedBy?: string }): Lead {
@@ -250,31 +261,47 @@ test('Booking branch attribution follows booking creator staff even when Super A
   assert.equal(canUserAccessBookingRecord(virarHead, crossLabeledLead, staffPool), false);
 });
 
-test('Staff members are restricted by both assigned branch and role', () => {
+test('Employees (Sales Executive, Sales Manager, Telecaller) strictly see ONLY their own bookings', () => {
   // Sales Executive sees strictly their OWN booking within their own branch
   const shashankBookings = scopeBookingRecordsForUser(sampleBookings, virarExecShashank, staffPool);
   assert.deepEqual(shashankBookings.map(b => b.id), ['BK-VIRAR-1']);
   assert.equal(canUserAccessBookingRecord(virarExecShashank, sampleBookings[2], staffPool), false); // Nilesh (Virar colleague)
   assert.equal(canUserAccessBookingRecord(virarExecShashank, sampleBookings[0], staffPool), false); // Yogesh (Boisar)
 
-  // Sales Manager in Palghar sees strictly Palghar branch bookings
+  // Non-Branch-Head Sales Manager is an employee and cannot see colleague Pinki's Palghar booking
   const mgrBookings = scopeBookingRecordsForUser(sampleBookings, palgharManager, staffPool);
-  assert.deepEqual(mgrBookings.map(b => b.id), ['BK-PALGHAR-1']);
+  assert.deepEqual(mgrBookings.map(b => b.id), []);
 
-  // Telecaller has no access to bookings
-  assert.equal(scopeBookingRecordsForUser(sampleBookings, telecaller, staffPool).length, 0);
-  assert.equal(canAccessView(telecaller, 'bookings').allowed, false);
-  assert.equal(canAccessEndpoint(telecaller, 'GET', '/api/bookings').allowed, false);
+  // Telecaller employee sees ONLY her own booking, never colleague Pinki's or cross-branch bookings
+  const nituOwnBooking = makeBookedLead({
+    id: 'BK-PALGHAR-NITU',
+    name: 'Palghar Buyer (Nitu)',
+    assignedStaffId: 'emp_9',
+    assignedTo: 'Nitu Rajbhar',
+    bookingApprovalRequestedBy: 'Nitu Rajbhar',
+    projectInterested: 'Green City Palghar',
+  });
+  const telecallerBookings = scopeBookingRecordsForUser([...sampleBookings, nituOwnBooking], telecaller, staffPool);
+  assert.deepEqual(telecallerBookings.map(b => b.id), ['BK-PALGHAR-NITU']);
+  assert.equal(canUserAccessBookingRecord(telecaller, sampleBookings[3], staffPool), false); // Colleague Pinki in Palghar
+  assert.equal(canAccessView(telecaller, 'bookings').allowed, true);
+  assert.equal(canAccessEndpoint(telecaller, 'GET', '/api/bookings').allowed, true);
+
+  // Read-only user has zero access
+  assert.equal(scopeBookingRecordsForUser(sampleBookings, readOnlyUser, staffPool).length, 0);
   assert.equal(canAccessEndpoint(boisarHead, 'GET', '/api/bookings').allowed, true);
   assert.equal(canAccessEndpoint(virarExecShashank, 'GET', '/api/bookings').allowed, true);
 });
 
-test('getUserScopedLeads isolates bookings by branch for Branch Heads', () => {
+test('getUserScopedLeads isolates bookings by branch for Branch Heads and own bookings for employees', () => {
   const scopedForBoisar = getUserScopedLeads(sampleBookings, boisarHead, false);
   assert.deepEqual(scopedForBoisar.map(b => b.id), ['BK-BOISAR-1']);
 
   const scopedForVirar = getUserScopedLeads(sampleBookings, virarHead, false);
   assert.deepEqual(scopedForVirar.map(b => b.id), ['BK-VIRAR-1', 'BK-VIRAR-2']);
+
+  const scopedForShashank = getUserScopedLeads(sampleBookings, virarExecShashank, false);
+  assert.deepEqual(scopedForShashank.map(b => b.id), ['BK-VIRAR-1']);
 });
 
 test('Backend branch query validation rejects cross-branch booking requests with 403', () => {
@@ -290,7 +317,17 @@ test('Backend branch query validation rejects cross-branch booking requests with
   const adminQuery = validateBookingBranchQueryAccess(superAdmin, 'Virar', staffPool);
   assert.equal(adminQuery.allowed, true);
 
-  const telecallerQuery = validateBookingBranchQueryAccess(telecaller, 'Palghar', staffPool);
-  assert.equal(telecallerQuery.allowed, false);
-  assert.equal(telecallerQuery.status, 403);
+  const accountantQuery = validateBookingBranchQueryAccess(accountant, 'Virar', staffPool);
+  assert.equal(accountantQuery.allowed, true);
+
+  const telecallerOwnBranchQuery = validateBookingBranchQueryAccess(telecaller, 'Palghar', staffPool);
+  assert.equal(telecallerOwnBranchQuery.allowed, true);
+
+  const telecallerCrossBranchQuery = validateBookingBranchQueryAccess(telecaller, 'Boisar', staffPool);
+  assert.equal(telecallerCrossBranchQuery.allowed, false);
+  assert.equal(telecallerCrossBranchQuery.status, 403);
+
+  const readOnlyQuery = validateBookingBranchQueryAccess(readOnlyUser, 'Palghar', staffPool);
+  assert.equal(readOnlyQuery.allowed, false);
+  assert.equal(readOnlyQuery.status, 403);
 });

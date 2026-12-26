@@ -37,6 +37,7 @@ import {
   canUserEditBookingForm,
   canUserViewAllBranchBookings,
   getUserBookingBranch,
+  isBookingBranchHeadUser,
   scopeBookingRecordsForUser,
 } from '../utils/bookingAccessUtils';
 import {
@@ -95,7 +96,7 @@ export default function BookingDetailsView({
   useEffect(() => {
     const targetId = (initialSelectedLeadId || '').trim();
     if (!targetId || lastInitialLeadIdRef.current === targetId) return;
-    const matched = bookedLeads.find(l => l.id === targetId || (l as any).leadId === targetId) || leads.find(l => l.id === targetId || (l as any).leadId === targetId);
+    const matched = bookedLeads.find(l => l.id === targetId || (l as any).leadId === targetId);
     if (matched) {
       lastInitialLeadIdRef.current = targetId;
       const queryVal = matched.bookingCustomerName || matched.name || matched.phone || matched.id || '';
@@ -381,8 +382,11 @@ export default function BookingDetailsView({
   }, [bookedLeads, allStaff]);
 
   const branchScopedBookedLeads = useMemo(() => {
+    if (!hasAllBranchBookingAccess || branchFilter === 'All') {
+      return bookedLeads;
+    }
     return bookedLeads.filter(lead => matchesAccountantBranchFilter(lead, branchFilter, allStaff));
-  }, [bookedLeads, branchFilter, allStaff]);
+  }, [bookedLeads, hasAllBranchBookingAccess, branchFilter, allStaff]);
 
   // Filter Booked Leads
   const filteredBookings = useMemo(() => {
@@ -852,10 +856,13 @@ export default function BookingDetailsView({
 
                   <div className="pt-1 space-y-0.5">
                     {allStaff
-                      .filter(s =>
-                        hasAllBranchBookingAccess ||
-                        getUserBookingBranch(s, allStaff).toLowerCase() === userAssignedBranch.toLowerCase()
-                      )
+                      .filter(s => {
+                        if (hasAllBranchBookingAccess) return true;
+                        if (isBookingBranchHeadUser(currentUser)) {
+                          return getUserBookingBranch(s, allStaff).toLowerCase() === userAssignedBranch.toLowerCase();
+                        }
+                        return s.id === currentUser.id || (s.name || '').toLowerCase() === (currentUser.name || '').toLowerCase();
+                      })
                       .filter(s =>
                         !staffSearchQuery ||
                         s.name.toLowerCase().includes(staffSearchQuery.toLowerCase()) ||

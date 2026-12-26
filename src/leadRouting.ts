@@ -1659,8 +1659,13 @@ export function getUserScopedLeads(
     });
   }
 
-  // Regular team members: can ONLY see leads assigned specifically to them (cannot access other teams' members or other branches)
-  return activeCleanLeads.filter(l => isLeadAssignedToUser(l, currentUser));
+  // Regular employees: see leads assigned to them, and for bookings strictly ONLY their own bookings
+  return activeCleanLeads.filter(l => {
+    if (isLeadBookingOrCancelledRecord(l)) {
+      return canUserAccessBookingRecord(currentUser, l);
+    }
+    return isLeadAssignedToUser(l, currentUser);
+  });
 }
 
 /**

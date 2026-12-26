@@ -42,6 +42,7 @@ import {
   MergeHistoryRecord
 } from '../../utils/leadDedupeAndMergeUtils';
 import { validateAndNormalizeIndianPhone } from '../../utils/phoneValidation';
+import { scopeBookingRecordsForUser } from '../../utils/bookingAccessUtils';
 import {
   getNewEnquiries24h,
   getMissedFollowups,
@@ -6463,8 +6464,11 @@ export function SmartListLeadsPage({
         };
 
       case 'won':
-        filtered = allLeads.filter(isBookedLead);
-        if (filtered.length === 0) filtered = allLeads.slice(0, 5);
+        filtered = scopeBookingRecordsForUser(
+          rawLeads.filter(isBookedLead),
+          currentUser,
+          liveStaff
+        );
         return {
           kpis: [
             { label: 'Closed Deal Bookings', val: `${filtered.length} Bookings`, color: 'text-emerald-600', sub: 'Successfully booked deals' },

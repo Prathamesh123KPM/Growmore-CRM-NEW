@@ -323,32 +323,42 @@ export function canUserAccessBookingRecord(
   staffList: Partial<Staff>[] = []
 ): boolean {
   if (!user || !record) return false;
+
+  // Admin (Super Admin / Director) and Accountant see all bookings across every branch
   if (canUserViewAllBranchBookings(user)) return true;
 
   const role = resolveNormalizedBookingRole(user);
-  if (role === 'Telecaller' || role === 'Read-only') {
+  if (role === 'Read-only') {
     return false;
   }
 
   const userBranch = getUserBookingBranch(user, staffList);
-  if (!userBranch || userBranch === 'Unassigned' || userBranch === 'Head Office' || userBranch === 'All') {
-    return false;
-  }
-
   const { branch: bookingBranch, ownerIds, ownerNames } = resolveBookingRecordBranchAndOwners(record, staffList);
-  if (!bookingBranch || bookingBranch === 'Unassigned' || bookingBranch === 'Head Office') {
+
+  // Branch Heads see all bookings belonging strictly to their own branch
+  if (role === 'Branch Head') {
+    if (!userBranch || userBranch === 'Unassigned' || userBranch === 'Head Office' || userBranch === 'All') {
+      return false;
+    }
+    if (!bookingBranch || bookingBranch === 'Unassigned' || bookingBranch === 'Head Office') {
+      return false;
+    }
+    return bookingBranch.toLowerCase() === userBranch.toLowerCase();
+  }
+
+  // Employees (Sales Executive, Telecaller, non-Branch-Head Sales Manager): strictly ONLY their own bookings
+  if (
+    userBranch &&
+    userBranch !== 'Unassigned' &&
+    userBranch !== 'Head Office' &&
+    bookingBranch &&
+    bookingBranch !== 'Unassigned' &&
+    bookingBranch !== 'Head Office' &&
+    bookingBranch.toLowerCase() !== userBranch.toLowerCase()
+  ) {
     return false;
   }
 
-  if (bookingBranch.toLowerCase() !== userBranch.toLowerCase()) {
-    return false;
-  }
-
-  if (role === 'Branch Head' || role === 'Sales Manager') {
-    return true;
-  }
-
-  // Regular Sales Executive: strictly own assigned/created bookings inside own branch
   return isBookingOwnedByUser(user, ownerIds, ownerNames);
 }
 
@@ -382,7 +392,7 @@ export function validateBookingBranchQueryAccess(
   }
 
   const role = resolveNormalizedBookingRole(user);
-  if (role === 'Telecaller' || role === 'Read-only') {
+  if (role === 'Read-only') {
     return {
       allowed: false,
       status: 403,

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Lead, Booking, Property, Staff } from '../types';
 import { formatINR, formatINRCompact, formatDateOnly } from '../utils/formatUtils';
+import { scopeBookingRecordsForUser } from '../utils/bookingAccessUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../services/pipelineStagesService';
 import {
   TaskItem,
@@ -52,10 +53,11 @@ interface ReportsViewProps {
   bookings: Booking[];
   properties: Property[];
   allStaff: Staff[];
+  currentUser?: Staff;
   defaultTab?: 'cp-dashboard' | 'ai-reports';
 }
 
-export default function ReportsView({ leads, bookings, properties, allStaff, defaultTab = 'cp-dashboard' }: ReportsViewProps) {
+export default function ReportsView({ leads, bookings, properties, allStaff, currentUser, defaultTab = 'cp-dashboard' }: ReportsViewProps) {
   // Tabs routing
   const [activeReportTab, setActiveReportTab] = useState<'cp-dashboard' | 'ai-reports'>(defaultTab);
 
@@ -155,17 +157,21 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
     return count > 0 ? count : 4;
   }, [filteredLeads]);
 
+  const scopedBookings = useMemo(() => {
+    return currentUser ? scopeBookingRecordsForUser(bookings, currentUser, allStaff) : bookings;
+  }, [bookings, currentUser, allStaff]);
+
   const activeBookingsCount = useMemo(() => {
-    return bookings.filter(b => 
+    return scopedBookings.filter(b =>
       filteredLeads.some(l => l.id === b.leadId)
     ).length;
-  }, [bookings, filteredLeads]);
+  }, [scopedBookings, filteredLeads]);
 
   const agreementValue = useMemo(() => {
-    return bookings
+    return scopedBookings
       .filter(b => filteredLeads.some(l => l.id === b.leadId))
       .reduce((sum, b) => sum + b.totalPrice, 0);
-  }, [bookings, filteredLeads]);
+  }, [scopedBookings, filteredLeads]);
 
   // Lead by Sales Executive dataset
   const leadsBySales = useMemo(() => {

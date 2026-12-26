@@ -28,6 +28,7 @@ import { DEFAULT_EMPLOYEE_TARGETS } from '../../components/EmployeeTargetsPage';
 import { doesLeadBookingMatchStaff } from '../../utils/targetAuditUtils';
 import AgendaCalendarPicker from '../../components/AgendaCalendarPicker';
 import { canAccessRevenueReports } from '../../auth/permissionService';
+import { canUserViewAllBranchBookings, scopeBookingRecordsForUser } from '../../utils/bookingAccessUtils';
 import { formatINR, formatINRCompact, formatDate, formatDateOnly, formatNumber, formatLeadId, getLeadAdminTooltip, getBookingRevenue, parseRupees } from '../../utils/formatUtils';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
@@ -563,7 +564,7 @@ export function DashboardPage({
   }, [effectiveLeads, branchTargetsMap, employeeTargetsMap, liveStaff]);
 
   const isAdmin = !currentUser || currentUser.role === 'Super Admin' || currentUser.role === 'Director';
-  const isBranchHead = isActualBranchHead(currentUser) || currentUser?.designation?.toLowerCase().includes('branch head') || currentUser?.role === 'Sales Manager' || currentUser?.role === 'Branch Head';
+  const isBranchHead = isActualBranchHead(currentUser) || (currentUser?.designation || '').toLowerCase().includes('branch head') || currentUser?.role === 'Branch Head';
   const isBranchHeadOrAdmin = isAdmin || isBranchHead;
   const isImpersonating = typeof window !== 'undefined' && !!localStorage.getItem('boss_crm_impersonating_from');
   const canEditTarget = isAdmin || isBranchHead || isImpersonating;
@@ -3343,8 +3344,13 @@ export function CustomDashboardsPage() {
 
 // 3. LeadToBookingSummaryPage (Sell.Do CP-Dashboard Inspired)
 export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [], onViewChange }: { currentUser?: any; leads?: any[]; allStaff?: any[]; onViewChange?: (view: string) => void }) {
-  const userLeads = React.useMemo(() => leads || [], [leads]);
-  const isAdmin = !currentUser || currentUser.role === 'Admin' || (currentUser.name && currentUser.name.toLowerCase().includes('sandeep'));
+  const isAdmin = !currentUser || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || currentUser.role === 'Admin' || (currentUser.name && currentUser.name.toLowerCase().includes('sandeep'));
+  const hasAllBranchBookingScope = isAdmin || canUserViewAllBranchBookings(currentUser);
+  const userLeads = React.useMemo(() => {
+    const raw = Array.isArray(leads) ? leads : [];
+    if (hasAllBranchBookingScope) return raw;
+    return getUserScopedLeads(raw, currentUser, false);
+  }, [leads, currentUser, hasAllBranchBookingScope]);
 
   const [activeTab, setActiveTab] = useState<'leads' | 'site-visits' | 'revisits' | 'bookings'>('leads');
   const [activePill, setActivePill] = useState<'visits' | 'followups' | 'tasks'>('followups');

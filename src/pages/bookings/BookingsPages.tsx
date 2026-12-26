@@ -30,6 +30,7 @@ import {
   canUserEditBookingForm,
   canUserViewAllBranchBookings,
   getUserBookingBranch,
+  isBookingBranchHeadUser,
   scopeBookingRecordsForUser,
 } from '../../utils/bookingAccessUtils';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
@@ -2747,7 +2748,13 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
 
   const bookingFilterOptions = useMemo(() => {
     const projectsSet = new Set<string>(getStoredMasterProjects());
-    const employeesSet = new Set<string>(liveStaff.filter(s => s.status !== 'Inactive').map(s => s.name));
+    const isBranchHead = isBookingBranchHeadUser(currentUser);
+    const scopedStaffList = hasAllBranchBookingAccess
+      ? liveStaff.filter(s => s.status !== 'Inactive')
+      : isBranchHead
+      ? liveStaff.filter(s => s.status !== 'Inactive' && getUserBookingBranch(s, liveStaff).toLowerCase() === userAssignedBranch.toLowerCase())
+      : (currentUser ? [currentUser] : []);
+    const employeesSet = new Set<string>(scopedStaffList.map(s => s.name).filter(Boolean));
     const sourcesSet = new Set<string>([
       '99acres', 'Facebook', 'Meta Ads', 'Instagram', 'Google Ads', 'Housing.com', 'MagicBricks',
       'Walk-in', 'Referral', 'Website', 'Telecalling', 'Channel Partner', 'WhatsApp Broadcast', 'Bulk Upload', 'Direct Booking'
@@ -2761,7 +2768,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       const proj = (b.projectName || ld?.bookingProjectName || ld?.projectInterested || '').trim();
       if (proj) projectsSet.add(proj);
       const emp = (b.bookedBySales || ld?.bookedBySales || ld?.assignedTo || '').trim();
-      if (emp) employeesSet.add(emp);
+      if (emp && (hasAllBranchBookingAccess || isBranchHead)) employeesSet.add(emp);
       const src = (b.source || ld?.source || '').trim();
       if (src) sourcesSet.add(src);
       const camp = (ld?.campaign || '').trim();
@@ -2819,7 +2826,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       if (!b) return false;
       const ld: any = (b as any).rawLead || leads.find(l => l.id === b.leadId || formatLeadId(l) === b.leadId || formatBookingId(l) === b.id);
 
-      if (branchFilter !== 'All') {
+      if (hasAllBranchBookingAccess && branchFilter !== 'All') {
         const branchTargetLead: Partial<Lead> = ld || {
           assignedTo: b.bookedBySales,
           projectInterested: b.projectName,
