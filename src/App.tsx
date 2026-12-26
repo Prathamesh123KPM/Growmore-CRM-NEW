@@ -1,4 +1,5 @@
 import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
+import { subscribeCloudLeadSources } from './services/leadSourcesService';
 import { getCloudLeads, removeCloudLead, upsertCloudLeads } from './services/cloudLeadState';
 import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
@@ -954,11 +955,13 @@ export default function App() {
     let active = true;
     let unsubscribe: (() => void) | undefined;
     let stopSettings: (() => void) | undefined;
+    let stopLeadSources: (() => void) | undefined;
 
     // Run cache preservation in background without delaying lead subscription
     preserveLegacyCrmCache().catch(() => {});
 
     stopSettings = subscribeCloudPipelineStages();
+    stopLeadSources = subscribeCloudLeadSources();
     unsubscribe = subscribeToCloudLeads(state => {
       // Do not overwrite leads with empty array during initial connection or save a non-authoritative boot slice to IDB
       if (state.leads.length > 0 || state.status === 'synced') {
@@ -977,7 +980,7 @@ export default function App() {
       setLeadSyncError(state.error || null);
     });
 
-    return () => { active = false; unsubscribe?.(); stopSettings?.(); };
+    return () => { active = false; unsubscribe?.(); stopSettings?.(); stopLeadSources?.(); };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -2031,6 +2034,8 @@ export default function App() {
                         displayIdCompact: seqStr,
                         seqNumber: seqNum,
                         seqStr: seqStr,
+                        source: (sanitized.source || (sanitized as any).leadSource || 'Walk-in').trim(),
+                        leadSource: (sanitized.source || (sanitized as any).leadSource || 'Walk-in').trim(),
                         createdDate: raw.createdDate || new Date().toISOString().split('T')[0],
                         isManuallyAssigned: isManual ? true : raw.isManuallyAssigned,
                         transferLocked: isManual ? true : raw.transferLocked,

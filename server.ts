@@ -83,6 +83,13 @@ import {
   isLeadBookedOrTerminalForFollowUp,
   isLockedTerminalLeadStage,
 } from './src/utils/followUpNotificationUtils';
+import {
+  DEFAULT_LEAD_SOURCES,
+  deduplicateLeadSources,
+  getEffectiveLeadSource,
+  normalizeLeadSourceValue,
+  sanitizeLeadSourceName,
+} from './src/services/leadSourcesService';
 import { RAW_STAFF_LIST } from './src/data';
 import { scopeTargetsForUser } from './src/services/targetService';
 import {
@@ -703,6 +710,35 @@ function writeLeadsToFile(leads: any[]) {
 
 const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
 const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
+const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
+
+function readLeadSourcesFromFile(): string[] {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(LEAD_SOURCES_DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LEAD_SOURCES_DATA_FILE, 'utf8'));
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleaned = deduplicateLeadSources(parsed);
+        if (cleaned.length > 0) return cleaned;
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading lead_sources.json:', err);
+  }
+  return [...DEFAULT_LEAD_SOURCES];
+}
+
+function writeLeadSourcesToFile(sources: string[]): string[] {
+  const cleaned = deduplicateLeadSources(sources);
+  const next = cleaned.length > 0 ? cleaned : [...DEFAULT_LEAD_SOURCES];
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(LEAD_SOURCES_DATA_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing lead_sources.json:', err);
+  }
+  return next;
+}
 
 interface PersistedTargetsState {
   branchTargets: Record<string, any>;
@@ -1543,9 +1579,10 @@ app.post('/api/leads', (req, res) => {
       ? currentServerLeads.findIndex(l => normalizePhone10Digits(l.phone || l.contactNo) === norm10)
       : -1;
     if (existingIdx !== -1) {
+      const incomingSource = normalizeLeadSourceValue(source ?? req.body.leadSource, { fallback: 'Walk-in' });
       const updatedExisting = attachDuplicateEnquiryToExisting(currentServerLeads[existingIdx], {
         projectInterested: projectInterested || 'Boisar Township',
-        source: source || 'Walk-in',
+        source: incomingSource,
         stage: req.body.stage || req.body.status || 'New Lead'
       });
       currentServerLeads[existingIdx] = updatedExisting;
@@ -1563,6 +1600,7 @@ app.post('/api/leads', (req, res) => {
     const seqStr = String(seqNum);
     const newId = req.body.id && !/^L-\d{6,}/.test(req.body.id) && !/^fb_\d{6,}/.test(req.body.id) ? req.body.id : seqStr;
 
+    const canonicalSource = normalizeLeadSourceValue(source ?? req.body.leadSource, { fallback: 'Walk-in' });
     const newLead = sanitizeLeadInsertTimestamps({
       id: newId,
       displayId: seqStr,
@@ -1576,7 +1614,8 @@ app.post('/api/leads', (req, res) => {
       propertyType: propertyType || '1 BHK',
       transactionType: transactionType || 'Buy',
       projectInterested: projectInterested || 'Boisar Township',
-      source: source || 'Walk-in',
+      source: canonicalSource,
+      leadSource: canonicalSource,
       budget: budget || '₹ 15 L - 25 L',
       status: 'New Lead',
       subStatus: 'Warm',
@@ -1977,6 +2016,19 @@ app.post('/api/leads/update', (req, res) => {
       }
     }
 
+    const requestedSourceRaw = lead.source ?? lead.leadSource;
+    const requestedSource = sanitizeLeadSourceName(requestedSourceRaw);
+    if (requestedSource) {
+      lead.source = requestedSource;
+      lead.leadSource = requestedSource;
+    } else if (existingLead) {
+      const preservedSrc = getEffectiveLeadSource(existingLead, '');
+      if (preservedSrc) {
+        lead.source = preservedSrc;
+        lead.leadSource = preservedSrc;
+      }
+    }
+
     let updatedLead: any;
     if (idx !== -1) {
       updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead });
@@ -2124,6 +2176,18 @@ app.put('/api/leads/:id', (req, res) => {
       }
       if (tokenValidation.numericValue !== null) {
         Object.assign(updateData, applyCanonicalTokenAmountFields({}, tokenValidation.numericValue));
+      }
+    }
+
+    const requestedPutSource = sanitizeLeadSourceName(updateData.source ?? updateData.leadSource);
+    if (requestedPutSource) {
+      updateData.source = requestedPutSource;
+      updateData.leadSource = requestedPutSource;
+    } else if (existingLead) {
+      const preservedSrc = getEffectiveLeadSource(existingLead, '');
+      if (preservedSrc) {
+        updateData.source = preservedSrc;
+        updateData.leadSource = preservedSrc;
       }
     }
 
@@ -2354,6 +2418,25 @@ app.post('/api/leads/sync', (req, res) => {
     return res.status(400).json({ error: 'Array of leads is required' });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to sync leads', message: err.message });
+  }
+});
+
+// ── PERSISTENT LEAD SOURCES API ──
+app.get('/api/lead-sources', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ sources: readLeadSourcesFromFile() });
+});
+
+app.post('/api/lead-sources', (req, res) => {
+  try {
+    const { sources } = req.body || {};
+    if (!Array.isArray(sources) || sources.length === 0) {
+      return res.status(400).json({ error: 'Non-empty lead sources array is required' });
+    }
+    const saved = writeLeadSourcesToFile(sources);
+    return res.json({ success: true, sources: saved });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save lead sources', message: err.message });
   }
 });
 

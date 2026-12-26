@@ -7,6 +7,7 @@ import { resolveLeadPhone } from '../utils/phoneValidation';
 import { cleanRawProjectName } from './formProjectMappingService';
 import { egressMonitor } from './egressMonitor';
 import { isLeadDeleted, mergeCloudDeletedLeadTombstones, recordDeletedLeadTombstone } from '../utils/deletedRecords';
+import { getEffectiveLeadSource, normalizeLeadSourceValue } from './leadSourcesService';
 
 // Explicit column selection - avoids wildcard SELECT * and excludes runaway historical blobs
 export const LEAD_QUERY_COLUMNS = 'id,name,phone,email,city,budget,status,stage,priority,assigned_staff_id,assigned_to,branch,project,source,campaign,created_at,updated_at,data';
@@ -88,6 +89,10 @@ export function rowToLead(row: any): Lead {
   const leadData = (row.data && typeof row.data === 'object') ? row.data : {};
   const rawPhone = row.phone ?? leadData.phone ?? '';
   const resolvedPhone = resolveLeadPhone({ ...leadData, ...row, phone: rawPhone }) || (rawPhone && rawPhone.trim() !== '+91' && rawPhone.trim() !== '+91-' && rawPhone.trim() !== '91' ? rawPhone : '');
+  const resolvedSource = normalizeLeadSourceValue(
+    row.source ?? leadData.source ?? leadData.leadSource,
+    { lead: { ...leadData, ...row }, fallback: 'Direct' }
+  );
   return applyCleanSlateBaseline({
     ...leadData,
     id: row.id || leadData.id,
@@ -104,7 +109,8 @@ export function rowToLead(row: any): Lead {
     branch: row.branch ?? leadData.branch,
     project: cleanRawProjectName(row.project ?? leadData.project ?? leadData.projectInterested) || (row.project ?? leadData.project ?? leadData.projectInterested),
     projectInterested: cleanRawProjectName(leadData.projectInterested ?? row.project ?? '') || (leadData.projectInterested ?? row.project ?? ''),
-    source: row.source ?? leadData.source ?? 'Facebook',
+    source: resolvedSource,
+    leadSource: resolvedSource,
     campaign: row.campaign ?? leadData.campaign ?? '',
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : leadData.createdAt,
     createdDate: leadData.createdDate || (row.created_at ? new Date(row.created_at).toISOString().split('T')[0] : ''),
@@ -121,7 +127,8 @@ export function leadToRow(lead: Lead) {
   }
 
   // Strip plain text passwords and sanitize excessive nested arrays
-  const cleanData: any = { ...lead, _cleanSlateVersion: CLEAN_SLATE_VERSION };
+  const resolvedSource = getEffectiveLeadSource(lead, 'Direct');
+  const cleanData: any = { ...lead, source: resolvedSource, leadSource: resolvedSource, _cleanSlateVersion: CLEAN_SLATE_VERSION };
   delete cleanData.password;
   delete cleanData.plainPassword;
   delete cleanData.rawPassword;
@@ -157,7 +164,7 @@ export function leadToRow(lead: Lead) {
     assigned_to: lead.assignedTo || 'Unassigned',
     branch: lead.branch || null,
     project: lead.project || lead.projectInterested || null,
-    source: lead.source || 'Facebook',
+    source: resolvedSource,
     campaign: lead.campaign || null,
     created_at: createdAtDate,
     updated_at: new Date().toISOString(),

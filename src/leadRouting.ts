@@ -575,12 +575,12 @@ export function getNextStaggeredTimestamp(customBaseMs?: number, stepMinutes: nu
   };
 }
 
-export function formatLeadSourceDisplay(source?: string): string {
-  if (!source) return 'Facebook';
-  const s = source.trim();
+export function formatLeadSourceDisplay(source?: string, fallbackLead?: any): string {
+  const s = (source || fallbackLead?.source || fallbackLead?.leadSource || '').trim();
+  if (!s) return 'Direct';
   const lower = s.toLowerCase();
-  if (lower.includes('sandeep') || lower.includes('meta ads') || lower.includes('meta ad') || lower.includes('facebook')) {
-    return 'Facebook';
+  if (lower.includes('sandeep')) {
+    return 'Meta Ads';
   }
   return s;
 }

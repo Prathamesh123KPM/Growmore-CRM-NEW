@@ -2,6 +2,13 @@ import React, { useState, useMemo } from 'react';
 import { Lead, Booking, Property, Staff } from '../types';
 import { formatINR, formatINRCompact, formatDateOnly } from '../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../services/pipelineStagesService';
+import {
+  getAllLeadSourceOptions,
+  getEffectiveLeadSource,
+  getStoredLeadSources,
+  matchesLeadSourceFilter,
+  subscribeToLeadSources,
+} from '../services/leadSourcesService';
 import { 
   BarChart3, 
   Sparkles, 
@@ -101,17 +108,18 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
     return ['All', ...Array.from(set)];
   }, [leads]);
 
+  const [configuredSources, setConfiguredSources] = useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+
   const uniqueSources = useMemo(() => {
-    const set = new Set<string>();
-    leads.forEach(l => { if (l.source) set.add(l.source); });
-    return ['All', ...Array.from(set)];
-  }, [leads]);
+    return ['All', ...getAllLeadSourceOptions(leads, configuredSources)];
+  }, [leads, configuredSources]);
 
   // Filter leads based on CP dashboard filters
   const filteredLeads = useMemo(() => {
     return leads.filter(l => {
       const matchesProject = selectedProject === 'All' || l.projectInterested === selectedProject;
-      const matchesSource = selectedSource === 'All' || l.source === selectedSource;
+      const matchesSource = selectedSource === 'All' || matchesLeadSourceFilter(l, selectedSource);
       
       // Parse lead creation date
       let matchesDate = true;
@@ -201,11 +209,11 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
   // Marketing campaign data simulation for AI tab
   const campaignData = useMemo(() => {
     return [
-      { name: 'Meta Ads', spend: 85000, leads: leads.filter(l => l.source.includes('Meta')).length, CPL: 0 },
-      { name: 'Google Ads', spend: 110000, leads: leads.filter(l => l.source.includes('Google')).length, CPL: 0 },
-      { name: 'Organic', spend: 5000, leads: leads.filter(l => l.source === 'Organic').length, CPL: 0 },
-      { name: 'Referrals', spend: 15000, leads: leads.filter(l => l.source === 'Referral').length, CPL: 0 },
-      { name: 'Walk-ins', spend: 20000, leads: leads.filter(l => l.source === 'Walk-in').length, CPL: 0 }
+      { name: 'Meta Ads', spend: 85000, leads: leads.filter(l => getEffectiveLeadSource(l, '').toLowerCase().includes('meta') || getEffectiveLeadSource(l, '').toLowerCase().includes('facebook')).length, CPL: 0 },
+      { name: 'Google Ads', spend: 110000, leads: leads.filter(l => getEffectiveLeadSource(l, '').toLowerCase().includes('google')).length, CPL: 0 },
+      { name: 'Organic', spend: 5000, leads: leads.filter(l => getEffectiveLeadSource(l, '').toLowerCase().includes('organic') || getEffectiveLeadSource(l, '').toLowerCase().includes('website')).length, CPL: 0 },
+      { name: 'Referrals', spend: 15000, leads: leads.filter(l => getEffectiveLeadSource(l, '').toLowerCase().includes('referral')).length, CPL: 0 },
+      { name: 'Walk-ins', spend: 20000, leads: leads.filter(l => getEffectiveLeadSource(l, '').toLowerCase().includes('walk')).length, CPL: 0 }
     ].map(c => {
       c.CPL = c.leads > 0 ? Math.floor(c.spend / c.leads) : 0;
       return c;

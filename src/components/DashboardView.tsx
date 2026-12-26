@@ -45,6 +45,7 @@ import {
   Area
 } from 'recharts';
 import { formatINR, formatINRCompact, formatTimeOnly, getBookingRevenue } from '../utils/formatUtils';
+import { getEffectiveLeadSource } from '../services/leadSourcesService';
 import { Lead, Booking, Staff, Property, FollowUpSchedule, ActivityLog } from '../types';
 import { createInitialsAvatar } from '../data';
 import { isLeadWhatsAppContacted } from '../utils/whatsappUtils';
@@ -326,7 +327,8 @@ export default function DashboardView({
   // Chart 2: Lead Sources Pie Chart Data
   // -------------------------------------------------------------
   const sourceCounts = leads.reduce((acc: Record<string, number>, curr) => {
-    acc[curr.source] = (acc[curr.source] || 0) + 1;
+    const src = getEffectiveLeadSource(curr, 'Direct');
+    acc[src] = (acc[src] || 0) + 1;
     return acc;
   }, {});
 

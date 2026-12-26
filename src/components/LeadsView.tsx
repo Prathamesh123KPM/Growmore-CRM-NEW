@@ -96,6 +96,14 @@ import { getBranchChipClasses } from '../utils/branchTokens';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, getStageBadgeStyle, PipelineStageConfig } from '../services/pipelineStagesService';
 import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector, canAuthorizedUserChangeTerminalStage } from '../auth/permissionService';
 import {
+  getAllLeadSourceOptions,
+  getEffectiveLeadSource,
+  getStoredLeadSources,
+  matchesLeadSourceFilter,
+  normalizeLeadSourceValue,
+  subscribeToLeadSources,
+} from '../services/leadSourcesService';
+import {
   buildLeadFollowUpStoppedFields,
   buildSiteVisitOutcomeLeadUpdate,
   buildTerminalLeadStageCleanupPatch,
@@ -837,38 +845,13 @@ export default function LeadsView({
     });
   }, [allStaff]);
 
-  const allLeadSourcesOptions = useMemo(() => {
-    let customLeadSources: string[] = [];
-    try {
-      const saved = localStorage.getItem('growmore_custom_lead_sources_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) customLeadSources = parsed;
-      }
-    } catch (e) {}
+  const [configuredLeadSources, setConfiguredLeadSources] = useState<string[]>(() => getStoredLeadSources());
+  useEffect(() => subscribeToLeadSources(setConfiguredLeadSources), []);
 
-    const leadSources = (leads || []).map(l => l.source).filter(Boolean);
-
-    const defaults = [
-      'Meta Ads',
-      'Facebook Ads',
-      'Instagram Ads',
-      'Google Ads',
-      'Housing.com',
-      'MagicBricks',
-      'Website Organic',
-      'Walk-in',
-      'Channel Partner',
-      'IVR / Phone Call',
-      'Event / Exhibition',
-      'Email Campaign',
-      'WhatsApp Campaign',
-      'Customer Referral',
-      'Hoarding / Outdoor'
-    ];
-
-    return Array.from(new Set([...defaults, ...customLeadSources, ...leadSources])).filter(Boolean);
-  }, [leads]);
+  const allLeadSourcesOptions = useMemo(
+    () => getAllLeadSourceOptions(leads, configuredLeadSources),
+    [leads, configuredLeadSources]
+  );
   const [customProjectInput, setCustomProjectInput] = useState('');
   const [customProjectsList, setCustomProjectsList] = useState<string[]>(() => {
     try {
@@ -2626,28 +2609,7 @@ export default function LeadsView({
   const projectList = useMemo(() => getConsistentProjectsList(currentUser), [currentUser]);
   const organizedProjectOptions = useMemo(() => getConsistentProjectOptions(currentUser), [currentUser]);
 
-  const sourceList = [
-    'Meta Ads',
-    'Facebook Leads',
-    'Instagram Ads',
-    'Google Search',
-    'Google Ads',
-    'Walk-in',
-    'Referral',
-    'Telecalling',
-    'Website',
-    'WhatsApp Broadcast',
-    'Channel Partner',
-    'Newspaper',
-    'Cold Call',
-    'Housing.com',
-    'Magicbricks',
-    '99acres',
-    'Bulk Upload',
-    'Organic Search',
-    'Direct Booking',
-    'Other'
-  ];
+  const sourceList = allLeadSourcesOptions;
 
   const budgetList = [
     'No Budget',
@@ -3743,17 +3705,10 @@ export default function LeadsView({
         if (sfLower.includes('99') || sfLower === '99acres') {
           return is99Lead(lead);
         }
-        if (sfLower === 'meta' || sfLower === 'meta ads' || sfLower === 'facebook' || sfLower === 'meta leads') {
-          return isMetaLead(lead);
-        }
         if (sfLower === 'custom' || sfLower === 'custom added' || sfLower === 'custom leads') {
           return isCustomAddedLead(lead);
         }
-        const lSrc = (lead.source || '').toLowerCase();
-        const lCamp = (lead.campaign || '').toLowerCase();
-        const lLs = String((lead as any).leadSource || '').toLowerCase();
-        const lPortal = String((lead as any).portal || '').toLowerCase();
-        return lSrc.includes(sfLower) || lCamp.includes(sfLower) || lLs.includes(sfLower) || lPortal.includes(sfLower);
+        return matchesLeadSourceFilter(lead, selectedSourceFilter);
       })();
 
       const matchesDuplicate = (() => {
@@ -4146,6 +4101,13 @@ export default function LeadsView({
       return;
     }
 
+    if (!newLeadForm.source?.trim()) {
+      alert('Please select a Lead Source.');
+      return;
+    }
+
+    const resolvedNewSource = normalizeLeadSourceValue(newLeadForm.source, { fallback: 'Walk-in' });
+
     setNewLeadNameError(null);
     setNewLeadPhoneError(null);
 
@@ -4156,7 +4118,7 @@ export default function LeadsView({
       user: currentUser?.name || 'Administrator',
       role: currentUser?.role || 'Super Admin',
       action: 'Lead Registered',
-      details: `Registered lead via ${newLeadForm.source} for ${newLeadForm.projectInterested} (${newLeadForm.propertyType}).`
+      details: `Registered lead via ${resolvedNewSource} for ${newLeadForm.projectInterested} (${newLeadForm.propertyType}).`
     };
     const selectedStaff = allStaff.find(s => s.id === newLeadForm.assignedStaffId) || null;
     const finalStaffId = selectedStaff?.id || currentUser?.id || '';
@@ -4184,6 +4146,8 @@ export default function LeadsView({
 
     onAddLead({
       ...newLeadForm,
+      source: resolvedNewSource,
+      leadSource: resolvedNewSource,
       ...assignmentFields,
       isSelfAssigned: isSelf,
       name: rawName,
@@ -4278,6 +4242,11 @@ export default function LeadsView({
         if (originalLead.projectInterested !== editLeadForm.projectInterested) {
           changesList.push(`Project: ${originalLead.projectInterested} ➔ ${editLeadForm.projectInterested}`);
         }
+        const origSrc = getEffectiveLeadSource(originalLead, 'Direct');
+        const nextSrc = normalizeLeadSourceValue(editLeadForm.source || (editLeadForm as any).leadSource, { fallback: origSrc });
+        if (origSrc !== nextSrc) {
+          changesList.push(`Source: ${origSrc} ➔ ${nextSrc}`);
+        }
         if (originalLead.notes !== editLeadForm.notes) {
           changesList.push(`Notes updated`);
         }
@@ -4304,10 +4273,16 @@ export default function LeadsView({
         leadBranch: editLeadForm.branch,
       });
 
+      const resolvedEditSource = normalizeLeadSourceValue(
+        editLeadForm.source || (editLeadForm as any).leadSource,
+        { lead: originalLead || editLeadForm, fallback: 'Direct' }
+      );
       const updatedLeadBase: Lead = {
         ...editLeadForm,
         name: rawName,
         phone: phoneCheck.normalized,
+        source: resolvedEditSource,
+        leadSource: resolvedEditSource,
         ...assignmentFields,
         budget: editLeadForm.budget.trim() || 'No Budget',
         changeLogs: [newLog, ...(originalLead?.changeLogs || [])]
@@ -6669,7 +6644,7 @@ export default function LeadsView({
                   <div className="pt-2 border-t border-slate-100 text-[11px] space-y-1.5 px-1">
                     <div className="flex items-center justify-between text-slate-600">
                       <span className="font-bold">Source:</span>
-                      <span className="font-extrabold text-indigo-600 truncate max-w-[150px]">{formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}</span>
+                      <span className="font-extrabold text-indigo-600 truncate max-w-[150px]">{formatLeadSourceDisplay(getEffectiveLeadSource(activeDetailLead, activeDetailLead.campaign || 'Direct'), activeDetailLead)}</span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
                       <span className="font-bold">Project:</span>
@@ -6779,37 +6754,47 @@ export default function LeadsView({
 
               {/* Lead Source & Project Interested Highlight Pill Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                {is99Lead(activeDetailLead) ? (
-                  <div className="bg-gradient-to-r from-blue-600 to-indigo-600 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
-                    <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
-                      🏢 PORTAL SOURCE
-                    </span>
-                    <p className="text-xs font-black text-white flex items-center gap-1 truncate" title="99acres Real Estate Portal">
-                      <span>99acres Portal</span>
-                      <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified</span>
-                    </p>
-                  </div>
-                ) : isMetaLead(activeDetailLead) ? (
-                  <div className="bg-gradient-to-r from-[#0866FF] to-blue-700 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
-                    <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
-                      🌐 META ADS SOURCE
-                    </span>
-                    <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}>
-                      <span>{formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}</span>
-                      <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified Ad</span>
-                    </p>
-                  </div>
-                ) : (
-                  <div className="bg-gradient-to-r from-emerald-600 to-teal-700 border border-emerald-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
-                    <span className="text-[9.5px] font-black text-emerald-100 uppercase tracking-wider flex items-center gap-1">
-                      ✍️ CUSTOM SOURCE
-                    </span>
-                    <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={activeDetailLead.source || 'Manual Registration'}>
-                      <span>{activeDetailLead.source || 'Manual Registration'}</span>
-                      <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Custom</span>
-                    </p>
-                  </div>
-                )}
+                {(() => {
+                  const detailSource = getEffectiveLeadSource(activeDetailLead, 'Direct');
+                  const detailSourceLower = detailSource.toLowerCase();
+                  if (is99Lead(activeDetailLead) || detailSourceLower.includes('99acres')) {
+                    return (
+                      <div className="bg-gradient-to-r from-blue-600 to-indigo-600 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
+                        <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
+                          🏢 PORTAL SOURCE
+                        </span>
+                        <p className="text-xs font-black text-white flex items-center gap-1 truncate" title="99acres Real Estate Portal">
+                          <span>99acres Portal</span>
+                          <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified</span>
+                        </p>
+                      </div>
+                    );
+                  }
+                  if (detailSourceLower.includes('facebook') || detailSourceLower.includes('meta') || detailSourceLower.includes('instagram')) {
+                    return (
+                      <div className="bg-gradient-to-r from-[#0866FF] to-blue-700 border border-blue-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
+                        <span className="text-[9.5px] font-black text-blue-100 uppercase tracking-wider flex items-center gap-1">
+                          🌐 META ADS SOURCE
+                        </span>
+                        <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={formatLeadSourceDisplay(detailSource, activeDetailLead)}>
+                          <span>{formatLeadSourceDisplay(detailSource, activeDetailLead)}</span>
+                          <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Verified Ad</span>
+                        </p>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="bg-gradient-to-r from-emerald-600 to-teal-700 border border-emerald-400 rounded-xl p-2.5 space-y-0.5 shadow-sm text-white">
+                      <span className="text-[9.5px] font-black text-emerald-100 uppercase tracking-wider flex items-center gap-1">
+                        ✍️ LEAD SOURCE
+                      </span>
+                      <p className="text-xs font-black text-white flex items-center gap-1 truncate" title={detailSource}>
+                        <span>{detailSource}</span>
+                        <span className="bg-white/20 px-1.5 py-0.2 rounded text-[9px] uppercase font-bold">Saved</span>
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 <div className="bg-emerald-50/90 border border-emerald-200/80 rounded-xl p-2.5 space-y-0.5 shadow-3xs">
                   <span className="text-[9.5px] font-black text-emerald-600 uppercase tracking-wider flex items-center gap-1">
@@ -6841,7 +6826,7 @@ export default function LeadsView({
                       {activeDetailLead.createdDate ? formatDate(activeDetailLead.createdDate) : (activeDetailLead.createdAt ? formatDate(activeDetailLead.createdAt) : 'Recent')}
                     </p>
                     <span className="text-[9.5px] text-indigo-900 font-bold block truncate">
-                      via {formatLeadSourceDisplay(activeDetailLead.source || activeDetailLead.campaign)}
+                      via {formatLeadSourceDisplay(getEffectiveLeadSource(activeDetailLead, activeDetailLead.campaign || 'Direct'), activeDetailLead)}
                     </span>
                   </div>
                   <div className="bg-white/90 border-2 border-purple-200 rounded-xl p-2.5 space-y-0.5 shadow-3xs">
@@ -11352,19 +11337,29 @@ export default function LeadsView({
 
                           {/* Column 6: SOURCE */}
                           <td className="px-2.5 py-3 w-[120px] min-w-[100px] text-[11px] font-bold">
-                            {is99Lead(lead) ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-black text-[10px] shadow-2xs whitespace-nowrap">
-                                <span>🏢</span> 99acres
-                              </span>
-                            ) : isMetaLead(lead) ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-[#0866FF] dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
-                                <span>🌐</span> {formatLeadSourceDisplay(lead.source) || 'Meta Ads'}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
-                                <span>✍️</span> {formatLeadSourceDisplay(lead.source) || lead.source || 'Custom'}
-                              </span>
-                            )}
+                            {(() => {
+                              const effectiveSrc = getEffectiveLeadSource(lead, 'Direct');
+                              const effectiveLower = effectiveSrc.toLowerCase();
+                              if (is99Lead(lead) || effectiveLower.includes('99acres')) {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-black text-[10px] shadow-2xs whitespace-nowrap">
+                                    <span>🏢</span> 99acres
+                                  </span>
+                                );
+                              }
+                              if (effectiveLower.includes('facebook') || effectiveLower.includes('meta') || effectiveLower.includes('instagram')) {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-[#0866FF] dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
+                                    <span>🌐</span> {formatLeadSourceDisplay(effectiveSrc, lead)}
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-black text-[10px] shadow-2xs whitespace-nowrap">
+                                  <span>✍️</span> {effectiveSrc}
+                                </span>
+                              );
+                            })()}
                           </td>
 
                           {/* Column 7: ACTIONS (Sticky to right edge) */}
@@ -13333,6 +13328,19 @@ export default function LeadsView({
                     buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 focus:border-emerald-500"
                     dropdownClassName="w-full min-w-[240px]"
                   />
+                </div>
+                <div>
+                  <label className="block text-slate-500 font-medium mb-1.5">Lead Acquisition Source *</label>
+                  <select
+                    required
+                    value={getEffectiveLeadSource(editLeadForm, sourceList[0] || 'Direct')}
+                    onChange={(e) => setEditLeadForm({ ...editLeadForm, source: e.target.value, leadSource: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {Array.from(new Set([...sourceList, getEffectiveLeadSource(editLeadForm, '')])).filter(Boolean).map(s => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
                 </div>
 
               </div>

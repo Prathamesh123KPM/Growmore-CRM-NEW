@@ -75,6 +75,14 @@ import {
   stopScheduledFollowUpReminders,
   upsertScheduledFollowUpReminder,
 } from '../../utils/followUpNotificationUtils';
+import {
+  getAllLeadSourceOptions,
+  getEffectiveLeadSource,
+  getStoredLeadSources,
+  matchesLeadSourceFilter,
+  normalizeLeadSourceValue,
+  subscribeToLeadSources,
+} from '../../services/leadSourcesService';
 
 export interface SearchableDropdownOption {
   id: string;
@@ -645,23 +653,12 @@ export function NewLeadPage({
 }) {
   const liveStaff = useLiveStaff(allStaff);
   const projectOptions = React.useMemo(() => getConsistentProjectOptions(currentUser), [currentUser]);
-  const masterSources = [
-    'Walk-in',
-    'Meta Ads',
-    'Facebook Leads',
-    'Instagram Ads',
-    'Google Search',
-    'Google Ads',
-    'Referral',
-    'Telecalling',
-    'Website',
-    'WhatsApp Broadcast',
-    'Channel Partner',
-    'Newspaper',
-    'Cold Call',
-    'Housing.com',
-    'Magicbricks'
-  ];
+  const [configuredSources, setConfiguredSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+  const masterSources = React.useMemo(
+    () => getAllLeadSourceOptions(undefined, configuredSources),
+    [configuredSources]
+  );
 
   const [fullName, setFullName] = React.useState('');
   const [phone, setPhone] = React.useState('');
@@ -739,6 +736,7 @@ export function NewLeadPage({
     const nextSeq = Math.max(maxSeq, (currentLeads || []).length) + 1;
     const seqStr = String(nextSeq);
 
+    const resolvedSource = normalizeLeadSourceValue(source, { fallback: 'Walk-in' });
     const newLead: Lead = sanitizeLeadInsertTimestamps({
       id: seqStr,
       displayId: seqStr,
@@ -751,7 +749,8 @@ export function NewLeadPage({
       city: assignmentFields.branch || 'Boisar',
       propertyType: propertyType,
       transactionType: transactionType,
-      source: source || 'Walk-in',
+      source: resolvedSource,
+      leadSource: resolvedSource,
       budget: budget.trim() || '₹ 15 L - 25 L',
       status: 'New Lead',
       subStatus: 'Warm',
@@ -759,7 +758,7 @@ export function NewLeadPage({
       createdDate: new Date().toISOString().split('T')[0],
       ...assignmentFields,
       isSelfAssigned: isSelf,
-      notes: `Manually registered lead (${propertyType} - ${transactionType}) for ${assignmentFields.projectInterested} via ${source}`,
+      notes: `Manually registered lead (${propertyType} - ${transactionType}) for ${assignmentFields.projectInterested} via ${resolvedSource}`,
       visitHistory: [],
       followUpHistory: []
     });
@@ -1113,6 +1112,7 @@ export function ImportLeadsPage({ leads = [], allStaff = [], currentUser, onAddL
         const phoneCheck = validateAndNormalizeIndianPhone(row.phone || '');
         const savedPhone = phoneCheck.isValid ? phoneCheck.normalized : row.phone;
 
+        const resolvedImportSource = normalizeLeadSourceValue(row.source || selectedSource, { fallback: 'Bulk Upload' });
         const newLead: Partial<Lead> = sanitizeLeadInsertTimestamps({
           id: `fb_imp_${Date.now()}_${idx}`,
           name: row.name,
@@ -1125,7 +1125,8 @@ export function ImportLeadsPage({ leads = [], allStaff = [], currentUser, onAddL
           assignedTo: row.assignedTo || (currentUser?.name || 'Sandeep Sharma'),
           status: 'Prospect',
           priority: 'Medium',
-          leadSource: selectedSource || row.source || 'Bulk Upload',
+          source: resolvedImportSource,
+          leadSource: resolvedImportSource,
           createdDate: new Date().toISOString().split('T')[0],
           notes: `Imported via ${fileName} by ${currentUser?.name || 'Admin'} on ${formatDateOnly(new Date())}`
         });
@@ -6326,7 +6327,7 @@ export function SmartListLeadsPage({
     if (!leadsList || leadsList.length === 0) return 'Meta Ads (100%)';
     const counts: Record<string, number> = {};
     leadsList.forEach(l => {
-      let raw = l.source || l.leadSource || l.campaign || 'Direct';
+      let raw = getEffectiveLeadSource(l, l.campaign || 'Direct');
       const sLower = raw.toLowerCase().trim();
       if (sLower.includes('facebook') || sLower.includes('meta') || sLower.includes('fb') || sLower.includes('instagram')) {
         raw = 'Meta Ads';
@@ -6627,7 +6628,7 @@ export function SmartListLeadsPage({
       !selectedSourceFilter ||
       selectedSourceFilter === 'All Sources' ||
       selectedSourceFilter.startsWith('All Sources') ||
-      (lead.source && lead.source.toLowerCase().includes(selectedSourceFilter.toLowerCase()));
+      matchesLeadSourceFilter(lead.rawLead || lead, selectedSourceFilter);
 
     return matchesSearch && matchesProject && matchesCampaign && matchesSource && matchesEmployee;
   });
@@ -6957,25 +6958,7 @@ export function SmartListLeadsPage({
               onChange={(val) => setSelectedSourceFilter(val || 'All Sources')}
               options={[
                 { id: 'All Sources', label: '🌐 All Sources' },
-                ...Array.from(
-                  new Set([
-                    '99acres',
-                    'Facebook',
-                    'Meta Ads',
-                    'Instagram',
-                    'Google Ads',
-                    'Housing.com',
-                    'MagicBricks',
-                    'Walk-in',
-                    'Referral',
-                    'Website',
-                    'Telecalling',
-                    'Channel Partner',
-                    'WhatsApp Direct',
-                    'Bulk Upload',
-                    ...allLeads.map(l => (l.source || '').trim()).filter(Boolean)
-                  ])
-                )
+                ...getAllLeadSourceOptions(allLeads.map(l => (l as any).rawLead || l))
                   .sort((a, b) => a.localeCompare(b))
                   .map(src => ({ id: src, label: src }))
               ]}

@@ -136,9 +136,18 @@ import {
   migrateAllLeads
 } from '../services/pipelineStagesService';
 
+import {
+  DEFAULT_LEAD_SOURCES,
+  getStoredLeadSources,
+  addLeadSourceOption,
+  renameLeadSourceOption,
+  deleteLeadSourceOption,
+  subscribeToLeadSources,
+} from '../services/leadSourcesService';
+
 const PIPELINE_STAGES = DEFAULT_PIPELINE_STAGES;
 
-const LEAD_SOURCES = ['Meta Ads', 'Google Ads', 'Organic Website', 'Referral', 'Walk-in', 'IVR / Missed Call', 'Housing.com', 'MagicBricks', 'Channel Partner', 'Exhibition / Event', 'Email Campaign', 'WhatsApp Broadcast'];
+const LEAD_SOURCES = DEFAULT_LEAD_SOURCES;
 
 const TAG_LIST = [
   { name: 'hot-lead', color: '#ef4444', count: 124 },
@@ -2306,28 +2315,19 @@ function IntegrationsTab() {
 }
 
 function LeadSourcesTab() {
-  const [sources, setSources] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('growmore_custom_lead_sources_v1');
-      return saved ? JSON.parse(saved) : LEAD_SOURCES;
-    } catch {
-      return LEAD_SOURCES;
-    }
-  });
+  const [sources, setSources] = useState<string[]>(() => getStoredLeadSources());
+  const [sourceError, setSourceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeToLeadSources((updated) => {
+      setSources(updated);
+    });
+  }, []);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSourceIndex, setEditingSourceIndex] = useState<number | null>(null);
   const [sourceInput, setSourceInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
-
-  const saveSourcesList = (newList: string[]) => {
-    setSources(newList);
-    try {
-      localStorage.setItem('growmore_custom_lead_sources_v1', JSON.stringify(newList));
-    } catch (err) {
-      console.error('Failed to save lead sources:', err);
-    }
-  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -2337,45 +2337,51 @@ function LeadSourcesTab() {
   const handleOpenAdd = () => {
     setEditingSourceIndex(null);
     setSourceInput('');
+    setSourceError(null);
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (index: number) => {
     setEditingSourceIndex(index);
     setSourceInput(sources[index] || '');
+    setSourceError(null);
     setIsModalOpen(true);
   };
 
   const handleDeleteSource = (index: number) => {
     const targetName = sources[index];
     if (window.confirm(`Are you sure you want to remove lead source "${targetName}"?`)) {
-      const updated = sources.filter((_, i) => i !== index);
-      saveSourcesList(updated);
+      const result = deleteLeadSourceOption(index, sources);
+      if (!result.ok) {
+        alert(result.error || 'Could not remove lead source.');
+        return;
+      }
+      setSources(result.sources);
       showToast(`Removed lead source "${targetName}"`);
     }
   };
 
   const handleSaveSource = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = sourceInput.trim();
-    if (!val) return;
-
     if (editingSourceIndex !== null) {
-      const updated = [...sources];
-      const oldName = updated[editingSourceIndex];
-      updated[editingSourceIndex] = val;
-      saveSourcesList(updated);
-      showToast(`Updated lead source from "${oldName}" to "${val}"`);
-    } else {
-      if (sources.some(s => s.toLowerCase() === val.toLowerCase())) {
-        alert(`Lead source "${val}" already exists!`);
+      const result = renameLeadSourceOption(editingSourceIndex, sourceInput, sources);
+      if (!result.ok) {
+        setSourceError(result.error || 'Invalid lead source name.');
         return;
       }
-      const updated = [...sources, val];
-      saveSourcesList(updated);
-      showToast(`Added new lead source: "${val}"`);
+      setSources(result.sources);
+      showToast(`Updated lead source from "${result.oldName}" to "${result.newName}"`);
+    } else {
+      const result = addLeadSourceOption(sourceInput, sources);
+      if (!result.ok) {
+        setSourceError(result.error || 'Invalid lead source name.');
+        return;
+      }
+      setSources(result.sources);
+      showToast(`Added new lead source: "${result.added}"`);
     }
 
+    setSourceError(null);
     setIsModalOpen(false);
     setSourceInput('');
   };
@@ -2453,10 +2459,16 @@ function LeadSourcesTab() {
                 required
                 placeholder="e.g. YouTube Ads, Print Media, Exhibition 2026..."
                 value={sourceInput}
-                onChange={(e) => setSourceInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-xs rounded-xl p-3 focus:border-[#00AFD1] focus:outline-none"
+                onChange={(e) => {
+                  setSourceInput(e.target.value);
+                  if (sourceError) setSourceError(null);
+                }}
+                className={`w-full bg-slate-50 border text-slate-800 font-semibold text-xs rounded-xl p-3 focus:outline-none ${sourceError ? 'border-rose-400 focus:border-rose-500' : 'border-slate-200 focus:border-[#00AFD1]'}`}
                 autoFocus
               />
+              {sourceError && (
+                <p className="mt-1.5 text-[11px] font-bold text-rose-600">{sourceError}</p>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">

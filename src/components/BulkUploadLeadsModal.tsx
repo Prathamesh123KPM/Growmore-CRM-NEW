@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Upload, FileSpreadsheet, Download, X, CheckCircle2, AlertCircle,
   FileText, Users, Building2, RefreshCw, Trash2, Check, ArrowRight
@@ -14,6 +14,12 @@ import {
 import { normalizePhone10, formatPhoneWithPlus91 } from '../utils/leadDedupeAndMergeUtils';
 import { sanitizeLeadInsertTimestamps } from '../utils/metaTimestampUtils';
 import { formatDate, formatINR } from '../utils/formatUtils';
+import {
+  getAllLeadSourceOptions,
+  getStoredLeadSources,
+  normalizeLeadSourceValue,
+  subscribeToLeadSources,
+} from '../services/leadSourcesService';
 
 export interface BulkUploadLeadsModalProps {
   isOpen: boolean;
@@ -85,6 +91,13 @@ export function BulkUploadLeadsModal({
         maxNames: 3,
       }),
     [currentUser, allStaff, selectedProject]
+  );
+
+  const [configuredSources, setConfiguredSources] = useState<string[]>(() => getStoredLeadSources());
+  useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+  const availableSources = useMemo(
+    () => getAllLeadSourceOptions(existingLeads, ['Bulk Upload', ...configuredSources]),
+    [existingLeads, configuredSources]
   );
 
   // Quick lookup of existing phones
@@ -405,9 +418,9 @@ export function BulkUploadLeadsModal({
           city: row.city || assignmentFields.branch || 'Palghar',
           budget: row.budget || '₹35 Lakhs',
           propertyType: row.propertyType || '1 BHK',
-          source: selectedSource || row.source || 'Bulk Upload',
-          leadSource: selectedSource || row.source || 'Bulk Upload',
-          campaign: selectedSource || 'Bulk Lead Ingestion',
+          source: normalizeLeadSourceValue(row.source || selectedSource, { fallback: 'Bulk Upload' }),
+          leadSource: normalizeLeadSourceValue(row.source || selectedSource, { fallback: 'Bulk Upload' }),
+          campaign: normalizeLeadSourceValue(row.source || selectedSource, { fallback: 'Bulk Lead Ingestion' }),
           ...assignmentFields,
           status: 'Prospect',
           priority: 'High',
@@ -662,7 +675,7 @@ export function BulkUploadLeadsModal({
                         onChange={(e) => setSelectedSource(e.target.value)}
                         className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:border-[#00AFD1]"
                       >
-                        {COMMON_SOURCES.map(src => (
+                        {availableSources.map(src => (
                           <option key={src} value={src}>{src}</option>
                         ))}
                       </select>

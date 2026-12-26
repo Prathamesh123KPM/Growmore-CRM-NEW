@@ -53,6 +53,10 @@ import {
   extractAllInclusiveValueDisplay,
   resolveOfficialAgreementValue,
 } from '../utils/bookingAgreementUtils';
+import {
+  getAllLeadSourceOptions,
+  matchesLeadSourceFilter,
+} from '../services/leadSourcesService';
 
 interface BookingDetailsViewProps {
   leads: Lead[];
@@ -399,8 +403,7 @@ export default function BookingDetailsView({
       const matchesProject = projectFilter === 'All' || lead.projectInterested === projectFilter;
 
       // Source Match
-      const leadSource = lead.source || 'Direct Booking';
-      const matchesSource = sourceFilter === 'All' || leadSource.toLowerCase() === sourceFilter.toLowerCase();
+      const matchesSource = sourceFilter === 'All' || matchesLeadSourceFilter(lead, sourceFilter);
 
       // Staff Match
       const matchedStaff = allStaff.find(s =>
@@ -898,27 +901,7 @@ export default function BookingDetailsView({
             }`}
           >
             <option value="All">🌐 All Sources</option>
-            {Array.from(
-              new Set([
-                '99acres',
-                'Facebook',
-                'Meta Ads',
-                'Instagram',
-                'Google Ads',
-                'Housing.com',
-                'MagicBricks',
-                'Walk-in',
-                'Referral',
-                'Website',
-                'Telecalling',
-                'Channel Partner',
-                'WhatsApp Broadcast',
-                'Bulk Upload',
-                'Direct Booking',
-                ...leads.map(l => (l.source || '').trim()).filter(Boolean),
-                ...bookedLeads.map(l => (l.source || 'Direct Booking').trim()).filter(Boolean)
-              ])
-            ).sort((a, b) => a.localeCompare(b)).map(src => (
+            {getAllLeadSourceOptions([...leads, ...bookedLeads], ['Direct Booking', 'Instagram']).sort((a, b) => a.localeCompare(b)).map(src => (
               <option key={src} value={src}>{src}</option>
             ))}
           </select>

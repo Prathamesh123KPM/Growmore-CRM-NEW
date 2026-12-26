@@ -38,6 +38,13 @@ import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTa
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { parseAgreementValue, isAdminStaff, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted } from '../../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
+import {
+  getAllLeadSourceOptions,
+  getEffectiveLeadSource,
+  getStoredLeadSources,
+  matchesLeadSourceFilter,
+  subscribeToLeadSources,
+} from '../../services/leadSourcesService';
 import { isDateExceeded, isLeadToday, isLeadYesterday, isLeadMatchingReportDateFilter, getLeadArrivalDateYMDIST } from '../../utils/dateUtils';
 export { isLeadMatchingReportDateFilter };
 import { canAccessRevenueReports, isSuperAdminOrDirector, isActualBranchHeadUser } from '../../auth/permissionService';
@@ -72,26 +79,7 @@ import { resolveLeadBookingStage } from '../../utils/bookingStageUtils';
 
 export function matchesReportSource(leadSource?: string, filterSource?: string): boolean {
   if (!filterSource || filterSource === 'All') return true;
-  const l = (leadSource || '').toLowerCase().trim();
-  const f = filterSource.toLowerCase().trim();
-  if (l === f) return true;
-  
-  // Facebook / Meta Ads equivalence
-  const isMetaFilter = f.includes('facebook') || f.includes('meta') || f.includes('fb') || f.includes('instagram');
-  const isMetaLead = l.includes('facebook') || l.includes('meta') || l.includes('fb') || l.includes('instagram');
-  if (isMetaFilter && isMetaLead) return true;
-
-  // Google equivalence
-  const isGoogleFilter = f.includes('google');
-  const isGoogleLead = l.includes('google');
-  if (isGoogleFilter && isGoogleLead) return true;
-
-  // Walk-in equivalence
-  const isWalkinFilter = f.includes('walk-in') || f.includes('walkin') || f.includes('direct');
-  const isWalkinLead = l.includes('walk-in') || l.includes('walkin') || l.includes('direct');
-  if (isWalkinFilter && isWalkinLead) return true;
-
-  return l.includes(f) || f.includes(l);
+  return matchesLeadSourceFilter(leadSource, filterSource);
 }
 
 export function normalizeReportSource(source?: string): string {
@@ -1014,28 +1002,12 @@ export function UniversalReportFilterDrawer({
 
   const projectList = projectOptions.map(p => p.label);
 
-  const sourceList = [
-    'Meta Ads',
-    'Facebook',
-    'Instagram Ads',
-    'Google Search',
-    'Google Ads',
-    'Walk-in',
-    'Referral',
-    'Telecalling',
-    'Website',
-    'WhatsApp Broadcast',
-    'Channel Partner',
-    'Newspaper',
-    'Cold Call',
-    'Housing.com',
-    'Magicbricks',
-    '99acres',
-    'Bulk Upload',
-    'Organic Search',
-    'Direct Booking',
-    'Other'
-  ];
+  const [configuredSources, setConfiguredSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+  const sourceList = React.useMemo(
+    () => getAllLeadSourceOptions(undefined, configuredSources),
+    [configuredSources]
+  );
 
   return (
     <>
@@ -1861,19 +1833,12 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
     return getCrmProjectsList(activeUser, selectedBranchFilter);
   }, [activeUser, selectedBranchFilter]);
 
+  const [configuredSources, setConfiguredSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+
   const availableSources = React.useMemo(() => {
-    const set = new Set<string>();
-    realLeads.forEach(l => {
-      const src = l.source || l.leadSource;
-      if (src) {
-        const sNorm = src.toLowerCase().trim();
-        if (sNorm === 'facebook leads' || sNorm === 'fb leads') set.add('Facebook');
-        else set.add(src);
-      }
-    });
-    ['Meta Ads', 'Facebook', 'Google Ads', 'Organic Search', 'Walk-in', 'Referral', 'Telecalling', 'Website', 'WhatsApp Broadcast', 'Channel Partner', 'Housing.com', 'Magicbricks', '99acres'].forEach(s => set.add(s));
-    return Array.from(set).filter(Boolean).sort();
-  }, [realLeads]);
+    return getAllLeadSourceOptions(realLeads, configuredSources).sort();
+  }, [realLeads, configuredSources]);
 
   // Final filtered staff list taking selectedStaffFilter into account
   const filteredStaffList = React.useMemo(() => {
@@ -2473,7 +2438,7 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
                           {l.status || 'Prospect'}
                         </span>
                       </td>
-                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
+                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{getEffectiveLeadSource(l, 'Direct')}</td>
                       <td className="p-3 text-center">
                         <button
                           onClick={(e) => {
@@ -6737,19 +6702,12 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
     return getCrmProjectsList(activeUser, selectedBranchFilter);
   }, [activeUser, selectedBranchFilter]);
 
+  const [configuredSources, setConfiguredSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+
   const availableSources = React.useMemo(() => {
-    const set = new Set<string>();
-    realLeads.forEach(l => {
-      const src = l.source || l.leadSource;
-      if (src) {
-        const sNorm = src.toLowerCase().trim();
-        if (sNorm === 'facebook leads' || sNorm === 'fb leads') set.add('Facebook');
-        else set.add(src);
-      }
-    });
-    ['Meta Ads', 'Facebook', 'Google Ads', 'Organic Search', 'Walk-in', 'Referral', 'Telecalling', 'Website', 'WhatsApp Broadcast', 'Channel Partner', 'Housing.com', 'Magicbricks', '99acres'].forEach(s => set.add(s));
-    return Array.from(set).filter(Boolean).sort();
-  }, [realLeads]);
+    return getAllLeadSourceOptions(realLeads, configuredSources).sort();
+  }, [realLeads, configuredSources]);
 
   const filteredStaffList = React.useMemo(() => {
     return filteredStaffByBranch.filter(st => {
@@ -7399,7 +7357,7 @@ export function SiteVisitReportPage({ currentUser, leads: propLeads }: { current
                           {l.status || 'Prospect'}
                         </span>
                       </td>
-                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
+                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{getEffectiveLeadSource(l, 'Direct')}</td>
                       <td className="p-3 text-center">
                         <button
                           onClick={(e) => {
@@ -8272,7 +8230,7 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
                           {l.status || 'Prospect'}
                         </span>
                       </td>
-                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{l.source || 'Meta Ads'}</td>
+                      <td className="p-3 text-slate-500 border-r border-slate-100 text-[11px]">{getEffectiveLeadSource(l, 'Direct')}</td>
                       <td className="p-3 text-center">
                         <button
                           onClick={(e) => {
