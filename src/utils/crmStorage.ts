@@ -113,16 +113,42 @@ function openCrmIdb(): Promise<IDBDatabase | null> {
   });
 }
 
+export function getLeadsCacheMeta(): { count: number; timestamp: number; idbComplete?: boolean } | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.count === 'number') {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
 export async function saveLeadsToIdb(leads: Lead[]): Promise<boolean> {
   try {
+    const cleanLeads = (leads || []).filter(l => l && !isLeadDeleted(l));
     const db = await openCrmIdb();
     if (!db) return false;
     return new Promise(resolve => {
       const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
       const store = tx.objectStore(IDB_STORE_NAME);
-      store.put(leads, IDB_KEY);
+      store.put(cleanLeads, IDB_KEY);
       // A successful request can still be followed by a transaction abort.
-      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.oncomplete = () => {
+        db.close();
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            localStorage.setItem(META_KEY, JSON.stringify({
+              count: cleanLeads.length,
+              timestamp: Date.now(),
+              idbComplete: true
+            }));
+          }
+        } catch {}
+        resolve(true);
+      };
       tx.onabort = tx.onerror = () => { db.close(); resolve(false); };
     });
   } catch {

@@ -75,9 +75,8 @@ const guardedSupabaseFetch: typeof fetch = async (input, init) => {
     }
     return response;
   } catch (err) {
-    // Browser CORS/network failure on a restricted endpoint (e.g. missing ACAO header on 402 gateway response)
+    // Transient network error or offline hiccup: fail this request gracefully WITHOUT blocking Supabase for 15 minutes
     if (typeof window !== 'undefined') {
-      markSupabaseQuotaBlocked();
       return new Response(
         JSON.stringify({ message: 'Supabase endpoint unreachable; using cloud fallback.' }),
         { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'application/json' } }

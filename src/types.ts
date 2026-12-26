@@ -160,6 +160,7 @@ export interface Lead {
   created_time?: string; // Meta Graph API raw created_time in UTC
   receivedTime?: string; // Lead received time formatted in Asia/Kolkata (IST)
   createdAt?: string;
+  updatedAt?: string;
   rawDate?: string;
   receivedOn?: string;
   synced_at?: string; // Exact timestamp when lead record was synced/imported into CRM (distinct from Meta created_time)

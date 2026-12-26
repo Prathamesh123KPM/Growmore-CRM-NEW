@@ -61,6 +61,23 @@ export function preserveBookingApprovalProgression(existing: Lead | undefined, i
   return incoming;
 }
 
+/**
+ * Resolves two copies of the same lead deterministically by preserving finalized booking
+ * progression and preferring whichever record has the strictly newer `updatedAt` timestamp.
+ */
+export function pickNewerLeadRecord(existing: Lead | undefined, incoming: Lead): Lead {
+  if (!existing) return incoming;
+
+  const existingUpdatedMs = parseTimestampMs((existing as any).updatedAt || (existing as any).updated_at);
+  const incomingUpdatedMs = parseTimestampMs((incoming as any).updatedAt || (incoming as any).updated_at);
+
+  if (existingUpdatedMs > 0 && incomingUpdatedMs > 0 && existingUpdatedMs > incomingUpdatedMs) {
+    return preserveBookingApprovalProgression(incoming, existing);
+  }
+
+  return preserveBookingApprovalProgression(existing, incoming);
+}
+
 /** An initial snapshot replaces caches completely, including a legitimate empty database. */
 export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentChange[], initial = false): Lead[] {
   const records = new Map<string, Lead>(initial ? [] : previous.map(lead => [lead.id, lead]));
@@ -80,7 +97,7 @@ export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentCha
       } else {
         const nextLead = initial
           ? { ...change.lead, id: change.id }
-          : preserveBookingApprovalProgression(records.get(change.id), { ...change.lead, id: change.id });
+          : pickNewerLeadRecord(records.get(change.id), { ...change.lead, id: change.id });
         records.set(change.id, nextLead);
       }
     }
@@ -112,7 +129,6 @@ export function publishCloudLeadState(next: CloudLeadState) {
   };
   if (next.status === 'synced' && typeof window !== 'undefined') {
     try {
-      localStorage.removeItem('boss_crm_leads_v105_authoritative');
       localStorage.removeItem('boss_crm_leads_cache_v1');
     } catch {}
   }

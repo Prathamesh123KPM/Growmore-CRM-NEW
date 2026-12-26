@@ -1,8 +1,8 @@
 import { supabase, createRealtimeChannel, removeRealtimeChannel, isSupabaseQuotaBlocked, clearSupabaseQuotaBlock } from '../supabase';
 import { db, collection, doc, deleteDoc, onSnapshot, getDocs } from '../firebase';
 import type { Lead } from '../types';
-import { applyCloudLeadChanges, getCloudLeadState, publishCloudLeadState, type CloudLeadState } from './cloudLeadState';
-import { debounceSaveLeads, flushLeadsSaveNow, loadLeadsFromIdb } from '../utils/crmStorage';
+import { applyCloudLeadChanges, getCloudLeadState, pickNewerLeadRecord, publishCloudLeadState, type CloudLeadState } from './cloudLeadState';
+import { debounceSaveLeads, flushLeadsSaveNow, getLeadsCacheMeta, loadLeadsFromIdb, saveLeadsToIdb } from '../utils/crmStorage';
 import { resolveLeadPhone } from '../utils/phoneValidation';
 import { cleanRawProjectName } from './formProjectMappingService';
 import { egressMonitor } from './egressMonitor';
@@ -107,7 +107,8 @@ export function rowToLead(row: any): Lead {
     source: row.source ?? leadData.source ?? 'Facebook',
     campaign: row.campaign ?? leadData.campaign ?? '',
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : leadData.createdAt,
-    createdDate: leadData.createdDate || (row.created_at ? new Date(row.created_at).toISOString().split('T')[0] : '')
+    createdDate: leadData.createdDate || (row.created_at ? new Date(row.created_at).toISOString().split('T')[0] : ''),
+    updatedAt: row.updated_at || leadData.updatedAt || (row as any).updatedAt
   } as Lead);
 }
 
@@ -171,6 +172,8 @@ let unsubFirestoreLeads: (() => void) | null = null;
 let unsubDeletedLeadsFirestore: (() => void) | null = null;
 let cleanupNetwork: (() => void) | undefined;
 let isStoreStarted = false;
+let hasAuthoritativeSupabaseSync = false;
+let activeSyncPromise: Promise<Lead[]> | null = null;
 const backgroundPurgedLeadIds = new Set<string>();
 
 function scrubZombieCloudLead(lead: Lead) {
@@ -233,56 +236,35 @@ async function loadAllLeads(): Promise<Lead[]> {
   const startTime = Date.now();
   const allLeads: Lead[] = [];
 
-  // 1. Try Supabase paginated fetch unless quota-blocked (probe batch 0 first to avoid parallel 402/CORS storms)
+  // 1. Try Supabase paginated fetch dynamically across all pages (deterministic ordering prevents shifting counts)
   if (!isSupabaseQuotaBlocked()) {
     try {
       const pageSize = 1000;
       let totalBytes = 0;
+      let offset = 0;
+      const maxPages = 25; // Safely supports up to 25,000 leads
 
-      const firstRes = await Promise.resolve(
-        supabase
-          .from('leads')
-          .select(LEAD_QUERY_COLUMNS)
-          .order('created_at', { ascending: false })
-          .range(0, pageSize - 1)
-      );
-      if (firstRes.error) throw firstRes.error;
-
-      if (firstRes.data && firstRes.data.length > 0) {
-        totalBytes += JSON.stringify(firstRes.data).length;
-        for (const row of firstRes.data) {
-          allLeads.push(rowToLead(row));
-        }
-
-        if (firstRes.data.length === pageSize && !isSupabaseQuotaBlocked()) {
-          const nextBatches = [1, 2, 3];
-          const promises = nextBatches.map(i =>
-            Promise.resolve(
-              supabase
-                .from('leads')
-                .select(LEAD_QUERY_COLUMNS)
-                .order('created_at', { ascending: false })
-                .range(i * pageSize, (i + 1) * pageSize - 1)
-            )
-          );
-
-          const results = await Promise.all(promises);
-          for (let i = 0; i < results.length; i++) {
-            const res = results[i];
-            if (res.error) throw res.error;
-            if (res.data && res.data.length > 0) {
-              totalBytes += JSON.stringify(res.data).length;
-              for (const row of res.data) {
-                allLeads.push(rowToLead(row));
-              }
-              if (res.data.length < pageSize) {
-                break;
-              }
-            } else {
-              break;
-            }
+      for (let page = 0; page < maxPages; page++) {
+        const res = await Promise.resolve(
+          supabase
+            .from('leads')
+            .select(LEAD_QUERY_COLUMNS)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1)
+        );
+        if (res.error) throw res.error;
+        const rows = res.data || [];
+        if (rows.length > 0) {
+          totalBytes += JSON.stringify(rows).length;
+          for (const row of rows) {
+            allLeads.push(rowToLead(row));
           }
         }
+        if (rows.length < pageSize) {
+          break;
+        }
+        offset += pageSize;
       }
 
       if (allLeads.length > 0) {
@@ -294,18 +276,19 @@ async function loadAllLeads(): Promise<Lead[]> {
           isDeltaSync: false,
           isCacheHit: false,
           status: 'ok',
-          details: `Fetched ${allLeads.length} leads in initial batches`
+          details: `Fetched ${allLeads.length} leads in full deterministic sync`
         });
-        const liveLeads: Lead[] = [];
+        const dedupedById = new Map<string, Lead>();
         for (const l of allLeads) {
           if (isExcludedPreCutoffLead(l)) continue;
           if (isLeadDeleted(l)) {
             scrubZombieCloudLead(l);
             continue;
           }
-          liveLeads.push(l);
+          dedupedById.set(l.id, pickNewerLeadRecord(dedupedById.get(l.id), l));
         }
-        return liveLeads;
+        hasAuthoritativeSupabaseSync = true;
+        return Array.from(dedupedById.values());
       }
     } catch (supaErr: any) {
       console.warn('[Supabase loadAllLeads notice]:', supaErr?.message || supaErr);
@@ -355,103 +338,127 @@ async function loadAllLeads(): Promise<Lead[]> {
   return (idb || []).map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
 }
 
-// Smart Synchronization: Fast Delta Sync (modified since lastServerSync) with Full-Load Fallback
+// Smart Synchronization: Authoritative Sync with verified IndexedDB completeness & concurrency lock
 export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
-  const lastSync = getLastServerSync();
-  const currentInMemory = getCloudLeadState().leads;
-
-  await refreshDeletedLeadTombstonesFromCloud();
-
-  // 1. Hydrate from full IndexedDB snapshot whenever in-memory only holds the slimmed boot cache (or is empty)
-  let baseLeads = currentInMemory.filter(l => !isLeadDeleted(l));
-  let hadTombstonedLocalCache = baseLeads.length !== currentInMemory.length;
-  if (typeof window !== 'undefined' && (!baseLeads.length || baseLeads.length <= 350)) {
-    try {
-      const idbLeads = await loadLeadsFromIdb();
-      if (idbLeads && idbLeads.length > baseLeads.length) {
-        const filteredIdb = idbLeads.map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
-        if (filteredIdb.length !== idbLeads.length) {
-          hadTombstonedLocalCache = true;
-        }
-        baseLeads = filteredIdb;
-        emit({ leads: baseLeads, status: isSupabaseQuotaBlocked() ? 'synced' : 'connecting', lastServerSync: lastSync });
-      }
-    } catch (_) {}
+  if (activeSyncPromise && !forceFull) {
+    return activeSyncPromise;
   }
 
-  // 2. Fast Delta Sync if cached leads exist and lastSync is valid and Supabase is not quota-blocked
-  if (!forceFull && baseLeads.length > 0 && lastSync > 0 && !isSupabaseQuotaBlocked()) {
-    const startTime = Date.now();
-    try {
-      // 90 second buffer for safety against in-flight transactions or clock drift
-      const sinceDate = new Date(Math.max(0, lastSync - 90000)).toISOString();
-      const { data, error } = await supabase
-        .from('leads')
-        .select(LEAD_QUERY_COLUMNS)
-        .gt('updated_at', sinceDate)
-        .order('updated_at', { ascending: false })
-        .limit(1000);
+  const run = async (): Promise<Lead[]> => {
+    const lastSync = getLastServerSync();
+    const currentInMemory = getCloudLeadState().leads;
+    const cacheMeta = getLeadsCacheMeta();
 
-      if (!error && data !== null) {
-        const payloadBytes = JSON.stringify(data).length;
-        // Exactly 0 leads modified since last sync! 0 bytes payload egress!
-        if (data.length === 0) {
-          const nowTs = Date.now();
-          setLastServerSync(nowTs);
-          const cleanBase = baseLeads.filter(l => !isLeadDeleted(l));
-          emit({ leads: cleanBase, status: 'synced', lastServerSync: nowTs });
-          if (hadTombstonedLocalCache || cleanBase.length !== baseLeads.length) {
-            flushLeadsSaveNow(cleanBase);
+    await refreshDeletedLeadTombstonesFromCloud();
+
+    // 1. Hydrate from IndexedDB only when verified complete (never delta-sync over a truncated 100-350 boot slice)
+    let baseLeads = currentInMemory.filter(l => !isLeadDeleted(l));
+    let hadTombstonedLocalCache = baseLeads.length !== currentInMemory.length;
+    let isIdbCacheComplete = false;
+
+    if (typeof window !== 'undefined') {
+      try {
+        const idbLeads = await loadLeadsFromIdb();
+        if (idbLeads && idbLeads.length > 0) {
+          const filteredIdb = idbLeads.map(applyCleanSlateBaseline).filter(l => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
+          if (filteredIdb.length !== idbLeads.length) {
+            hadTombstonedLocalCache = true;
           }
-          egressMonitor.trackQuery({
-            operation: 'SELECT leads (Delta Sync - No Changes)',
-            table: 'leads',
-            estimatedBytes: payloadBytes,
-            durationMs: Date.now() - startTime,
-            isDeltaSync: true,
-            isCacheHit: true,
-            status: 'ok',
-            details: `0 records modified since ${sinceDate}`
-          });
-          return cleanBase;
+          isIdbCacheComplete = Boolean(
+            cacheMeta?.idbComplete &&
+            typeof cacheMeta.count === 'number' &&
+            idbLeads.length >= cacheMeta.count
+          );
+          if (filteredIdb.length >= baseLeads.length || isIdbCacheComplete) {
+            baseLeads = filteredIdb;
+            emit({ leads: baseLeads, status: isSupabaseQuotaBlocked() ? 'synced' : 'connecting', lastServerSync: lastSync });
+          }
         }
-
-        // Modified records found: merge changed leads in-place without refetching full database
-        if (data.length < 1000) {
-          const modifiedLeads = data.map(rowToLead).filter(l => !isLeadDeleted(l));
-          const updatedList = applyCloudLeadChanges(
-            baseLeads,
-            modifiedLeads.map(l => ({ type: 'modified', id: l.id, lead: l }))
-          ).filter(l => !isLeadDeleted(l));
-          const nowTs = Date.now();
-          setLastServerSync(nowTs);
-          emit({ leads: updatedList, status: 'synced', lastServerSync: nowTs });
-          persistLeadsToLocalCache(updatedList);
-          egressMonitor.trackQuery({
-            operation: `SELECT leads (Delta Sync - ${data.length} modified)`,
-            table: 'leads',
-            estimatedBytes: payloadBytes,
-            durationMs: Date.now() - startTime,
-            isDeltaSync: true,
-            isCacheHit: true,
-            status: 'ok',
-            details: `Merged ${data.length} modified leads into cache`
-          });
-          return updatedList;
-        }
-      }
-    } catch (deltaErr) {
-      console.warn('[Supabase Lead Store] Delta sync failed, falling back to full fetch:', deltaErr);
+      } catch (_) {}
     }
-  }
 
-  // 3. Fallback or initial cold start: fetch full leads with explicit column selection
-  const allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l));
-  const nowTs = Date.now();
-  setLastServerSync(nowTs);
-  emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs });
-  persistLeadsToLocalCache(allLeads);
-  return allLeads;
+    // 2. Fast Delta Sync ONLY when IndexedDB is verified complete and Supabase is reachable
+    if (!forceFull && isIdbCacheComplete && baseLeads.length > 0 && lastSync > 0 && !isSupabaseQuotaBlocked()) {
+      const startTime = Date.now();
+      try {
+        const sinceDate = new Date(Math.max(0, lastSync - 90000)).toISOString();
+        const { data, error } = await supabase
+          .from('leads')
+          .select(LEAD_QUERY_COLUMNS)
+          .gt('updated_at', sinceDate)
+          .order('updated_at', { ascending: false })
+          .order('id', { ascending: true })
+          .limit(1000);
+
+        if (!error && data !== null) {
+          const payloadBytes = JSON.stringify(data).length;
+          if (data.length === 0) {
+            const nowTs = Date.now();
+            const cleanBase = baseLeads.filter(l => !isLeadDeleted(l));
+            hasAuthoritativeSupabaseSync = true;
+            emit({ leads: cleanBase, status: 'synced', lastServerSync: nowTs });
+            if (hadTombstonedLocalCache || cleanBase.length !== baseLeads.length) {
+              await saveLeadsToIdb(cleanBase);
+              flushLeadsSaveNow(cleanBase);
+            }
+            setLastServerSync(nowTs);
+            egressMonitor.trackQuery({
+              operation: 'SELECT leads (Delta Sync - No Changes)',
+              table: 'leads',
+              estimatedBytes: payloadBytes,
+              durationMs: Date.now() - startTime,
+              isDeltaSync: true,
+              isCacheHit: true,
+              status: 'ok',
+              details: `0 records modified since ${sinceDate}`
+            });
+            return cleanBase;
+          }
+
+          if (data.length < 1000) {
+            const modifiedLeads = data.map(rowToLead).filter(l => !isLeadDeleted(l));
+            const updatedList = applyCloudLeadChanges(
+              baseLeads,
+              modifiedLeads.map(l => ({ type: 'modified', id: l.id, lead: l }))
+            ).filter(l => !isLeadDeleted(l));
+            const nowTs = Date.now();
+            hasAuthoritativeSupabaseSync = true;
+            emit({ leads: updatedList, status: 'synced', lastServerSync: nowTs });
+            await saveLeadsToIdb(updatedList);
+            flushLeadsSaveNow(updatedList);
+            setLastServerSync(nowTs);
+            egressMonitor.trackQuery({
+              operation: `SELECT leads (Delta Sync - ${data.length} modified)`,
+              table: 'leads',
+              estimatedBytes: payloadBytes,
+              durationMs: Date.now() - startTime,
+              isDeltaSync: true,
+              isCacheHit: true,
+              status: 'ok',
+              details: `Merged ${data.length} modified leads into cache`
+            });
+            return updatedList;
+          }
+        }
+      } catch (deltaErr) {
+        console.warn('[Supabase Lead Store] Delta sync failed, falling back to full fetch:', deltaErr);
+      }
+    }
+
+    // 3. Full deterministic load: await IndexedDB write before marking lastServerSync so next reload never delta-syncs partial state
+    const allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l));
+    const nowTs = Date.now();
+    emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs });
+    await saveLeadsToIdb(allLeads);
+    flushLeadsSaveNow(allLeads);
+    setLastServerSync(nowTs);
+    return allLeads;
+  };
+
+  activeSyncPromise = run().finally(() => {
+    activeSyncPromise = null;
+  });
+  return activeSyncPromise;
 }
 
 function persistLeadsToLocalCache(leads: Lead[]) {
@@ -486,9 +493,16 @@ function start() {
     }, () => {});
   } catch {}
 
-  // Subscribe to Firebase Firestore Realtime changes
+  // Subscribe to Firebase Firestore Realtime incremental changes
+  // (skip initial bulk Firestore snapshot overwrite when Supabase primary sync is active)
+  let isFirstFirestoreSnapshot = true;
   try {
     unsubFirestoreLeads = onSnapshot(collection(db, 'leads'), (snapshot) => {
+      const wasFirst = isFirstFirestoreSnapshot;
+      isFirstFirestoreSnapshot = false;
+      if (wasFirst && !isSupabaseQuotaBlocked() && (hasAuthoritativeSupabaseSync || activeSyncPromise !== null)) {
+        return;
+      }
       const docChanges = snapshot.docChanges();
       if (docChanges.length > 0) {
         const changes: { type: 'added' | 'modified' | 'removed'; id: string; lead?: Lead }[] = [];
@@ -636,6 +650,6 @@ export function subscribeToCloudLeads(listener: (state: CloudLeadState) => void)
 
 export async function refreshCloudLeads(): Promise<Lead[]> {
   clearSupabaseQuotaBlock();
-  const leads = await syncLeads(false);
+  const leads = await syncLeads(true);
   return leads;
 }

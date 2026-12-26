@@ -1169,6 +1169,7 @@ export default function App() {
     );
     const sanitizedLead: Lead = {
       ...leadToSave,
+      updatedAt: new Date().toISOString(),
       ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
     };
     if (isLeadDeleted(sanitizedLead)) return;
