@@ -2035,7 +2035,7 @@ export default function App() {
                 {currentView === 'dashboard/lead-to-booking' && <LeadToBookingSummaryPage currentUser={currentUser} leads={leads} allStaff={staff} onViewChange={changeView} />}
 
                 {/* ── LEADS PAGES ── */}
-                {(currentView === 'leads' || currentView === 'leads/all' || currentView === 'leads/my' || currentView === 'leads/my-leads' || currentView === 'leads/branch-staff' || currentView.startsWith('leads/stage-') || currentView === 'prospect' || currentView === 'opportunity' || currentView === 'booking' || currentView === 'closed' || currentView === 'unassigned') && (
+                {(currentView === 'leads' || currentView === 'leads/all' || currentView === 'leads/my' || currentView === 'leads/my-leads' || currentView === 'leads/branch-staff' || currentView === 'leads/lost' || currentView === 'leads/unqualified' || currentView.startsWith('leads/stage-') || currentView === 'prospect' || currentView === 'opportunity' || currentView === 'booking' || currentView === 'closed' || currentView === 'lost' || currentView === 'unassigned') && (
                   <LeadsView
                     leads={leads}
                     initialActiveLeadId={appActiveLeadId}

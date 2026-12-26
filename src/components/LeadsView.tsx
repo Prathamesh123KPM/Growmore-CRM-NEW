@@ -114,6 +114,12 @@ import {
   upsertScheduledFollowUpReminder,
 } from '../utils/followUpNotificationUtils';
 import {
+  buildEffectiveStageFilterOptions,
+  isExcludedFromActiveFollowUps,
+  isLostLead,
+  resolveUrlStageFilterParam,
+} from '../utils/lostLeadUtils';
+import {
   applyCanonicalBookingDetailAliases,
   applyCanonicalTokenAmountFields,
   extractBookingCarpetArea,
@@ -614,7 +620,9 @@ export default function LeadsView({
     try {
       const params = new URLSearchParams(window.location.search);
       const st = params.get('stage') || params.get('status');
-      if (st) return st;
+      const view = params.get('view') || '';
+      const resolved = resolveUrlStageFilterParam(st || (view.toLowerCase().includes('lost') || view.toLowerCase().includes('unqualified') || view.toLowerCase().startsWith('leads/stage-') ? view : null));
+      if (resolved) return resolved;
     } catch (e) {}
     return 'All';
   });
@@ -636,9 +644,14 @@ export default function LeadsView({
       try {
         const params = new URLSearchParams(window.location.search);
         const st = params.get('stage') || params.get('status');
-        if (st) {
-          setStatusFilter(st);
-        } else if (params.get('view') === 'leads' && !params.get('stage') && !params.get('status')) {
+        const viewRaw = params.get('view') || '';
+        const viewLower = viewRaw.toLowerCase();
+        const resolved = resolveUrlStageFilterParam(
+          st || (viewLower === 'lost' || viewLower === 'leads/lost' || viewLower === 'leads/unqualified' || viewLower.startsWith('leads/stage-') ? viewRaw : null)
+        );
+        if (resolved) {
+          setStatusFilter(resolved);
+        } else if (viewLower === 'leads' && !params.get('stage') && !params.get('status')) {
           setStatusFilter('All');
         }
         const sv = params.get('subView') || params.get('subview');
@@ -877,7 +890,7 @@ export default function LeadsView({
         params.get('duplicate') ||
         params.get('duplicates') ||
         view.startsWith('leads/stage-') ||
-        ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned'].includes(view)
+        ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned', 'lost', 'leads/lost', 'leads/unqualified'].includes(view)
       ) {
         return 'All';
       }
@@ -1136,23 +1149,17 @@ export default function LeadsView({
       }
 
       if (stageParam) {
-        const mappedStage = stageParam === 'SV Done' ? 'Visit done' : stageParam;
+        const mappedStage = resolveUrlStageFilterParam(stageParam) || stageParam;
         setStatusFilter(mappedStage);
-        setActiveSidebarFilter(`pipe_${mappedStage}`);
+        setActiveSidebarFilter('all');
         setBookingDateFilter('All');
-      } else if (viewParam.startsWith('leads/stage-') || ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned'].includes(viewParam.toLowerCase())) {
-        const stageRaw = viewParam.replace('leads/stage-', '').replace('leads/', '');
-        const stageMap: Record<string, string> = {
-          'unassigned': 'Unassigned',
-          'prospect': 'Interested',
-          'qualified': 'Interested',
-          'opportunity': 'Opportunity',
-          'booking': 'Booked',
-          'closed': 'Lost',
-        };
-        const mapped = stageMap[stageRaw.toLowerCase()] || (stageRaw.charAt(0).toUpperCase() + stageRaw.slice(1));
+      } else if (
+        viewParam.toLowerCase().startsWith('leads/stage-') ||
+        ['prospect', 'qualified', 'opportunity', 'booking', 'closed', 'unassigned', 'lost', 'leads/lost', 'leads/unqualified'].includes(viewParam.toLowerCase())
+      ) {
+        const mapped = resolveUrlStageFilterParam(viewParam) || 'All';
         setStatusFilter(mapped);
-        setActiveSidebarFilter(`pipe_${mapped}`);
+        setActiveSidebarFilter('all');
         setBookingDateFilter('All');
       } else if (pipe) {
         const formattedPipe = pipe.charAt(0).toUpperCase() + pipe.slice(1);
@@ -1165,6 +1172,9 @@ export default function LeadsView({
       } else if (custom) {
         setActiveSidebarFilter(`custom_${custom}`);
         setBookingDateFilter('All');
+      } else if (viewParam.toLowerCase() === 'leads') {
+        setActiveSidebarFilter('all');
+        setStatusFilter('All');
       }
     };
     syncUrlFilters();
@@ -2024,10 +2034,15 @@ export default function LeadsView({
       if (dc) return dc.name;
       return rawStatus;
     }
-    if (rawLower === 'not interested' || rawLower === 'lost' || rawLower === 'unqualified' || rawLower === 'dead / no response') {
+    if (rawLower === 'lost' || rawLower === 'unqualified') {
+      const exactTerminal = stages.find(s => s.name.trim().toLowerCase() === rawLower);
+      if (exactTerminal) return exactTerminal.name;
+      return rawLower === 'lost' ? 'Lost' : 'Unqualified';
+    }
+    if (rawLower === 'not interested' || rawLower === 'dead / no response') {
       const ni = stages.find(s => {
         const n = s.name.trim().toLowerCase();
-        return n === rawLower || n === 'not interested' || n === 'lost' || n === 'unqualified';
+        return n === rawLower || n === 'not interested';
       });
       if (ni) return ni.name;
       return rawStatus;
@@ -2629,9 +2644,10 @@ export default function LeadsView({
   const propertyTypeList = ['1 RK', '1 BHK', '2 BHK', '3 BHK', '4 BHK', 'Row House', 'Shop', 'Villa', 'Plot', 'Rent', 'Commercial', 'Studio'];
 
   const statusFilterList = useMemo(() => {
+    const effectiveStages = buildEffectiveStageFilterOptions(pipelineStages);
     return [
       { id: 'Unassigned', label: 'Unassigned Leads' },
-      ...pipelineStages.map(s => ({ id: s.name, label: s.name })),
+      ...effectiveStages.map(s => ({ id: s.id, label: s.label })),
       { id: 'RingingEscalated', label: '🔔 3-4 Days Ringing (9-10 Calls)' }
     ];
   }, [pipelineStages]);
@@ -2769,7 +2785,7 @@ export default function LeadsView({
       const cached = leadIndexCache.current.get(l);
       if (cached?.sequence === seqNum) return cached.indexed;
       const seqStr = String(seqNum).padStart(4, '0');
-      const searchHaystack = `${readableId} ${seqNum} ${l.name || ''} ${l.phone || ''} ${l.email || ''} ${l.projectInterested || (l as any).project || ''} ${l.city || ''} ${l.assignedTo || ''} ${l.notes || ''}`.toLowerCase();
+      const searchHaystack = `${readableId} ${seqNum} ${l.name || ''} ${l.phone || ''} ${l.email || ''} ${l.projectInterested || (l as any).project || ''} ${l.city || ''} ${l.assignedTo || ''} ${l.status || ''} ${(l as any).stage || ''} ${(l as any).lostReason || ''} ${(l as any).unqualifiedReason || ''} ${l.source || ''} ${l.notes || ''}`.toLowerCase();
       const indexed = {
         ...l,
         displayId: readableId,
@@ -2918,17 +2934,17 @@ export default function LeadsView({
       return (leadStLower === 'details send' || leadStLower === 'details sent' || leadStLower === 'whatsapp' || leadSgLower === 'details send' || leadSgLower === 'details sent') && !isBooked;
     }
     if (stageLower === 'unqualified') {
-      return (leadStLower === 'unqualified' || leadSgLower === 'unqualified') && !isBooked;
+      return (leadStLower === 'unqualified' || leadSgLower === 'unqualified' || leadStLower === 'dead / no response') && !isBooked;
     }
     if (stageLower === 'opportunity') {
       return (leadStLower === 'opportunity' || leadSgLower === 'opportunity') && !isBooked;
     }
-    const isTerminalFollowUpExcluded = isBooked || isLeadBookedOrTerminalForFollowUp(lead);
+    const isTerminalFollowUpExcluded = isBooked || isExcludedFromActiveFollowUps(lead);
     if (stageId === 'Follow-up' || stageId === 'Follow up' || stageId === 'Followup' || stageId === 'Followup Scheduled') {
       return !isTerminalFollowUpExcluded && (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0));
     }
     if (stageId === 'Visit Scheduled' || stageId === 'Site Visit') {
-      return (lead.status === 'Visit Scheduled' || lead.status === 'Site Visit') && !isBooked;
+      return !isTerminalFollowUpExcluded && (lead.status === 'Visit Scheduled' || lead.status === 'Site Visit');
     }
     if (
       stageId === 'Post Visit' ||
@@ -2964,11 +2980,8 @@ export default function LeadsView({
     if (isDealCancelStage(stageId)) {
       return isDealCancelStage(lead.status) || isDealCancelStage((lead as any).stage) || leadStLower === 'booking cancelled';
     }
-    if (stageId === 'Closed') {
-      return ((lead.status as string) === 'Closed' || lead.status === 'Lost') && !isBooked;
-    }
-    if (stageId === 'Lost') {
-      return (leadStLower === 'lost' || leadSgLower === 'lost') && !isBooked;
+    if (stageLower === 'closed' || stageLower === 'lost') {
+      return isLostLead(lead);
     }
     if (stageLower === 'not interested') {
       return (leadStLower === 'not interested' || leadSgLower === 'not interested') && !isBooked;
@@ -3170,6 +3183,36 @@ export default function LeadsView({
       window.dispatchEvent(new Event('popstate'));
     } catch (e) {}
   }, []);
+
+  // Centralized stage selection handler: clears stale sidebar/today filters, resets pagination, and syncs URL
+  const handleStageFilterSelect = useCallback((nextStage: string) => {
+    const resolved = nextStage === 'All' ? 'All' : (resolveUrlStageFilterParam(nextStage) || nextStage || 'All');
+    setStatusFilter(resolved);
+    setActiveSidebarFilter('all');
+    if (
+      resolved !== 'All' &&
+      (bookingDateFilter === 'Today' || bookingDateFilter === 'YesterdayOnwards')
+    ) {
+      setBookingDateFilter('All');
+    }
+    setCurrentPage(1);
+
+    try {
+      const url = new URL(window.location.href);
+      if (resolved === 'All') {
+        url.searchParams.delete('stage');
+        url.searchParams.delete('status');
+        const currentView = (url.searchParams.get('view') || '').toLowerCase();
+        if (currentView === 'leads/lost' || currentView === 'leads/unqualified' || currentView === 'lost' || currentView.startsWith('leads/stage-')) {
+          url.searchParams.set('view', 'leads');
+        }
+      } else {
+        url.searchParams.set('view', 'leads');
+        url.searchParams.set('stage', resolved);
+      }
+      window.history.replaceState({}, '', url.pathname + '?' + url.searchParams.toString());
+    } catch (e) {}
+  }, [bookingDateFilter]);
 
   const getBookingDateBadgeLabel = (filterVal: string) => {
     switch (filterVal) {
@@ -3607,7 +3650,7 @@ export default function LeadsView({
           } else if (pipeName === 'Unqualified') {
             matchesSidebar = lead.status === 'Unqualified' || lead.status === 'Dead / No Response';
           } else if (pipeName === 'Lost' || pipeName === 'Closed') {
-            matchesSidebar = (lead.status as string) === 'Closed' || lead.status === 'Lost' || lead.status === 'Not Interested';
+            matchesSidebar = isLostLead(lead);
           }
         }
       } else if (activeSidebarFilter.startsWith('custom_')) {
@@ -3736,7 +3779,7 @@ export default function LeadsView({
   // Powered by the EXACT same matchesLeadStage predicate as the table results, precomputed in O(N) single loop
   const stageCountsMap = useMemo(() => {
     const counts: Record<string, number> = {};
-    const stages = pipelineStages || [];
+    const stages = buildEffectiveStageFilterOptions(pipelineStages || []);
     for (let i = 0; i < scopedPipelineLeads.length; i++) {
       const lead = scopedPipelineLeads[i];
       for (let j = 0; j < stages.length; j++) {
@@ -4416,7 +4459,9 @@ export default function LeadsView({
 
   // Detection for active scheduled follow-up
   const detectActiveScheduledFollowUp = useCallback((targetLead?: Lead | null) => {
-    if (!targetLead) return { isScheduled: false, type: '', dateTime: '', notes: '', followUpItem: null };
+    if (!targetLead || isExcludedFromActiveFollowUps(targetLead)) {
+      return { isScheduled: false, type: '', dateTime: '', notes: '', followUpItem: null };
+    }
 
     // 1. Check targetLead.followUpHistory for pending/scheduled items
     if (Array.isArray(targetLead.followUpHistory) && targetLead.followUpHistory.length > 0) {
@@ -4928,6 +4973,7 @@ export default function LeadsView({
       status: targetStatus,
       stage: targetStatus,
       unqualifiedReason: finalReason,
+      ...(String(targetStatus).toLowerCase() === 'lost' ? { lostReason: finalReason } : {}),
       followUpNotificationStatus: 'Stopped',
       followUpNotificationStoppedAt: new Date().toISOString(),
       notes: updatedNotes,
@@ -7615,6 +7661,20 @@ export default function LeadsView({
                         </div>
                       );
                     }
+                    if (isExcludedFromActiveFollowUps(activeDetailLead)) {
+                      const stageLabel = isLostLead(activeDetailLead)
+                        ? 'Lost'
+                        : (activeDetailLead.status || activeDetailLead.stage || 'Closed');
+                      return (
+                        <div
+                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold shrink-0"
+                          title="Active follow-ups and reminders are automatically excluded for Lost and terminal leads"
+                        >
+                          <Clock className="w-4 h-4 text-rose-600" />
+                          <span>{stageLabel} (Follow-ups Stopped)</span>
+                        </div>
+                      );
+                    }
 
                     const activeFup = detectActiveScheduledFollowUp(activeDetailLead);
                     const isSiteVisitActive = Boolean(assignedSiteVisitInfo);
@@ -9512,17 +9572,16 @@ export default function LeadsView({
                 <select
                   value={statusFilter}
                   onChange={(e) => {
-                    setStatusFilter(e.target.value);
-                    setCurrentPage(1);
+                    handleStageFilterSelect(e.target.value);
                   }}
                   className={`bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg py-1 pr-2.5 focus:outline-none shrink-0 cursor-pointer ${
                     statusFilter !== 'All' && statusFilter !== 'Unassigned' && statusFilter !== 'RingingEscalated' ? 'pl-6' : 'px-2.5'
                   }`}
                 >
                   <option value="All">All Stages ({getStatusCount('All')})</option>
-                  {pipelineStages.map(st => (
-                    <option key={`mob_st_${st.name}`} value={st.name}>
-                      {st.name} ({getStatusCount(st.name)})
+                  {buildEffectiveStageFilterOptions(pipelineStages).map(st => (
+                    <option key={`mob_st_${st.id}`} value={st.id}>
+                      {st.label} ({getStatusCount(st.id)})
                     </option>
                   ))}
                 </select>
@@ -9935,13 +9994,13 @@ export default function LeadsView({
                     value={statusFilter}
                     onChange={(e) => {
                       if (e.target.value === 'Bookings Details') {
-                        setStatusFilter('Booked');
+                        handleStageFilterSelect('Booked');
                         const firstBooked = leads.find(l => l.status === 'Booked' || l.bookingApprovalStatus === 'Approved' || !!l.bookingValue);
                         if (firstBooked) {
                           handleOpenBookingModal(firstBooked, 'Booked');
                         }
                       } else {
-                        setStatusFilter(e.target.value);
+                        handleStageFilterSelect(e.target.value);
                       }
                     }}
                     className={`text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-lg py-1.5 pr-2.5 focus:border-[#6b52d1] focus:outline-none min-w-[120px] cursor-pointer ${
@@ -10203,10 +10262,10 @@ export default function LeadsView({
                 {[
                   { id: 'All', label: 'All Leads', count: getStatusCount('All') },
                   { id: 'Unassigned', label: 'Unassigned', count: getStatusCount('Unassigned'), badge: 'bg-slate-100 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300' },
-                  ...pipelineStages.map(st => ({
-                    id: st.name,
-                    label: st.name,
-                    count: getStatusCount(st.name),
+                  ...buildEffectiveStageFilterOptions(pipelineStages).map(st => ({
+                    id: st.id,
+                    label: st.label,
+                    count: getStatusCount(st.id),
                     dotColor: st.color,
                     badge: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
                   })),
@@ -10220,11 +10279,7 @@ export default function LeadsView({
                       key={st.id}
                       type="button"
                       onClick={() => {
-                        setStatusFilter(st.id);
-                        if (st.id === 'New Lead' && bookingDateFilter === 'YesterdayOnwards') {
-                          setBookingDateFilter('All');
-                        }
-                        setCurrentPage(1);
+                        handleStageFilterSelect(st.id);
                       }}
                       style={
                         stageDotColor && stagePillStyle
@@ -11372,6 +11427,17 @@ export default function LeadsView({
                                     <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/90 dark:border-emerald-800 rounded-lg inline-flex items-center gap-1 shadow-3xs" title="Deal closed & booked">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                       Booked
+                                    </span>
+                                  );
+                                }
+                                if (isExcludedFromActiveFollowUps(lead)) {
+                                  const terminalLabel = isLostLead(lead) ? 'Lost' : (lead.status || 'Closed');
+                                  return (
+                                    <span
+                                      className="px-2 py-0.5 text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/90 dark:border-rose-800 rounded-lg inline-flex items-center gap-1 shadow-3xs"
+                                      title="Follow-ups stopped for Lost and terminal leads"
+                                    >
+                                      {terminalLabel}
                                     </span>
                                   );
                                 }
@@ -14160,7 +14226,7 @@ export default function LeadsView({
                   </label>
                   <select
                     value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
+                    onChange={(e) => handleStageFilterSelect(e.target.value)}
                     className="w-full bg-white border border-slate-300 text-slate-800 font-bold rounded-xl p-2.5 focus:border-[#6366f1] focus:outline-none cursor-pointer"
                   >
                     <option value="All">All Lead Stages</option>

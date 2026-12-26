@@ -14,6 +14,8 @@ import { Badge } from '../../components/shared/Badge';
 import { RAW_STAFF_LIST, createInitialsAvatar, useLiveStaff } from '../../data';
 import { getStoredMasterProjects, getUserScopedProjects, getActiveCRMStaff } from '../../projectsData';
 import { isLeadWhatsAppContacted, openWhatsAppSelection } from '../../utils/whatsappUtils';
+import { isLostLead } from '../../utils/lostLeadUtils';
+import { isLeadBookedOrTerminalForFollowUp } from '../../utils/followUpNotificationUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
@@ -739,7 +741,7 @@ export function DashboardPage({
 
     // 1. Direct site visits scheduled for TARGET DATE from sourceLeads
     const leadVisits = sourceLeads.filter(l => {
-      if (!l || !isLeadAllowedInSchedule(l) || isBookedLead(l)) return false;
+      if (!l || !isLeadAllowedInSchedule(l) || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
 
       // Check scheduled site visit date
       const scheduledVisitDate =
@@ -789,17 +791,17 @@ export function DashboardPage({
 
     // 2. Extra scheduled site visits from getCombinedSiteVisits
     const extraVisits = combinedVisits.filter(v => {
-      if (v.status === 'Booked') return false;
+      if (v.status === 'Booked' || ['lost', 'unqualified', 'cancelled'].includes(String(v.status || '').toLowerCase().trim())) return false;
       if (!isVisitAllowedInSchedule(v)) return false;
 
       const cleanId = (v.leadId || '').replace('#', '').trim().toLowerCase();
       const cleanName = (v.leadName || '').trim().toLowerCase();
-      const isLeadBooked = leads.some(l => {
+      const isLeadExcluded = leads.some(l => {
         const lId = (l.id || (l as any).displayId || '').replace('#', '').trim().toLowerCase();
         const lName = (l.name || '').trim().toLowerCase();
-        return (lId === cleanId || lName === cleanName) && isBookedLead(l);
+        return (lId === cleanId || lName === cleanName) && (isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l));
       });
-      if (isLeadBooked) return false;
+      if (isLeadExcluded) return false;
 
       const vDate = v.scheduledOn || v.date;
       return isScheduledForTargetDate(vDate, agendaTargetDate);
@@ -854,7 +856,7 @@ export function DashboardPage({
     const seenLeadIds = new Set<string>();
 
     sourceLeads.forEach(l => {
-      if (!l || seenLeadIds.has(l.id) || isBookedLead(l) || !isLeadAllowedInSchedule(l)) return;
+      if (!l || seenLeadIds.has(l.id) || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l) || !isLeadAllowedInSchedule(l)) return;
 
       const resolved = resolveDashboardAgendaFollowup(l, agendaTargetDate);
       if (resolved) {
@@ -899,7 +901,7 @@ export function DashboardPage({
     const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
 
     const fromSource = sourceLeads.filter(l => {
-      if (!l || !isLeadAllowedInSchedule(l)) return false;
+      if (!l || !isLeadAllowedInSchedule(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
       const isTerminalOrDone = l.siteVisitDone === true || l.status === 'Booked' || l.status === 'Deal Closed' || l.status === 'Visit done' || l.status === 'Post Visit' || (l.status as string) === 'SV DONE' || (l.status as string) === 'Completed';
       if (isTerminalOrDone) return false;
 
@@ -931,9 +933,9 @@ export function DashboardPage({
     });
 
     const fromCombined = combinedVisits.filter(v => {
-      if (!v || v.status === 'Booked' || v.status === 'Conducted' || (v.status as any) === 'Completed' || (v.status as any) === 'Done' || !isVisitAllowedInSchedule(v)) return false;
+      if (!v || v.status === 'Booked' || ['lost', 'unqualified', 'cancelled'].includes(String(v.status || '').toLowerCase().trim()) || (v.status as any) === 'Conducted' || (v.status as any) === 'Completed' || (v.status as any) === 'Done' || !isVisitAllowedInSchedule(v)) return false;
       const matchedLead = sourceLeads.find(l => l.id === v.leadId || (v.leadName && l.name && l.name.toLowerCase() === v.leadName.toLowerCase()));
-      if (matchedLead && (matchedLead.siteVisitDone === true || isLeadSiteVisitConducted(matchedLead) || isSiteVisitCompleted(matchedLead))) {
+      if (matchedLead && (isLeadBookedOrTerminalForFollowUp(matchedLead) || matchedLead.siteVisitDone === true || isLeadSiteVisitConducted(matchedLead) || isSiteVisitCompleted(matchedLead))) {
         return false;
       }
 
@@ -1237,7 +1239,7 @@ export function DashboardPage({
     [nonBookedUserLeads]
   );
   const lostCount = useMemo(
-    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'lost').length,
+    () => nonBookedUserLeads.filter(l => isLostLead(l)).length,
     [nonBookedUserLeads]
   );
 
@@ -2055,9 +2057,12 @@ export function DashboardPage({
               value={prospectCount}
               subtext="prospect stage →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Prospect');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Prospect');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Prospect');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2065,9 +2070,12 @@ export function DashboardPage({
               value={ringingCount}
               subtext="ringing stage →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Ringing');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Ringing');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Ringing');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2075,9 +2083,12 @@ export function DashboardPage({
               value={whatsappCount}
               subtext="whatsapp stage →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Whatsapp');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Whatsapp');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Whatsapp');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2085,9 +2096,12 @@ export function DashboardPage({
               value={opportunityCount}
               subtext="opportunity stage →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Opportunity');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Opportunity');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Opportunity');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2095,9 +2109,12 @@ export function DashboardPage({
               value={siteVisitDoneCount}
               subtext="completed visits →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Visit+done');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Visit+done');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Visit+done');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2105,9 +2122,12 @@ export function DashboardPage({
               value={revisitCount}
               subtext="completed revisits →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Revisit');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Revisit');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Revisit');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2115,9 +2135,12 @@ export function DashboardPage({
               value={bookedCount}
               subtext={pendingBookingCount > 0 ? `${pendingBookingCount} Pending approval →` : "confirmed bookings →"}
               onClick={() => {
-                if (onViewChange) onViewChange('bookings/details');
-                window.history.pushState({}, '', '?view=bookings/details');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('bookings/details');
+                } else {
+                  window.history.pushState({}, '', '?view=bookings/details');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2125,9 +2148,12 @@ export function DashboardPage({
               value={unqualifiedCount}
               subtext="unqualified leads →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Unqualified');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Unqualified');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Unqualified');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -2135,9 +2161,12 @@ export function DashboardPage({
               value={lostCount}
               subtext="lost leads →"
               onClick={() => {
-                if (onViewChange) onViewChange('leads');
-                window.history.pushState({}, '', '?view=leads&stage=Lost');
-                window.dispatchEvent(new Event('popstate'));
+                if (onViewChange) {
+                  onViewChange('leads?stage=Lost');
+                } else {
+                  window.history.pushState({}, '', '?view=leads&stage=Lost');
+                  window.dispatchEvent(new Event('popstate'));
+                }
               }}
             />
             <SellDoMetricCard
@@ -3572,7 +3601,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
   const revisitCount = filteredLeads.filter(l => isRevisitCompleted(l) && !isBookingCompleted(l)).length;
   const bookedCount = filteredLeads.filter(isBookingCompleted).length;
   const unqualifiedCount = filteredLeads.filter(l => l.status === 'Unqualified').length;
-  const lostCount = filteredLeads.filter(l => l.status === 'Lost').length;
+  const lostCount = filteredLeads.filter(l => isLostLead(l)).length;
 
   // Total Agreement Value from completed active booked leads in filteredLeads (no synthetic fallbacks)
   const totalAgreementValue = useMemo(() => {
@@ -3674,7 +3703,7 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
     const seenLeadIds = new Set<string>();
 
     (userLeads || []).forEach(l => {
-      if (!l || seenLeadIds.has(l.id) || isBookedLead(l)) return;
+      if (!l || seenLeadIds.has(l.id) || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l) || isLostLead(l)) return;
 
       let matchedFup: any = null;
       if (l.followUpHistory && Array.isArray(l.followUpHistory) && l.followUpHistory.length > 0) {
@@ -4146,14 +4175,11 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                                 key={st.id || st.name}
                                 onClick={() => {
                                   if (onViewChange) {
-                                    if (route.includes('bookings')) {
-                                      onViewChange('bookings/details');
-                                    } else {
-                                      onViewChange('leads');
-                                    }
+                                    onViewChange(route.startsWith('?') ? route.slice(1) : route);
+                                  } else {
+                                    window.history.pushState({}, '', route);
+                                    window.dispatchEvent(new Event('popstate'));
                                   }
-                                  window.history.pushState({}, '', route);
-                                  window.dispatchEvent(new Event('popstate'));
                                 }}
                                 className="flex items-center justify-between p-1.5 rounded-xl hover:bg-slate-50 cursor-pointer transition-all group border border-transparent hover:border-slate-200"
                                 title={`Click to view ${st.name} leads`}

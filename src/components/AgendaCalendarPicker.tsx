@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, X, Clock, Check, Sparkles } from 'lucide-react';
 import { Lead, Staff } from '../types';
 import { isBookedLead } from '../leadRouting';
+import { isLeadBookedOrTerminalForFollowUp } from '../utils/followUpNotificationUtils';
 import { getCombinedSiteVisits } from '../pages/conversations/ConversationsPages';
 import { resolveDashboardAgendaFollowup } from '../services/crmMetricsService';
 import { isScheduledForTargetDate } from '../utils/dateUtils';
@@ -28,7 +29,7 @@ export function computeDateActivity(
 
   // 1. Direct site visits scheduled from sourceLeads
   const leadVisits = sourceLeads.filter(l => {
-    if (!l || isBookedLead(l)) return false;
+    if (!l || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
     
     const isLeadAssigned = isGlobalAdmin || !uName || 
       (l.assignedTo && l.assignedTo.toLowerCase().includes(uName)) || 
@@ -64,7 +65,7 @@ export function computeDateActivity(
     const isLeadBooked = sourceLeads.some(l => {
       const lId = (l.id || (l as any).displayId || '').replace('#', '').trim().toLowerCase();
       const lName = (l.name || '').trim().toLowerCase();
-      return (lId === cleanId || lName === cleanName) && isBookedLead(l);
+      return (lId === cleanId || lName === cleanName) && (isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l));
     });
     if (isLeadBooked) return false;
 
@@ -90,7 +91,7 @@ export function computeDateActivity(
   const seenLeadIds = new Set<string>();
 
   sourceLeads.forEach(l => {
-    if (!l || seenLeadIds.has(l.id) || isBookedLead(l)) return;
+    if (!l || seenLeadIds.has(l.id) || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l)) return;
 
     const isLeadAssigned = isGlobalAdmin || !uName || 
       (l.assignedTo && l.assignedTo.toLowerCase().includes(uName)) || 

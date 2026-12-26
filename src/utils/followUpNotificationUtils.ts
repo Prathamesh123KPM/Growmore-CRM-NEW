@@ -13,6 +13,7 @@ export const DONE_FOLLOWUP_ITEM_STATUSES = new Set([
   'resolved',
   'booked',
   'lost',
+  'closed',
   'unqualified',
   'not interested',
   'did not respond',
@@ -29,6 +30,7 @@ export const TERMINAL_FOLLOWUP_LEAD_STAGES = new Set([
   'won',
   'booking pending approval',
   'lost',
+  'closed',
   'unqualified',
   'not interested',
   'dead / no response',
@@ -161,7 +163,14 @@ export function isLeadBookedOrTerminalForFollowUp(lead: any): boolean {
   if (String(lead.bookingApprovalStatus || '').toLowerCase().trim() === 'approved') return true;
   const statusLower = String(lead.status || '').toLowerCase().trim();
   const stageLower = String(lead.stage || '').toLowerCase().trim();
-  return TERMINAL_FOLLOWUP_LEAD_STAGES.has(statusLower) || TERMINAL_FOLLOWUP_LEAD_STAGES.has(stageLower);
+  if (TERMINAL_FOLLOWUP_LEAD_STAGES.has(statusLower) || TERMINAL_FOLLOWUP_LEAD_STAGES.has(stageLower)) {
+    return true;
+  }
+  const hasLostReason = Boolean(lead.lostReason && String(lead.lostReason).trim());
+  if (hasLostReason && (!statusLower || statusLower === 'active')) {
+    return true;
+  }
+  return false;
 }
 
 /**

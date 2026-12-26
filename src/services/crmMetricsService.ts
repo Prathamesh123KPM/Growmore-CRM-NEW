@@ -90,7 +90,7 @@ export const TERMINAL_OR_COMPLETED_FOLLOWUP_STAGES = [
 ];
 
 export function isOverdueFollowup(item: any, now?: Date | unknown): boolean {
-  if (!item || isLeadBooked(item)) return false;
+  if (!item || isLeadBooked(item) || isLeadBookedOrTerminalForFollowUp(item)) return false;
   const nowDate = now instanceof Date ? now : new Date();
 
   const st = String(item.status || '').trim().toLowerCase();
@@ -1299,7 +1299,7 @@ export function getUpcomingFollowupsMetric(leads: any[], options?: MetricScopeOp
   const scoped = scopeLeadsByRoleAndBranch(leads, options);
   const now = options?.now || new Date();
   const upcomingFollowups = scoped.filter(l => {
-    if (!l || isLeadBooked(l)) return false;
+    if (!l || isLeadBooked(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
     return hasFutureActivity(l, now);
   });
 
