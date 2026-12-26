@@ -416,6 +416,8 @@ export function getViewRequiredModule(viewName: string): PermissionModule | null
 
   if (
     v.startsWith('leads') ||
+    v === 'followups' ||
+    v.startsWith('conversations/followups') ||
     v === 'prospect' ||
     v === 'opportunity' ||
     v === 'unassigned' ||
@@ -606,7 +608,21 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
     return { allowed: true, status: 200, reason: 'Allowed', module: 'Bookings' };
   }
 
-  // 7. General leads listing / access (GET /api/leads) — allow Bookings/Reports roles (e.g. Accountant) to hydrate booking & invoice records
+  // 7. Follow-ups API (GET /api/followups) — strictly requires Leads module access (blocked for Accountant / Read-only)
+  if (cleanPath === '/api/followups' || cleanPath.startsWith('/api/followups/')) {
+    if (!user || !canAccessModule(user, 'Leads')) {
+      const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' does not have permission to access follow-up leads.`,
+        module: 'Leads',
+      };
+    }
+    return { allowed: true, status: 200, reason: 'Allowed', module: 'Leads' };
+  }
+
+  // 8. General leads listing / access (GET /api/leads) — allow Bookings/Reports roles (e.g. Accountant) to hydrate booking & invoice records
   if (cleanPath === '/api/leads' && m === 'GET') {
     if (user && !canAccessModule(user, 'Leads') && !canAccessModule(user, 'Bookings') && !canAccessModule(user, 'Reports')) {
       const role = getNormalizedStaffRole(user);
@@ -617,6 +633,25 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
         module: 'Leads'
       };
     }
+  }
+
+  // 9. Single lead lookup (GET /api/leads/:id)
+  if (
+    cleanPath.startsWith('/api/leads/') &&
+    m === 'GET' &&
+    cleanPath !== '/api/leads/pending-webhooks' &&
+    cleanPath !== '/api/leads/sla-status'
+  ) {
+    if (!user || (!canAccessModule(user, 'Leads') && !canAccessModule(user, 'Bookings'))) {
+      const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' does not have permission to access individual lead details.`,
+        module: 'Leads',
+      };
+    }
+    return { allowed: true, status: 200, reason: 'Allowed', module: 'Leads' };
   }
 
   return { allowed: true, status: 200, reason: 'Allowed' };

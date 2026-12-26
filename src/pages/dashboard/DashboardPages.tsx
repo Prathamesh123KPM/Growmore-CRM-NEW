@@ -16,6 +16,7 @@ import { getStoredMasterProjects, getUserScopedProjects, getActiveCRMStaff } fro
 import { isLeadWhatsAppContacted, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { isLostLead } from '../../utils/lostLeadUtils';
 import { isLeadBookedOrTerminalForFollowUp } from '../../utils/followUpNotificationUtils';
+import { resolveFollowupNavigationTarget, resolveLeadByIdentifier } from '../../utils/followupAccessUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
@@ -1416,15 +1417,10 @@ export function DashboardPage({
     return logs;
   }, [userLeads, isAdmin, effectiveBranch, currentUser]);
 
-  const handleOpenLeadDetails = (card: { leadId: string; id: string; name: string; leadObj?: Lead }) => {
-    const matched = card.leadObj || leads.find(l =>
-      l.id === card.leadId ||
-      l.name.toLowerCase() === card.name.toLowerCase() ||
-      l.name.toLowerCase().includes(card.name.toLowerCase()) ||
-      (card.id && l.id.replace('fb_', '').includes(card.id.replace('#', '')))
-    ) || leads[0];
-
-    const targetId = matched ? matched.id : (card.leadId || card.id);
+  const handleOpenLeadDetails = (card: { leadId: string; id: string; name: string; phone?: string; leadObj?: Lead }) => {
+    const matched = card.leadObj || resolveLeadByIdentifier(leads, card.leadId || card.id, card.phone);
+    const targetId = matched ? matched.id : resolveFollowupNavigationTarget(card, leads);
+    if (!targetId) return;
     if (onViewChange) {
       onViewChange('leads', targetId);
     } else {
@@ -4398,9 +4394,13 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                 <div
                   key={card.id}
                   onClick={() => {
-                    const targetLeadParam = card.name || card.id;
-                    window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadParam)}`);
-                    window.dispatchEvent(new Event('popstate'));
+                    const targetLeadParam = resolveFollowupNavigationTarget(card as any, leads) || card.leadId || card.id;
+                    if (onViewChange) {
+                      onViewChange(`leads?leadId=${encodeURIComponent(targetLeadParam)}`);
+                    } else {
+                      window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadParam)}`);
+                      window.dispatchEvent(new Event('popstate'));
+                    }
                   }}
                   className="bg-white hover:bg-slate-50/80 transition-all text-slate-800 rounded-2xl p-3.5 border border-slate-200 hover:border-cyan-300 shadow-2xs hover:shadow-md space-y-2.5 cursor-pointer group active:scale-[0.99] border-l-4 border-l-[#00AFD1]"
                   title={`Click to open ${card.name}'s Lead Information`}
@@ -4429,9 +4429,13 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                     <span
                       onClick={(e) => {
                         e.stopPropagation();
-                        const targetLeadParam = card.name || card.id;
-                        window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadParam)}`);
-                        window.dispatchEvent(new Event('popstate'));
+                        const targetLeadParam = resolveFollowupNavigationTarget(card as any, leads) || card.leadId || card.id;
+                        if (onViewChange) {
+                          onViewChange(`leads?leadId=${encodeURIComponent(targetLeadParam)}`);
+                        } else {
+                          window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadParam)}`);
+                          window.dispatchEvent(new Event('popstate'));
+                        }
                       }}
                       className="font-bold text-[#6b52d1] hover:underline cursor-pointer flex items-center gap-0.5"
                     >

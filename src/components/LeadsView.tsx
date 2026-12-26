@@ -13,6 +13,10 @@ import {
   parseAgreementValue
 } from '../utils/bookingCleanupUtils';
 import {
+  canUserAccessFollowupLead,
+  resolveLeadByIdentifier,
+} from '../utils/followupAccessUtils';
+import {
   buildBookingSubmissionMetadata,
   buildBookingApprovalMetadata,
   resolveBookingSubmittedAt,
@@ -1028,46 +1032,63 @@ export default function LeadsView({
     leadsRef.current = leads;
   }, [leads]);
 
-  // 1. Respond when initialActiveLeadId is provided (e.g. from notifications, search, or external routing)
+  // 1. Respond when initialActiveLeadId is provided (e.g. from notifications, search, followups, or external routing)
   React.useEffect(() => {
     if (!initialActiveLeadId) return;
-    const cleanTarget = initialActiveLeadId.trim().toLowerCase();
-    const cleanTargetDigits = cleanTarget.replace(/\D/g, '');
+    let isCancelled = false;
     const currentLeads = leadsRef.current || leads;
-    const target = currentLeads.find(l => {
-      if (!l) return false;
-      const lIdClean = (l.id || '').trim().toLowerCase();
-      const lDisplayIdClean = ((l as any).displayId || '').trim().toLowerCase();
-      const lPhoneClean = (l.phone || '').replace(/\D/g, '');
+    const target = resolveLeadByIdentifier(currentLeads, initialActiveLeadId);
 
-      if (lIdClean === cleanTarget || lDisplayIdClean === cleanTarget || `# ${lDisplayIdClean}` === cleanTarget) return true;
-      if (l.id === initialActiveLeadId || l.id === `fb_${initialActiveLeadId}`) return true;
-      if (cleanTarget.startsWith('fb_') && lIdClean === cleanTarget.replace('fb_', '')) return true;
-      if (`fb_${lIdClean}` === cleanTarget) return true;
-      if (cleanTargetDigits && cleanTargetDigits.length >= 3) {
-        if (lIdClean === cleanTargetDigits || lDisplayIdClean === cleanTargetDigits || lPhoneClean === cleanTargetDigits || lIdClean.includes(cleanTargetDigits)) return true;
-      }
-      if (l.name && l.name.toLowerCase() === cleanTarget) return true;
-      return false;
-    });
-
-    if (target) {
-      // Enforce RBAC security: regular employees can ONLY open leads assigned to them!
-      const isOwner = currentUser.role === 'Super Admin' || currentUser.id === 'emp_1' || currentUser.name.toLowerCase().includes('sandeep sharma');
-      const isBranchHead = !isOwner && isActualBranchHead(currentUser);
-      if (!isOwner && !isBranchHead && !isLeadAssignedToUser(target, currentUser)) {
-        alert('🔒 Access Denied\n\nYou are not authorized to view this lead profile. Employees can only access leads assigned specifically to them.');
+    const openResolvedLead = (resolved: Lead) => {
+      if (isCancelled) return;
+      if (!canUserAccessFollowupLead(currentUser, resolved)) {
+        alert('🔒 Access Denied\n\nYou are not authorized to view this lead profile. Access is restricted by your role and branch scope.');
         if (onClearInitialActiveLead) onClearInitialActiveLead();
         return;
       }
-      if (!isLeadToday(target)) {
+      if (!isLeadToday(resolved)) {
         setBookingDateFilter('All');
       }
-      setActiveDetailLead(target);
-      setSelectedLead(target);
+      setActiveDetailLead(resolved);
+      setSelectedLead(resolved);
       document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
+    };
+
+    if (target) {
+      openResolvedLead(target);
+      return () => { isCancelled = true; };
     }
-  }, [initialActiveLeadId, currentUser, onClearInitialActiveLead]);
+
+    // Fallback to backend single-lead API if lead isn't yet present in local cache
+    if (currentUser?.id && typeof fetch === 'function') {
+      fetch(`/api/leads/${encodeURIComponent(initialActiveLeadId)}`, {
+        headers: {
+          'x-user-id': currentUser.id,
+          'x-user-role': currentUser.role || '',
+          'x-user-name': currentUser.name || '',
+        },
+      })
+        .then(async (res) => {
+          if (res.status === 403) {
+            if (!isCancelled) {
+              alert('🔒 Access Denied\n\nYou are not authorized to view this lead profile.');
+              if (onClearInitialActiveLead) onClearInitialActiveLead();
+            }
+            return null;
+          }
+          if (!res.ok) return null;
+          return res.json();
+        })
+        .then((data) => {
+          if (!isCancelled && data?.success && data.lead) {
+            openResolvedLead(data.lead as Lead);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => { isCancelled = true; };
+  }, [initialActiveLeadId, leads, currentUser, onClearInitialActiveLead]);
 
   // 2. Seamlessly sync active lead profile when background updates occur (SLA auto-escalation, Firestore updates, note edits)
   // CRITICAL: NEVER clear or close activeDetailLead or selectedLead during background updates!
@@ -1104,26 +1125,13 @@ export default function LeadsView({
       const custom = params.get('custom');
 
       if (leadIdParam) {
-        const cleanId = leadIdParam.trim().toLowerCase();
-        const cleanDigits = cleanId.replace(/\D/g, '');
         const currentLeads = leadsRef.current || leads;
-        const found = currentLeads.find(l => {
-          if (!l) return false;
-          const lIdClean = l.id.trim().toLowerCase();
-          const lDisplayIdClean = (l.displayId || '').trim().toLowerCase();
-          const lPhoneClean = (l.phone || '').replace(/\D/g, '');
-
-          if (lIdClean === cleanId || lDisplayIdClean === cleanId || `# ${lDisplayIdClean}` === cleanId) return true;
-          if (cleanId.startsWith('fb_') && lIdClean === cleanId.replace('fb_', '')) return true;
-          if (`fb_${lIdClean}` === cleanId) return true;
-          if (cleanDigits && cleanDigits.length >= 3) {
-            if (lIdClean === cleanDigits || lDisplayIdClean === cleanDigits || lPhoneClean === cleanDigits) return true;
-          }
-          if (l.name.toLowerCase() === cleanId) return true;
-          return false;
-        });
+        const found = resolveLeadByIdentifier(currentLeads, leadIdParam);
 
         if (found) {
+          if (!canUserAccessFollowupLead(currentUser, found)) {
+            return;
+          }
           setActiveDetailLead(found);
           setSelectedLead(found);
           const actionParam = params.get('action');

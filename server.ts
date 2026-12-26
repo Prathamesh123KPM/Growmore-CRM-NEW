@@ -84,6 +84,11 @@ import {
   isLockedTerminalLeadStage,
 } from './src/utils/followUpNotificationUtils';
 import {
+  canUserAccessFollowupLead,
+  isLeadEligibleForFollowupList,
+  resolveLeadByIdentifier,
+} from './src/utils/followupAccessUtils';
+import {
   DEFAULT_LEAD_SOURCES,
   deduplicateLeadSources,
   getEffectiveLeadSource,
@@ -1424,8 +1429,12 @@ app.get('/api/leads', (req, res) => {
 
     // Status filter
     if (status && status !== 'All') {
-      const st = String(status).toLowerCase();
-      results = results.filter(l => (l.status || '').toLowerCase() === st);
+      const st = String(status).toLowerCase().trim();
+      if (st === 'follow-up' || st === 'follow up' || st === 'followup' || st === 'followups' || st === 'followup scheduled') {
+        results = results.filter(l => isLeadEligibleForFollowupList(l));
+      } else {
+        results = results.filter(l => (l.status || '').toLowerCase() === st);
+      }
     }
 
     // Project filter
@@ -2803,6 +2812,176 @@ app.post('/api/leads/process-unassigned-sla', (req, res) => {
   } catch (err: any) {
     console.error('Error in /api/leads/process-unassigned-sla:', err);
     return res.status(500).json({ error: 'Failed to process 15-min unassigned SLA leads', message: err.message });
+  }
+});
+
+// GET /api/leads/:id - Authoritative single lead lookup supporting internal ID, displayId, and strict role scoping
+app.get('/api/leads/:id', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    if (!reqUser) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'Authentication required to open lead details.',
+        code: 403,
+        allowed: false,
+      });
+    }
+
+    let sourceLeads = cachedServerLeads;
+    if (sourceLeads.length === 0) {
+      sourceLeads = readLeadsFromFile();
+      cachedServerLeads = sourceLeads;
+    }
+
+    const found = resolveLeadByIdentifier(sourceLeads, req.params.id);
+    if (!found) {
+      return res.status(404).json({
+        success: false,
+        error: 'Lead not found',
+        id: req.params.id,
+      });
+    }
+
+    const isBookingAccessible =
+      isLeadBookingOrCancelledRecord(found) &&
+      canAccessModule(reqUser, 'Bookings') &&
+      (canUserViewAllBranchBookings(reqUser) || canUserAccessBookingRecord(reqUser, found, RAW_STAFF_LIST));
+
+    if (!canUserAccessFollowupLead(reqUser, found) && !isBookingAccessible) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'You are not authorized to access this lead record.',
+        code: 403,
+        allowed: false,
+      });
+    }
+
+    return res.json({
+      success: true,
+      lead: found,
+    });
+  } catch (err: any) {
+    console.error('Error in GET /api/leads/:id:', err);
+    return res.status(500).json({ error: 'Failed to retrieve lead details', message: err.message });
+  }
+});
+
+// GET /api/followups - Eligible follow-up leads scoped cleanly by user role with authoritative lead ID mapping
+app.get('/api/followups', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    if (!reqUser || !canAccessModule(reqUser, 'Leads')) {
+      return res.status(403).json({
+        error: 'Access Restricted',
+        message: 'You do not have permission to access follow-up leads.',
+        code: 403,
+        allowed: false,
+      });
+    }
+
+    const { branch = '', status = 'All', search = '', q = '', page = '1', limit = '50', all = 'false' } = req.query;
+
+    if (branch && String(branch).toLowerCase() !== 'all') {
+      const branchAccess = validateBookingBranchQueryAccess(reqUser, String(branch), RAW_STAFF_LIST);
+      if (!branchAccess.allowed) {
+        return res.status(403).json({
+          error: 'Access Restricted',
+          message: branchAccess.reason,
+          code: 403,
+          allowed: false,
+        });
+      }
+    }
+
+    let sourceLeads = cachedServerLeads;
+    if (sourceLeads.length === 0) {
+      sourceLeads = readLeadsFromFile();
+      cachedServerLeads = sourceLeads;
+    }
+
+    let eligible = sourceLeads.filter(
+      (l) => isLeadEligibleForFollowupList(l) && canUserAccessFollowupLead(reqUser, l)
+    );
+
+    if (branch && String(branch).toLowerCase() !== 'all') {
+      const bLower = normalizeBookingBranchName(String(branch)).toLowerCase();
+      eligible = eligible.filter(
+        (l) => resolveBookingRecordBranchAndOwners(l, RAW_STAFF_LIST).branch.toLowerCase() === bLower
+      );
+    }
+
+    const searchQuery = String(search || q || '').toLowerCase().trim();
+    if (searchQuery) {
+      eligible = eligible.filter(
+        (l) =>
+          String(l.id || '').toLowerCase().includes(searchQuery) ||
+          String(l.displayId || '').toLowerCase().includes(searchQuery) ||
+          String(l.name || '').toLowerCase().includes(searchQuery) ||
+          String(l.phone || '').includes(searchQuery) ||
+          String(l.projectInterested || '').toLowerCase().includes(searchQuery)
+      );
+    }
+
+    const mapped = eligible.map((l) => {
+      const history = Array.isArray(l.followUpHistory) ? l.followUpHistory : [];
+      const pendingItem = history.find((f: any) => f.status === 'Pending' || f.status === 'Scheduled');
+      const latestItem = pendingItem || history[history.length - 1];
+      const fupStatus = latestItem?.status || (l.status === 'Missed Followup' ? 'Missed' : 'Pending');
+      return {
+        id: l.id,
+        rawLeadId: l.id,
+        leadId: l.id,
+        displayId: l.displayId || (l as any).seqStr || String((l as any).seqNumber || l.id),
+        leadName: l.name,
+        phone: l.phone,
+        project: l.projectInterested || (l as any).project || 'General Inquiry',
+        branch: resolveBookingRecordBranchAndOwners(l, RAW_STAFF_LIST).branch,
+        assignedTo: l.assignedTo || 'Unassigned',
+        assignedStaffId: l.assignedStaffId || 'unassigned',
+        status: fupStatus,
+        dueOn: latestItem?.nextFollowUpDate || latestItem?.date || l.nextFollowUpDate || 'Today',
+        nextFollowUpDate: l.nextFollowUpDate || latestItem?.nextFollowUpDate || null,
+        notes: latestItem?.notes || l.notes || '',
+        lead: l,
+      };
+    });
+
+    const stFilter = String(status || 'All').toLowerCase().trim();
+    const filteredByStatus =
+      stFilter === 'all'
+        ? mapped
+        : mapped.filter((item) => String(item.status || '').toLowerCase() === stFilter);
+
+    const total = filteredByStatus.length;
+    if (all === 'true' || limit === 'all') {
+      return res.json({
+        success: true,
+        followups: filteredByStatus,
+        total,
+        page: 1,
+        limit: total,
+        totalPages: 1,
+      });
+    }
+
+    const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+    const effectiveLimit = Math.max(1, parseInt(String(limit), 10) || 50);
+    const totalPages = Math.ceil(total / effectiveLimit) || 1;
+    const startIndex = (pageNum - 1) * effectiveLimit;
+    const paginated = filteredByStatus.slice(startIndex, startIndex + effectiveLimit);
+
+    return res.json({
+      success: true,
+      followups: paginated,
+      total,
+      page: pageNum,
+      limit: effectiveLimit,
+      totalPages,
+    });
+  } catch (err: any) {
+    console.error('Error in GET /api/followups:', err);
+    return res.status(500).json({ error: 'Failed to retrieve follow-up leads', message: err.message });
   }
 });
 

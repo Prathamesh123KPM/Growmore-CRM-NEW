@@ -909,6 +909,12 @@ export default function App() {
         searchParams.set('view', cleanPath);
       }
       const actualView = searchParams.get('view') || cleanPath;
+      const inlineLeadId = searchParams.get('leadId');
+      if (inlineLeadId) {
+        setAppActiveLeadId(inlineLeadId);
+      } else {
+        setAppActiveLeadId(undefined);
+      }
       window.history.pushState({}, '', `?${searchParams.toString()}`);
       setCurrentView(actualView);
       window.dispatchEvent(new Event('popstate'));
@@ -2262,22 +2268,34 @@ export default function App() {
                 {(currentView === 'superadmin/active-campaigns' || currentView === 'active-campaigns' || currentView === 'marketing/active-campaigns' || currentView === 'campaigns') && (
                   <SuperAdminActiveCampaignsPage leads={leads} currentUser={currentUser} onUpdateLead={handleUpdateLead} allStaff={staff} />
                 )}
-                {currentView === 'leads/quick-find' && <SmartListLeadsPage type="quick-find" title="Quick Find Search" description="Global search results across all lead fields" badgeText="Search" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
+                {currentView === 'leads/quick-find' && <SmartListLeadsPage type="quick-find" title="Quick Find Search" description="Global search results across all lead fields" badgeText="Search" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
                 {currentView === 'leads/pending-tasks' && <OpenTasksPage />}
-                {currentView === 'leads/new-enquiries' && <SmartListLeadsPage type="new-enquiries" title="New Enquiries (24h)" description="Enquiries received in the last 24 hours" badgeText={`${crmNewEnquiriesCount} New`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/missed-calls' && <SmartListLeadsPage type="missed-calls" title="Missed Call Enquiries" description="Leads with unresolved missed calls requiring callback" badgeText={`${crmMissedCallsCount} Missed`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {(currentView === 'leads/untouched' || currentView === 'leads/no-future-activity' || currentView === 'leads/no-feature-activity') && <SmartListLeadsPage type="untouched" title="No Feature Activity (24h Inactive)" description="Leads where someone has not changed the state for more than 24 hours" badgeText={`${crmUntouchedCount} Untouched`} badgeVariant="amber" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/missed-followups' && <SmartListLeadsPage type="missed-followups" title="Missed Followups" description="Overdue follow-up reminders requiring immediate callback" badgeText={`${crmMissedFollowupsCount} Overdue`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/hot' && <SmartListLeadsPage type="hot" title="Hot Leads (VIP)" description="High purchase intent leads with Gemini AI score > 80" badgeText="VIP 80+" badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/warm' && <SmartListLeadsPage type="warm" title="Warm Nurturing Leads" description="Active leads in site visit stage" badgeText="Warm" badgeVariant="amber" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/won' && <SmartListLeadsPage type="won" title="Won Leads (Closed Deals)" description="Successfully closed deal bookings" badgeText="$$$" badgeVariant="emerald" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
-                {currentView === 'leads/whatsapp-contacted' && <SmartListLeadsPage type="whatsapp-contacted" title="WhatsApp Contacted Leads" description="Leads actively contacted via WhatsApp conversations and broadcast templates" badgeText="WhatsApp" badgeVariant="emerald" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} />}
+                {currentView === 'leads/new-enquiries' && <SmartListLeadsPage type="new-enquiries" title="New Enquiries (24h)" description="Enquiries received in the last 24 hours" badgeText={`${crmNewEnquiriesCount} New`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/missed-calls' && <SmartListLeadsPage type="missed-calls" title="Missed Call Enquiries" description="Leads with unresolved missed calls requiring callback" badgeText={`${crmMissedCallsCount} Missed`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {(currentView === 'leads/untouched' || currentView === 'leads/no-future-activity' || currentView === 'leads/no-feature-activity') && <SmartListLeadsPage type="untouched" title="No Feature Activity (24h Inactive)" description="Leads where someone has not changed the state for more than 24 hours" badgeText={`${crmUntouchedCount} Untouched`} badgeVariant="amber" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/missed-followups' && <SmartListLeadsPage type="missed-followups" title="Missed Followups" description="Overdue follow-up reminders requiring immediate callback" badgeText={`${crmMissedFollowupsCount} Overdue`} badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/hot' && <SmartListLeadsPage type="hot" title="Hot Leads (VIP)" description="High purchase intent leads with Gemini AI score > 80" badgeText="VIP 80+" badgeVariant="rose" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/warm' && <SmartListLeadsPage type="warm" title="Warm Nurturing Leads" description="Active leads in site visit stage" badgeText="Warm" badgeVariant="amber" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/won' && <SmartListLeadsPage type="won" title="Won Leads (Closed Deals)" description="Successfully closed deal bookings" badgeText="$$$" badgeVariant="emerald" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
+                {currentView === 'leads/whatsapp-contacted' && <SmartListLeadsPage type="whatsapp-contacted" title="WhatsApp Contacted Leads" description="Leads actively contacted via WhatsApp conversations and broadcast templates" badgeText="WhatsApp" badgeVariant="emerald" currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onBatchUpdateLeads={handleBatchUpdateLeads} onOpenLead={(leadId) => changeView('leads', leadId)} />}
 
                 {/* ── CONVERSATIONS PAGES ── */}
                 {currentView === 'conversations/calls' && <CallsPage currentUser={currentUser} leads={leads} />}
                 {currentView === 'conversations/emails' && <EmailsPage />}
                 {(currentView === 'conversations/site-visits' || currentView === 'site-visits' || currentView.startsWith('conversations/site-visits')) && <SiteVisitsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
-                {(currentView === 'conversations/followups' || currentView === 'followups' || currentView.startsWith('conversations/followups')) && <FollowupsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} />}
+                {(currentView === 'conversations/followups' || currentView === 'followups' || currentView.startsWith('conversations/followups')) && (
+                  canAccessModule(currentUser, 'Leads') ? (
+                    <FollowupsPage currentUser={currentUser} leads={leads} onUpdateLead={handleUpdateLead} onOpenLead={(leadId) => changeView('leads', leadId)} />
+                  ) : (
+                    <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+                      <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
+                      <h3 className="text-base font-black text-slate-900">Follow-ups Access Restricted</h3>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+                        {canAccessView(currentUser, 'conversations/followups').reason}
+                      </p>
+                    </div>
+                  )
+                )}
                 {currentView === 'conversations/whatsapps' && <WhatsappsPage currentUser={currentUser} leads={leads} />}
                 {currentView === 'inbox' && <InboxView />}
 

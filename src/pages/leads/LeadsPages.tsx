@@ -30,6 +30,7 @@ import { computeReengagedConflicts, filterReengagedActiveList, isLeadExcludedFro
 import { isDateExceeded } from '../../utils/dateUtils';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { sanitizeLeadInsertTimestamps } from '../../utils/metaTimestampUtils';
+import { resolveFollowupNavigationTarget } from '../../utils/followupAccessUtils';
 import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageBadgeStyle, getNextAvailableStageColor, PipelineStageConfig } from '../../services/pipelineStagesService';
 import {
   normalizePhone10,
@@ -6205,7 +6206,8 @@ export function SmartListLeadsPage({
   currentUser,
   leads = [],
   onUpdateLead,
-  onBatchUpdateLeads
+  onBatchUpdateLeads,
+  onOpenLead
 }: {
   type?: string;
   title: string;
@@ -6216,6 +6218,7 @@ export function SmartListLeadsPage({
   leads?: Lead[];
   onUpdateLead?: (lead: Lead) => void;
   onBatchUpdateLeads?: (leads: Lead[]) => void;
+  onOpenLead?: (leadId: string) => void;
 }) {
   if (type === 'pending-tasks') {
     return <OpenTasksPage />;
@@ -6759,7 +6762,15 @@ export function SmartListLeadsPage({
   };
 
   const handleOpenLeadDetails = (leadId: string) => {
-    window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(leadId)}`);
+    const resolvedId = resolveFollowupNavigationTarget({ rawLeadId: leadId, leadId }, allLeads) || leadId;
+    if (!resolvedId) return;
+    if (onOpenLead) {
+      onOpenLead(resolvedId);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+    window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(resolvedId)}`);
     window.dispatchEvent(new Event('popstate'));
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.querySelector('main')?.scrollTo({ top: 0, behavior: 'instant' });

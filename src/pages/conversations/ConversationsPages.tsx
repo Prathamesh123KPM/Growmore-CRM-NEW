@@ -23,7 +23,14 @@ import {
   isLockedTerminalLeadStage,
   stopScheduledFollowUpReminders,
 } from '../../utils/followUpNotificationUtils';
-import { canAuthorizedUserChangeTerminalStage } from '../../auth/permissionService';
+import { canAuthorizedUserChangeTerminalStage, canAccessModule } from '../../auth/permissionService';
+import { isLeadDeleted } from '../../utils/deletedRecords';
+import {
+  filterFollowupsForUserScope,
+  isLeadEligibleForFollowupList,
+  resolveFollowupNavigationTarget,
+  resolveLeadByIdentifier,
+} from '../../utils/followupAccessUtils';
 import {
   applyCanonicalBookingDetailAliases,
   applyCanonicalTokenAmountFields,
@@ -2762,8 +2769,10 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
               <button
                 type="button"
                 onClick={() => {
-                  const leadId = selectedRecord.leadId.replace('#', '');
-                  window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(leadId)}`);
+                  const targetLeadId = resolveFollowupNavigationTarget(selectedRecord, leads || []);
+                  setSelectedRecord(null);
+                  if (!targetLeadId) return;
+                  window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadId)}`);
                   window.dispatchEvent(new Event('popstate'));
                 }}
                 className="px-3.5 py-2 text-indigo-600 hover:text-indigo-800 font-bold text-xs hover:underline cursor-pointer"
@@ -2979,8 +2988,8 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
     rawLeads.forEach((rawL: any) => {
       const l = { ...rawL };
 
-      // Exclude booked, booking, unqualified, and lost leads completely from followups
-      if (isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l)) {
+      // Exclude deleted, booked, booking, unqualified, lost, and non-followup leads completely
+      if (isLeadDeleted(l) || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l) || !isLeadEligibleForFollowupList(l)) {
         const cleanRawId = String(l.id || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
         if (cleanRawId) excludedLeadIds.add(cleanRawId);
         if (l.displayId) {
@@ -3046,6 +3055,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         realFollowups.push({
           rawLeadId: l.id,
           leadId: displayId,
+          displayId,
           leadName: l.name,
           name: l.name,
           phone: l.phone,
@@ -3056,6 +3066,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
           assignedTo: staffName,
           assignedStaff: staffName,
           assignedStaffId: staffId,
+          branch: l.branch || l.city || '',
           user: fStaff,
           status: fupStatus,
           date: fup.nextFollowUpDate || fup.date || 'Today',
@@ -3078,7 +3089,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         if (pDigits) processedPhones.add(pDigits);
       } 
       // 1B. Leads with explicit nextFollowUpDate, lastFollowUp, or status indicating active followup
-      else if (l.nextFollowUpDate || l.lastFollowUp || l.status === 'Missed Followup' || l.status === 'Followup Scheduled' || l.status === 'Follow-up' || l.status === 'Follow up' || l.status === 'Followup' || (l.stage as string) === 'Follow-up' || (l.stage as string) === 'Follow up' || l.status === 'Call Scheduled' || l.status === 'In Progress' || l.status === 'Opportunity' || l.status === 'Prospect') {
+      else if (l.nextFollowUpDate || l.lastFollowUp || l.status === 'Missed Followup' || l.status === 'Followup Scheduled' || l.status === 'Follow-up' || l.status === 'Follow up' || l.status === 'Followup' || (l.stage as string) === 'Follow-up' || (l.stage as string) === 'Follow up' || l.status === 'Call Scheduled') {
         const rawDateStr = parseRawDate(l.rawDate || l.nextFollowUpDate || (l.lastFollowUp as any)?.nextFollowUpDate || (l.lastFollowUp as any)?.date || l.createdDate);
         const itemDate = new Date(rawDateStr);
         const fupDate = l.nextFollowUpDate || (l.lastFollowUp as any)?.nextFollowUpDate || (l.lastFollowUp as any)?.date || 'Today';
@@ -3112,6 +3123,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         realFollowups.push({
           rawLeadId: l.id,
           leadId: displayId,
+          displayId,
           leadName: l.name,
           name: l.name,
           phone: l.phone,
@@ -3122,6 +3134,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
           assignedTo: staffName,
           assignedStaff: staffName,
           assignedStaffId: staffId,
+          branch: l.branch || l.city || '',
           user: staffName,
           status: fupStatus,
           date: fupDate,
@@ -3160,7 +3173,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
       combined = combined.map(f => {
         const cleanId = (f.leadId || '').replace('#', '').replace(/\s+/g, '').trim();
         const origId = f.leadId || '';
-        const rawLeadId = (f.id || '').replace('#', '').replace(/\s+/g, '').trim();
+        const rawLeadId = (f.rawLeadId || f.id || '').replace('#', '').replace(/\s+/g, '').trim();
         const phoneKey = f.phone ? f.phone.replace(/\D/g, '') : '';
         const override = overridesMap[cleanId] || overridesMap[origId] || (rawLeadId && overridesMap[rawLeadId]) || 
                          (phoneKey && overridesMap[phoneKey]) || (f.leadName && overridesMap[f.leadName]);
@@ -3169,18 +3182,25 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
           mappedIds.add(origId);
           if (rawLeadId) mappedIds.add(rawLeadId);
           if (phoneKey) mappedIds.add(phoneKey);
-          return { ...f, ...override };
+          return {
+            ...f,
+            ...override,
+            rawLeadId: f.rawLeadId || override.rawLeadId,
+            displayId: f.displayId || override.displayId || f.leadId,
+            branch: f.branch || override.branch || '',
+          };
         }
         mappedIds.add(cleanId);
         mappedIds.add(origId);
+        if (rawLeadId) mappedIds.add(rawLeadId);
         return f;
       });
 
-      // Append any follow-up records in overridesMap that weren't already in combined (skip terminal leads)
+      // Append any follow-up records in overridesMap that weren't already in combined (skip terminal/unmapped leads)
       Object.keys(overridesMap).forEach(key => {
         const rec = overridesMap[key];
         const cleanKey = key.replace('#', '').replace(/\s+/g, '').trim();
-        const recCleanId = String(rec?.leadId || cleanKey || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+        const recCleanId = String(rec?.rawLeadId || rec?.leadId || cleanKey || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
         const recPhone = String(rec?.phone || '').replace(/\D/g, '').slice(-10);
         if (excludedLeadIds.has(recCleanId) || (recPhone && excludedPhones.has(recPhone))) {
           return;
@@ -3188,7 +3208,15 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         if (isLeadBookedOrTerminalForFollowUp({ status: rec?.status || rec?.followupStatus, stage: rec?.stage })) {
           return;
         }
-        if (rec && rec.leadId && !mappedIds.has(key) && !mappedIds.has(cleanKey)) {
+        if (customLeads && customLeads.length > 0) {
+          const backedLead = resolveLeadByIdentifier(customLeads, rec?.rawLeadId || rec?.leadId || cleanKey, rec?.phone);
+          if (!backedLead || !isLeadEligibleForFollowupList(backedLead)) {
+            return;
+          }
+          rec.rawLeadId = backedLead.id;
+          rec.branch = rec.branch || backedLead.branch || backedLead.city || '';
+        }
+        if (rec && (rec.rawLeadId || rec.leadId) && !mappedIds.has(key) && !mappedIds.has(cleanKey)) {
           combined.unshift(rec);
           mappedIds.add(key);
           mappedIds.add(cleanKey);
@@ -3212,13 +3240,13 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
     const rawPhoneDigits = (item.phone || '').replace(/\D/g, '');
     const phoneKey = rawPhoneDigits.length >= 10 ? rawPhoneDigits.slice(-10) : '';
     const cleanLeadId = (item.leadId || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
-    const rawId = (item.id || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+    const rawId = (item.rawLeadId || item.id || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
     const nameKey = (item.leadName || item.name || '').trim().toLowerCase();
 
-    // Primary unique customer key is 10-digit phone number, otherwise leadId, otherwise name
+    // Primary unique customer key is 10-digit phone number, otherwise rawLeadId / leadId, otherwise name
     const customerKey = phoneKey 
       ? `phone_${phoneKey}` 
-      : (cleanLeadId && cleanLeadId !== '0001' ? `id_${cleanLeadId}` : (rawId && rawId !== '0001' ? `id_${rawId}` : `name_${nameKey}`));
+      : (rawId ? `id_${rawId}` : (cleanLeadId && cleanLeadId !== '0001' ? `id_${cleanLeadId}` : `name_${nameKey}`));
 
     if (!followupsByCustomer.has(customerKey)) {
       followupsByCustomer.set(customerKey, item);
@@ -3226,7 +3254,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
       const existing = followupsByCustomer.get(customerKey);
 
       // Determine if current item has better/more specific data than existing:
-      // 1. If existing has fallback '# 0001' but item has a real lead ID (e.g. fb_179...), prefer real lead ID!
+      // 1. If existing has fallback '# 0001' but item has a real lead ID, prefer real lead ID
       const existingHasDummyId = (existing.leadId || '').includes('0001');
       const itemHasRealId = (item.leadId || '').length > 5 && !(item.leadId || '').includes('0001');
 
@@ -3251,11 +3279,19 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         followupsByCustomer.set(customerKey, {
           ...existing,
           ...item,
+          rawLeadId: item.rawLeadId || existing.rawLeadId,
+          displayId: item.displayId || existing.displayId,
+          branch: item.branch || existing.branch,
           leadId: itemHasRealId ? item.leadId : (existingHasDummyId ? item.leadId : existing.leadId),
           notes: item.notes || existing.notes
         });
-      } else if (existingHasDummyId && itemHasRealId) {
-        existing.leadId = item.leadId;
+      } else {
+        if (existingHasDummyId && itemHasRealId) {
+          existing.leadId = item.leadId;
+        }
+        if (!existing.rawLeadId && item.rawLeadId) {
+          existing.rawLeadId = item.rawLeadId;
+        }
       }
     }
   }
@@ -3263,7 +3299,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
   return Array.from(followupsByCustomer.values());
 }
 
-export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void }) {
+export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void; onOpenLead?: (leadId: string) => void }) {
   const liveStaff = useLiveStaff();
   const [searchTerm, setSearchTerm] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState(() => {
@@ -3688,71 +3724,26 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
   // Combined raw followups list with overrides
   const rawFollowupsList = React.useMemo(() => getCombinedFollowups(followupOverrides, leads), [followupOverrides, leads]);
 
-  // Scoped Followups dataset for active staff and branch team
+  // Scoped Followups dataset: strict eligibility & role-based access (Super Admin/Director all, Branch Head own branch, Staff own assigned)
   const allFollowupsList = React.useMemo(() => {
-    if (isUserOwner) return rawFollowupsList;
+    return filterFollowupsForUserScope(
+      rawFollowupsList,
+      currentUser,
+      leads || [],
+      branchTeamStaff
+    );
+  }, [rawFollowupsList, currentUser, leads, branchTeamStaff]);
 
-    const isBranchHead = isActualBranchHead(currentUser);
-
-    // Strict RBAC: Non-branch-head staff strictly only see their own assigned follow-ups
-    if (!isUserOwner && !isBranchHead && currentUser) {
-      const uId = currentUser.id;
-      const uName = (currentUser.name || '').toLowerCase();
-      return rawFollowupsList.filter(f => {
-        const assignedId = f.assignedStaffId || f.staffId;
-        if (assignedId === uId) return true;
-        const owner = (f.activityOwner || '').toLowerCase();
-        const cond = (f.conductedBy || '').toLowerCase();
-        const init = (f.initiatedBy || '').toLowerCase();
-        const emp = (f.employee || '').toLowerCase();
-        const userStr = (f.user || '').toLowerCase();
-        const assigned = (f.assignedTo || f.assignedStaff || '').toLowerCase();
-        if (owner.includes(uName) || cond.includes(uName) || init.includes(uName) || emp.includes(uName) || userStr.includes(uName) || assigned.includes(uName)) return true;
-
-        if (leads && leads.length > 0) {
-          const l = leads.find((lead: any) => lead.id === f.leadId || lead.displayId === f.leadId);
-          if (l && isLeadAssignedToUser(l, currentUser)) return true;
-        }
-        return false;
-      });
+  const handleOpenFollowupLead = React.useCallback((record: any) => {
+    const targetLeadId = resolveFollowupNavigationTarget(record, leads || []);
+    if (!targetLeadId) return;
+    if (onOpenLead) {
+      onOpenLead(targetLeadId);
+      return;
     }
-
-    const teamNames = new Set(branchTeamStaff.map(s => s.name.toLowerCase()));
-    const teamFirstNames = new Set(branchTeamStaff.map(s => (s.name.split(' ')[0] || '').toLowerCase()));
-    const teamIds = new Set(branchTeamStaff.map(s => s.id));
-    const branchProjects = new Set(allProjects.map(p => p.toLowerCase()));
-    const bTag = empLocation.toLowerCase();
-
-    return rawFollowupsList.filter(f => {
-      const assignedId = f.assignedStaffId || f.staffId;
-      if (assignedId && teamIds.has(assignedId)) return true;
-
-      const init = (f.initiatedBy || '').trim().toLowerCase();
-      const owner = (f.activityOwner || '').trim().toLowerCase();
-      const cond = (f.conductedBy || '').trim().toLowerCase();
-      const emp = (f.employee || '').trim().toLowerCase();
-      const userStr = (f.user || '').trim().toLowerCase();
-      const assigned = (f.assignedTo || f.assignedStaff || '').trim().toLowerCase();
-      const proj = (f.project || f.projectName || '').trim().toLowerCase();
-      const branchField = (f.branch || f.location || '').trim().toLowerCase();
-
-      // Check if project belongs to this branch
-      if (proj && branchProjects.has(proj)) return true;
-      if (branchField && (branchField === bTag || branchField.includes(bTag))) return true;
-
-      const staffFields = [init, owner, cond, emp, userStr, assigned].filter(Boolean);
-      for (const field of staffFields) {
-        if (teamNames.has(field)) return true;
-        const first = field.split(' ')[0] || '';
-        if (first.length > 2 && teamFirstNames.has(first)) return true;
-        for (const tName of teamNames) {
-          if (field.includes(tName) || tName.includes(field)) return true;
-        }
-      }
-
-      return false;
-    });
-  }, [rawFollowupsList, currentUser, isUserOwner, branchTeamStaff, allProjects, empLocation]);
+    window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadId)}`);
+    window.dispatchEvent(new Event('popstate'));
+  }, [leads, onOpenLead]);
 
   // Unique Campaigns for filter
   const allCampaigns = React.useMemo(() => {
@@ -3915,6 +3906,18 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
   };
 
   const hasActiveFilters = searchTerm !== '' || statusFilter !== 'All' || followupTypeFilter !== 'All' || branchFilter !== 'All' || employeeFilter !== 'All' || projectFilter !== 'All' || campaignFilter !== 'All' || sourceFilter !== 'All' || dateRangeFilter !== 'All Time' || fromDate !== '' || toDate !== '' || showUpcomingOnly;
+
+  if (currentUser && !canAccessModule(currentUser, 'Leads')) {
+    return (
+      <div className="p-10 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans">
+        <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-xl mx-auto">🔒</div>
+        <h3 className="text-base font-black text-slate-900">Follow-up Access Restricted</h3>
+        <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
+          Your role ({currentUser.role}) does not have permission to view or open follow-up lead records.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200 font-sans">
@@ -4181,18 +4184,22 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                   </td>
                 </tr>
               ) : (
-                paginatedFollowups.map((row) => {
+                paginatedFollowups.map((row, idx) => {
                   const isMissed = isOverdueFollowup(row);
                   const typeStr = row.type || 'Phone Call';
+                  const rowKey = row.rawLeadId ? `${row.rawLeadId}_${idx}` : `${row.leadId || 'fup'}_${idx}`;
 
                   return (
-                    <tr key={row.leadId} className={`hover:bg-slate-50/80 transition-colors group ${isMissed ? 'bg-rose-50/20' : ''}`}>
+                    <tr
+                      key={rowKey}
+                      onClick={() => handleOpenFollowupLead(row)}
+                      className={`hover:bg-slate-50/80 transition-colors group cursor-pointer ${isMissed ? 'bg-rose-50/20' : ''}`}
+                    >
                       <td
                         className="p-3.5 font-mono font-bold text-indigo-600 hover:underline cursor-pointer"
-                        onClick={() => {
-                          const cleanId = row.leadId.replace('#', '');
-                          window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(cleanId)}`);
-                          window.dispatchEvent(new Event('popstate'));
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenFollowupLead(row);
                         }}
                         title={`Click to open Lead ${row.leadId} details | ${getLeadAdminTooltip(row)}`}
                       >
@@ -4200,10 +4207,9 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                       </td>
                       <td
                         className="p-3.5 cursor-pointer min-w-[190px] whitespace-nowrap"
-                        onClick={() => {
-                          const cleanId = row.leadId.replace('#', '');
-                          window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(cleanId)}`);
-                          window.dispatchEvent(new Event('popstate'));
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenFollowupLead(row);
                         }}
                         title={`Click to open ${row.leadName} lead details`}
                       >
@@ -4329,7 +4335,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                         </span>
                       </td>
                       <td className="p-3.5 text-slate-700 font-semibold">{row.initiatedBy}</td>
-                      <td className="p-3.5">
+                      <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
                         <div className="relative inline-block">
                           <select
                             value={row.status}
@@ -4375,7 +4381,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
                       </td>
                       <td className="p-3.5 text-slate-700 font-bold">{row.dueOn}</td>
                       <td className="p-3.5 font-bold text-slate-800">{row.conductedBy || '-'}</td>
-                      <td className="p-3.5 text-right">
+                      <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
                           {(row.status === 'Pending' || row.status === 'Overdue' || row.status === 'Missed' || row.status === 'Did Not Respond') && (
                             <>
@@ -4721,8 +4727,10 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
               <button
                 type="button"
                 onClick={() => {
-                  const leadId = selectedRecord.leadId.replace('#', '');
-                  window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(leadId)}`);
+                  const targetLeadId = resolveFollowupNavigationTarget(selectedRecord, leads || []);
+                  setSelectedRecord(null);
+                  if (!targetLeadId) return;
+                  window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(targetLeadId)}`);
                   window.dispatchEvent(new Event('popstate'));
                 }}
                 className="px-3.5 py-2 text-indigo-600 hover:text-indigo-800 font-bold text-xs hover:underline cursor-pointer"
