@@ -2,7 +2,13 @@ import type { Lead } from '../types';
 import { isLeadDeleted, recordDeletedLeadTombstone } from '../utils/deletedRecords';
 
 export type LeadSyncStatus = 'connecting' | 'synced' | 'pending' | 'offline' | 'error';
-export interface CloudLeadState { leads: Lead[]; status: LeadSyncStatus; error?: string; lastServerSync?: number; }
+export interface CloudLeadState {
+  leads: Lead[];
+  status: LeadSyncStatus;
+  error?: string;
+  lastServerSync?: number;
+  isAuthoritative?: boolean;
+}
 export interface LeadDocumentChange { type: 'added' | 'modified' | 'removed'; id: string; lead?: Lead; }
 
 function parseTimestampMs(raw: unknown): number {
@@ -112,6 +118,17 @@ function loadInitialCachedLeads(): Lead[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
+        const metaRaw = localStorage.getItem('boss_crm_leads_meta_v1');
+        if (metaRaw) {
+          try {
+            const meta = JSON.parse(metaRaw);
+            // If localStorage only holds a truncated 100-300 lead boot slice while full cache has more leads,
+            // wait for IndexedDB / cloud sync instead of flashing partial dashboard counts on page refresh.
+            if (meta && typeof meta.count === 'number' && meta.count > parsed.length) {
+              return [];
+            }
+          } catch {}
+        }
         return (parsed as Lead[]).filter(lead => lead && !(lead as any)._mergedIntoLeadId && !isLeadDeleted(lead));
       }
     }
@@ -119,12 +136,13 @@ function loadInitialCachedLeads(): Lead[] {
   return [];
 }
 
-let state: CloudLeadState = { leads: loadInitialCachedLeads(), status: 'connecting' };
+let state: CloudLeadState = { leads: loadInitialCachedLeads(), status: 'connecting', isAuthoritative: false };
 export function getCloudLeadState(): CloudLeadState { return state; }
 export function getCloudLeads(): Lead[] { return state.leads; }
 export function publishCloudLeadState(next: CloudLeadState) {
   state = {
     ...next,
+    isAuthoritative: next.isAuthoritative ?? state.isAuthoritative ?? false,
     leads: (next.leads || []).filter(lead => lead && !(lead as any)._mergedIntoLeadId && !isLeadDeleted(lead)),
   };
   if (next.status === 'synced' && typeof window !== 'undefined') {

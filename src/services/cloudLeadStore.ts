@@ -173,6 +173,7 @@ let unsubDeletedLeadsFirestore: (() => void) | null = null;
 let cleanupNetwork: (() => void) | undefined;
 let isStoreStarted = false;
 let hasAuthoritativeSupabaseSync = false;
+let lastLoadSawAuthoritativeRemote = false;
 let activeSyncPromise: Promise<Lead[]> | null = null;
 const backgroundPurgedLeadIds = new Set<string>();
 
@@ -235,6 +236,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 async function loadAllLeads(): Promise<Lead[]> {
   const startTime = Date.now();
   const allLeads: Lead[] = [];
+  lastLoadSawAuthoritativeRemote = false;
 
   // 1. Try Supabase paginated fetch dynamically across all pages (deterministic ordering prevents shifting counts)
   if (!isSupabaseQuotaBlocked()) {
@@ -288,6 +290,7 @@ async function loadAllLeads(): Promise<Lead[]> {
           dedupedById.set(l.id, pickNewerLeadRecord(dedupedById.get(l.id), l));
         }
         hasAuthoritativeSupabaseSync = true;
+        lastLoadSawAuthoritativeRemote = true;
         return Array.from(dedupedById.values());
       }
     } catch (supaErr: any) {
@@ -295,9 +298,9 @@ async function loadAllLeads(): Promise<Lead[]> {
     }
   }
 
-  // 2. Fallback to Firebase Firestore (bounded timeout so slow/offline networks never hang UI for 10s+)
+  // 2. Fallback to Firebase Firestore (bounded timeout so slow/offline networks never hang UI)
   try {
-    const fSnap = await withTimeout(getDocs(collection(db, 'leads')), 3500);
+    const fSnap = await withTimeout(getDocs(collection(db, 'leads')), 6500);
     if (!fSnap.empty) {
       fSnap.forEach(d => {
         const item = d.data() as Lead;
@@ -311,6 +314,9 @@ async function loadAllLeads(): Promise<Lead[]> {
           allLeads.push(lead);
         }
       });
+      if (allLeads.length > 0) {
+        lastLoadSawAuthoritativeRemote = true;
+      }
       return allLeads;
     }
   } catch (fErr) {
@@ -325,9 +331,12 @@ async function loadAllLeads(): Promise<Lead[]> {
         const json = await res.json().catch(() => null);
         const list = Array.isArray(json) ? json : (Array.isArray(json?.leads) ? json.leads : []);
         if (list.length > 0) {
-          return list
+          const mappedLocal = list
             .map((item: any) => rowToLead({ ...item, data: item.data || item }))
             .filter((l: Lead) => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
+          if (mappedLocal.length > 0) {
+            return mappedLocal;
+          }
         }
       }
     } catch {}
@@ -371,7 +380,12 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
           );
           if (filteredIdb.length >= baseLeads.length || isIdbCacheComplete) {
             baseLeads = filteredIdb;
-            emit({ leads: baseLeads, status: isSupabaseQuotaBlocked() ? 'synced' : 'connecting', lastServerSync: lastSync });
+            emit({
+              leads: baseLeads,
+              status: isSupabaseQuotaBlocked() ? 'synced' : 'connecting',
+              lastServerSync: lastSync,
+              isAuthoritative: false,
+            });
           }
         }
       } catch (_) {}
@@ -394,9 +408,9 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
           const payloadBytes = JSON.stringify(data).length;
           if (data.length === 0) {
             const nowTs = Date.now();
-            const cleanBase = baseLeads.filter(l => !isLeadDeleted(l));
+            const cleanBase = baseLeads.filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
             hasAuthoritativeSupabaseSync = true;
-            emit({ leads: cleanBase, status: 'synced', lastServerSync: nowTs });
+            emit({ leads: cleanBase, status: 'synced', lastServerSync: nowTs, isAuthoritative: true });
             if (hadTombstonedLocalCache || cleanBase.length !== baseLeads.length) {
               await saveLeadsToIdb(cleanBase);
               flushLeadsSaveNow(cleanBase);
@@ -416,14 +430,20 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
           }
 
           if (data.length < 1000) {
-            const modifiedLeads = data.map(rowToLead).filter(l => !isLeadDeleted(l));
-            const updatedList = applyCloudLeadChanges(
-              baseLeads,
-              modifiedLeads.map(l => ({ type: 'modified', id: l.id, lead: l }))
-            ).filter(l => !isLeadDeleted(l));
+            const deltaChanges = data
+              .map(rowToLead)
+              .filter(l => Boolean(l?.id))
+              .map(l =>
+                isLeadDeleted(l) || isExcludedPreCutoffLead(l)
+                  ? { type: 'removed' as const, id: l.id }
+                  : { type: 'modified' as const, id: l.id, lead: l }
+              );
+            const updatedList = applyCloudLeadChanges(baseLeads, deltaChanges).filter(
+              l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l)
+            );
             const nowTs = Date.now();
             hasAuthoritativeSupabaseSync = true;
-            emit({ leads: updatedList, status: 'synced', lastServerSync: nowTs });
+            emit({ leads: updatedList, status: 'synced', lastServerSync: nowTs, isAuthoritative: true });
             await saveLeadsToIdb(updatedList);
             flushLeadsSaveNow(updatedList);
             setLastServerSync(nowTs);
@@ -446,9 +466,12 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
     }
 
     // 3. Full deterministic load: await IndexedDB write before marking lastServerSync so next reload never delta-syncs partial state
-    const allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l));
+    let allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
+    if (allLeads.length === 0 && !lastLoadSawAuthoritativeRemote && baseLeads.length > 0) {
+      allLeads = baseLeads.filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
+    }
     const nowTs = Date.now();
-    emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs });
+    emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs, isAuthoritative: true });
     await saveLeadsToIdb(allLeads);
     flushLeadsSaveNow(allLeads);
     setLastServerSync(nowTs);
@@ -472,8 +495,20 @@ function start() {
   isStoreStarted = true;
 
   const existing = getCloudLeadState();
-  // Show connecting only when there are no cached leads at all; otherwise hydrate immediately
-  emit({ ...existing, status: existing.leads.length > 0 ? 'synced' : 'connecting' });
+  const meta = getLeadsCacheMeta();
+  const isTruncatedBootSlice = Boolean(
+    meta &&
+    typeof meta.count === 'number' &&
+    meta.count > existing.leads.length
+  );
+  // Never emit a truncated boot cache as 'synced' or overwrite complete IndexedDB with it.
+  emit({
+    leads: isTruncatedBootSlice ? [] : existing.leads,
+    status: 'connecting',
+    isAuthoritative: false,
+    error: existing.error,
+    lastServerSync: existing.lastServerSync,
+  });
 
   // Initial smart delta or full fetch
   syncLeads(false).catch(error => {
@@ -504,6 +539,9 @@ function start() {
         return;
       }
       const docChanges = snapshot.docChanges();
+      if (!isSupabaseQuotaBlocked() && hasAuthoritativeSupabaseSync && docChanges.length > 25) {
+        return;
+      }
       if (docChanges.length > 0) {
         const changes: { type: 'added' | 'modified' | 'removed'; id: string; lead?: Lead }[] = [];
         for (const change of docChanges) {
@@ -528,7 +566,7 @@ function start() {
         if (changes.length > 0) {
           const previous = getCloudLeadState();
           const next = applyCloudLeadChanges(previous.leads, changes);
-          emit({ leads: next, status: 'synced', lastServerSync: Date.now() });
+          emit({ leads: next, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
           persistLeadsToLocalCache(next);
         }
       }
@@ -563,31 +601,32 @@ function start() {
           const previous = getCloudLeadState();
           if (payload.eventType === 'INSERT') {
             const lead = rowToLead(payload.new);
+            if (isExcludedPreCutoffLead(lead)) return;
             if (isLeadDeleted(lead)) {
               scrubZombieCloudLead(lead);
               return;
             }
             const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'added', id: lead.id, lead }]);
-            emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
+            emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
             persistLeadsToLocalCache(nextLeads);
           } else if (payload.eventType === 'UPDATE') {
             const lead = rowToLead(payload.new);
-            if (isLeadDeleted(lead)) {
-              scrubZombieCloudLead(lead);
+            if (isLeadDeleted(lead) || isExcludedPreCutoffLead(lead)) {
+              if (isLeadDeleted(lead)) scrubZombieCloudLead(lead);
               const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'removed', id: lead.id }]);
-              emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
+              emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
               persistLeadsToLocalCache(nextLeads);
               return;
             }
             const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'modified', id: lead.id, lead }]);
-            emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
+            emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
             persistLeadsToLocalCache(nextLeads);
           } else if (payload.eventType === 'DELETE') {
             const id = (payload.old as any)?.id;
             if (id) {
               recordDeletedLeadTombstone(id);
               const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'removed', id }]);
-              emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now() });
+              emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
               flushLeadsSaveNow(nextLeads);
             }
           }
@@ -607,7 +646,7 @@ function start() {
       if (cur.leads.length === 0) emit({ ...cur, status: 'connecting' });
       // Reconnection triggers lightweight Delta Sync only
       syncLeads(false).then(leads => {
-        emit({ leads, status: 'synced', lastServerSync: Date.now() });
+        emit({ leads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
       }).catch(() => {});
     };
     window.addEventListener('offline', offline);

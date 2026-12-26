@@ -251,11 +251,14 @@ export function flushPendingLeadsSave(): void {
       } catch (e2) {}
     }
 
-    // 3. Persist metadata counter to localStorage
-    localStorage.setItem(META_KEY, JSON.stringify({
-      count: leads.length,
-      timestamp: Date.now()
-    }));
+    // 3. Do NOT erase `idbComplete: true` synchronously here; saveLeadsToIdb updates META_KEY once IDB completes.
+    const prevMeta = getLeadsCacheMeta();
+    if (!prevMeta?.idbComplete) {
+      localStorage.setItem(META_KEY, JSON.stringify({
+        count: leads.length,
+        timestamp: Date.now()
+      }));
+    }
   } catch (err) {
     pruneLegacyStorageKeys();
   }
@@ -283,6 +286,7 @@ export function debounceSaveLeads(leads: Lead[], delayMs: number = 1500): void {
 
 /**
  * Synchronously load cached leads from localStorage on app boot.
+ * Returns null if localStorage holds only a truncated subset compared to complete IndexedDB cache.
  */
 export function getInitialStoredLeads(): Lead[] | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
@@ -291,6 +295,10 @@ export function getInitialStoredLeads(): Lead[] | null {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
+        const meta = getLeadsCacheMeta();
+        if (meta && typeof meta.count === 'number' && meta.count > parsed.length) {
+          return null;
+        }
         return (parsed as Lead[]).filter(l => l && !isLeadDeleted(l));
       }
     }

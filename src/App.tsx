@@ -960,12 +960,12 @@ export default function App() {
 
     stopSettings = subscribeCloudPipelineStages();
     unsubscribe = subscribeToCloudLeads(state => {
-      // Do not overwrite leads with empty array during initial connection
+      // Do not overwrite leads with empty array during initial connection or save a non-authoritative boot slice to IDB
       if (state.leads.length > 0 || state.status === 'synced') {
         setLeads(state.leads.length > 0 ? ensureLeadDisplayIds(state.leads) : state.leads);
       }
       setLeadSyncStatus(state.status);
-      if (state.status === 'synced') {
+      if (state.status === 'synced' && state.isAuthoritative !== false) {
         setHasCloudSnapshot(true);
         if (state.leads.length > 0) {
           debounceSaveLeads(state.leads);
@@ -1972,6 +1972,8 @@ export default function App() {
                       currentUser={currentUser}
                       leads={leads}
                       allStaff={staff}
+                      leadSyncStatus={leadSyncStatus}
+                      hasCloudSnapshot={hasCloudSnapshot}
                       onViewChange={changeView}
                       onUpdateLead={handleUpdateLead}
                       onUpdateStaff={handleUpdateStaff}

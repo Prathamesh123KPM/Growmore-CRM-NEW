@@ -133,4 +133,22 @@ test('cloudLeadStore guards against truncated Delta Sync, Firestore initial over
   const catchMatch = supabaseSrc.match(/\} catch \(err\) \{[\s\S]*?\}/);
   assert.ok(catchMatch);
   assert.doesNotMatch(catchMatch[0], /markSupabaseQuotaBlocked\(\)/);
+
+  // Truncated localStorage boot slice must never emit status: 'synced' or erase idbComplete metadata
+  assert.doesNotMatch(storeSrc, /emit\(\{\s*\.\.\.existing,\s*status:\s*existing\.leads\.length > 0 \? 'synced' : 'connecting'\s*\}\)/);
+  assert.match(storeSrc, /isTruncatedBootSlice/);
+  assert.match(storeSrc, /isAuthoritative:\s*false/);
+  const deltaLines = storeSrc.slice(storeSrc.indexOf('Fast Delta Sync ONLY'));
+  assert.match(deltaLines, /isExcludedPreCutoffLead\(l\)/);
+
+  const storageSrc = fs.readFileSync(path.join(rootDir, 'src/utils/crmStorage.ts'), 'utf8');
+  assert.match(storageSrc, /if \(!prevMeta\?\.idbComplete\)/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /state\.status === 'synced' && state\.isAuthoritative !== false/);
+
+  const dashSrc = fs.readFileSync(path.join(rootDir, 'src/pages/dashboard/DashboardPages.tsx'), 'utf8');
+  const dashCodeOnly = dashSrc.replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(dashCodeOnly, /getCombinedSiteVisits\(\)/);
+  assert.match(dashCodeOnly, /getCombinedSiteVisits\(undefined,\s*effectiveLeads\)/);
 });

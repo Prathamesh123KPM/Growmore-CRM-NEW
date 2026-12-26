@@ -140,6 +140,8 @@ export function DashboardPage({
   currentUser,
   leads = [],
   allStaff,
+  leadSyncStatus,
+  hasCloudSnapshot = true,
   onViewChange,
   onUpdateLead,
   onUpdateStaff
@@ -147,6 +149,8 @@ export function DashboardPage({
   currentUser?: Staff;
   leads?: Lead[];
   allStaff?: Staff[];
+  leadSyncStatus?: string;
+  hasCloudSnapshot?: boolean;
   onViewChange?: (view: string, extraParam?: string) => void;
   onUpdateLead?: (lead: Lead) => void;
   onUpdateStaff?: (staff: Staff) => void;
@@ -710,7 +714,7 @@ export function DashboardPage({
   }, [isAdmin, effectiveBranch, effectiveLeads, userLeads]);
 
   const siteVisitsCards = useMemo(() => {
-    const combinedVisits = getCombinedSiteVisits();
+    const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
 
     // 1. Direct site visits scheduled for TARGET DATE from sourceLeads
     const leadVisits = sourceLeads.filter(l => {
@@ -871,7 +875,7 @@ export function DashboardPage({
 
   // Dynamic Missed Site Visits computed accurately when scheduled date has exceeded
   const missedSiteVisitLeads = useMemo(() => {
-    const combinedVisits = getCombinedSiteVisits();
+    const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
 
     const fromSource = sourceLeads.filter(l => {
       if (!l || !isLeadAllowedInSchedule(l)) return false;
@@ -985,7 +989,7 @@ export function DashboardPage({
 
   // ── UPCOMING SITE VISITS & FOLLOW-UPS (Tomorrow, 18th, and all future scheduled dates) ──
   const upcomingCards = useMemo(() => {
-    const combinedVisits = getCombinedSiteVisits();
+    const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
 
     const list: Array<{
       id: string;
@@ -1180,16 +1184,41 @@ export function DashboardPage({
   }, [scheduleDateFilter]);
   const noFutureActivityCount = sharedMetrics.noFutureActivity.count;
   const activeNewCount = sharedMetrics.newEnquiries.count;
-  const prospectCount = sharedMetrics.statusWise['Prospect'] ?? userLeads.filter(l => l.status === 'Prospect' && !isBookedLead(l)).length;
-  const ringingCount = sharedMetrics.statusWise['Ringing'] ?? userLeads.filter(l => l.status === 'Ringing' && !isBookedLead(l)).length;
-  const whatsappCount = sharedMetrics.statusWise['Whatsapp'] ?? sharedMetrics.statusWise['WhatsApp'] ?? userLeads.filter(l => (l.status === 'Whatsapp' || l.status === 'WhatsApp') && !isBookedLead(l)).length;
-  const opportunityCount = sharedMetrics.statusWise['Opportunity'] ?? userLeads.filter(l => l.status === 'Opportunity' && !isBookedLead(l)).length;
+  const nonBookedUserLeads = useMemo(
+    () => userLeads.filter(l => !isBookedLead(l) && !isBookingCompleted(l)),
+    [userLeads]
+  );
+  const prospectCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'prospect').length,
+    [nonBookedUserLeads]
+  );
+  const ringingCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'ringing').length,
+    [nonBookedUserLeads]
+  );
+  const whatsappCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'whatsapp').length,
+    [nonBookedUserLeads]
+  );
+  const opportunityCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'opportunity').length,
+    [nonBookedUserLeads]
+  );
   const siteVisitDoneCount = sharedMetrics.siteVisits.conductedCount;
-  const revisitCount = sharedMetrics.statusWise['Revisit'] ?? userLeads.filter(l => isRevisitCompleted(l) && !isBookingCompleted(l)).length;
+  const revisitCount = useMemo(
+    () => nonBookedUserLeads.filter(l => isRevisitCompleted(l)).length,
+    [nonBookedUserLeads]
+  );
   const bookedCount = sharedMetrics.convertedLeads.count;
   const pendingBookingCount = sharedMetrics.bookingsWon.pendingApprovalsCount;
-  const unqualifiedCount = sharedMetrics.statusWise['Unqualified'] ?? userLeads.filter(l => l.status === 'Unqualified').length;
-  const lostCount = sharedMetrics.statusWise['Lost'] ?? userLeads.filter(l => l.status === 'Lost').length;
+  const unqualifiedCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'unqualified').length,
+    [nonBookedUserLeads]
+  );
+  const lostCount = useMemo(
+    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'lost').length,
+    [nonBookedUserLeads]
+  );
 
   // Calculate dynamic telemetry metrics from userLeads strictly for activities worked on TODAY by this employee
   const todayPerformanceMetrics = useMemo(() => {
@@ -1473,6 +1502,12 @@ export function DashboardPage({
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
+      {!hasCloudSnapshot && effectiveLeads.length === 0 && leadSyncStatus === 'connecting' && (
+        <div className="bg-sky-50 border border-sky-200 text-sky-900 rounded-2xl px-4 py-2.5 text-xs font-bold flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#00AFD1]" />
+          <span>Synchronizing live CRM database metrics...</span>
+        </div>
+      )}
 
       {/* SLA alert banner removed */}
 
