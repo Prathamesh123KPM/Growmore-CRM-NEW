@@ -357,6 +357,21 @@ async function loadAllLeads(): Promise<Lead[]> {
           }
           dedupedById.set(l.id, pickNewerLeadRecord(dedupedById.get(l.id), l));
         }
+        // Merge any bookings persisted on the same-origin backend API so server/cloud split-brain never hides bookings
+        if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+          try {
+            const bkResp = await withTimeout(fetch('/api/bookings?status=all', { cache: 'no-store' }), 1500);
+            if (bkResp.ok) {
+              const bkJson = await bkResp.json().catch(() => null);
+              const bkList = Array.isArray(bkJson?.bookings) ? bkJson.bookings : [];
+              for (const rawBk of bkList) {
+                const normalized = rowToLead({ ...rawBk, data: rawBk.data || rawBk });
+                if (!normalized?.id || isLeadDeleted(normalized)) continue;
+                dedupedById.set(normalized.id, pickNewerLeadRecord(dedupedById.get(normalized.id), normalized));
+              }
+            }
+          } catch {}
+        }
         hasAuthoritativeSupabaseSync = true;
         lastLoadSawAuthoritativeRemote = true;
         return Array.from(dedupedById.values());
@@ -391,10 +406,10 @@ async function loadAllLeads(): Promise<Lead[]> {
     console.warn('[Firebase Firestore loadAllLeads notice]:', fErr);
   }
 
-  // 3. Fallback to localhost Express endpoint when running locally
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  // 3. Fallback to same-origin Express endpoint (localhost & hosted Node server) when cloud queries fail or are quota-exhausted
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
     try {
-      const res = await withTimeout(fetch('/api/leads?all=true&limit=10000'), 2500);
+      const res = await withTimeout(fetch('/api/leads?all=true&limit=10000', { cache: 'no-store' }), 2500);
       if (res.ok) {
         const json = await res.json().catch(() => null);
         const list = Array.isArray(json) ? json : (Array.isArray(json?.leads) ? json.leads : []);
@@ -403,6 +418,7 @@ async function loadAllLeads(): Promise<Lead[]> {
             .map((item: any) => rowToLead({ ...item, data: item.data || item }))
             .filter((l: Lead) => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
           if (mappedLocal.length > 0) {
+            lastLoadSawAuthoritativeRemote = true;
             return mappedLocal;
           }
         }

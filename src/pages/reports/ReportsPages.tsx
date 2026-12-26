@@ -1,4 +1,10 @@
 import { getCloudLeads } from '../../services/cloudLeadState';
+import { subscribeToCloudLeads } from '../../services/cloudLeadStore';
+import {
+  getStoredAcceptedBookingsLedger,
+  rehydrateAcceptedBookingsIntoLeads,
+  subscribeToAcceptedBookingsLedger,
+} from '../../services/acceptedBookingsService';
 import React, { useState, useRef, useEffect } from 'react';
 import PageHeader from '../../components/pages/PageHeader';
 import {
@@ -542,6 +548,7 @@ export function isLeadBookedWithinDateRange(
 }
 
 export type DateFilterOption =
+  | 'All Time'
   | 'Today'
   | 'Yesterday'
   | 'Last 7 days'
@@ -554,6 +561,7 @@ export type DateFilterOption =
   | 'Custom date range';
 
 export const DATE_FILTER_OPTIONS: DateFilterOption[] = [
+  'All Time',
   'Today',
   'Yesterday',
   'Last 7 days',
@@ -591,6 +599,8 @@ export function getFormattedDateRangeString(
   }
 
   switch (option) {
+    case 'All Time':
+      return 'All Recorded Dates';
     case 'Today':
       return `${formatStr(now, '00:00:00')} - ${formatStr(now, '23:59:59')}`;
     case 'Yesterday': {
@@ -644,6 +654,7 @@ export function isDateMatchingFilterOption(
   customStart?: string,
   customEnd?: string
 ): boolean {
+  if (option === 'All Time') return true;
   if (!dateVal) return false;
 
   const now = new Date();
@@ -8379,7 +8390,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const isBranchRestricted = userBranch !== 'All';
 
   const [activeTab, setActiveTab] = React.useState('Sales');
-  const [dateFilterOption, setDateFilterOption] = React.useState<DateFilterOption>('Today');
+  const [dateFilterOption, setDateFilterOption] = React.useState<DateFilterOption>('All Time');
   const [customStartDate, setCustomStartDate] = React.useState('2026-07-01');
   const [customEndDate, setCustomEndDate] = React.useState('2026-07-25');
   const [customStartTime, setCustomStartTime] = React.useState('00:00:00');
@@ -8425,9 +8436,25 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
     if (selectedProjectFilter !== 'All') count++;
     if (selectedSourceFilter !== 'All') count++;
     if (selectedBookingStatus !== 'All') count++;
-    if (dateFilterOption !== 'Today') count++;
+    if (dateFilterOption !== 'All Time') count++;
     return count;
   }, [selectedBranchFilter, isBranchRestricted, selectedEmployeeFilter, selectedProjectFilter, selectedSourceFilter, selectedBookingStatus, dateFilterOption]);
+
+  const [cloudSyncedLeads, setCloudSyncedLeads] = React.useState<Lead[]>(() => getRealCrmLeads());
+  const [acceptedLedger, setAcceptedLedger] = React.useState(() => getStoredAcceptedBookingsLedger());
+
+  React.useEffect(() => {
+    const unsubCloud = subscribeToCloudLeads(state => {
+      if (Array.isArray(state.leads) && state.leads.length > 0) {
+        setCloudSyncedLeads(state.leads);
+      }
+    });
+    const unsubLedger = subscribeToAcceptedBookingsLedger(setAcceptedLedger);
+    return () => {
+      unsubCloud();
+      unsubLedger();
+    };
+  }, []);
 
   // Status Colors Map
   const BOOKING_STATUS_MAP: Record<string, { color: string; text: string; hex: string }> = {
@@ -8437,9 +8464,10 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   };
 
   const realLeads = React.useMemo(() => {
-    const base = propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads();
-    return scopeBookingRecordsForUser(base, activeUser, getStoredStaffList());
-  }, [propLeads, activeUser]);
+    const base = propLeads && propLeads.length > 0 ? propLeads : (cloudSyncedLeads.length > 0 ? cloudSyncedLeads : getRealCrmLeads());
+    const rehydrated = rehydrateAcceptedBookingsIntoLeads(base, acceptedLedger).leads;
+    return scopeBookingRecordsForUser(rehydrated, activeUser, getStoredStaffList());
+  }, [propLeads, cloudSyncedLeads, acceptedLedger, activeUser]);
 
   const scopedStaffList = React.useMemo(() => {
     return getReportScopedStaffList(activeUser, selectedBranchFilter);
@@ -8886,7 +8914,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           setSelectedProjectFilter('All');
           setSelectedSourceFilter('All');
           setSelectedBookingStatus('All');
-          setDateFilterOption('Today');
+          setDateFilterOption('All Time');
         }}
       />
 
@@ -8919,7 +8947,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               setSelectedProjectFilter('All');
               setSelectedSourceFilter('All');
               setSelectedBookingStatus('All');
-              setDateFilterOption('Today');
+              setDateFilterOption('All Time');
             }}
             className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 transition-colors cursor-pointer"
           >

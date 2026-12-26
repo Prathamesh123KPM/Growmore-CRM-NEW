@@ -3,7 +3,8 @@ import { getLeadBranch, isBookingConfirmed, isAdminStaff, parseAgreementValue } 
 import { isLeadBookingConfirmed } from '../services/crmMetricsService';
 import { getBookingRevenue, parseRupees } from './formatUtils';
 import { resolveOfficialAgreementValue } from './bookingAgreementUtils';
-import { isLeadMatchingReportDateFilter } from './dateUtils';
+import { formatUtcToAsiaKolkata, getAsiaKolkataYMD, getAsiaKolkataYesterdayYMD } from './metaTimestampUtils';
+import { parseDateSafe } from './dateUtils';
 import { isCancelledBookingRecord } from './accountantBookingUtils';
 import { matchesBookingStageFilter } from './bookingStageUtils';
 
@@ -126,6 +127,118 @@ export function matchesBranchSelection(
   return false;
 }
 
+export function resolveBookingSystemDateYMDIST(
+  lead: Partial<Lead> | any,
+  now: Date = new Date()
+): string | null {
+  if (!lead) return null;
+  const rawTs =
+    lead.bookingApprovedAt ||
+    lead.bookingSubmittedAt ||
+    lead.bookingApprovalRequestedAt ||
+    lead.bookedAt ||
+    lead.cancelledAt ||
+    lead.updatedAt ||
+    lead.createdAt ||
+    lead.created_time ||
+    lead.createdDate;
+  if (!rawTs) return null;
+  const str = String(rawTs).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str;
+  }
+  try {
+    const formatted = formatUtcToAsiaKolkata(str);
+    if (formatted?.istDateStr && /^\d{4}-\d{2}-\d{2}$/.test(formatted.istDateStr)) {
+      return formatted.istDateStr;
+    }
+  } catch {}
+  const parsed = parseDateSafe(str);
+  if (parsed && !isNaN(parsed.getTime())) {
+    return getAsiaKolkataYMD(parsed);
+  }
+  const m = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (m) return m[1];
+  return null;
+}
+
+export function isBookingMatchingAnalysisDateFilter(
+  lead: Partial<Lead> | any,
+  option: string = 'All Time',
+  customStart?: string,
+  customEnd?: string,
+  now: Date = new Date()
+): boolean {
+  if (!lead) return false;
+  const cleanOpt = String(option || '').trim();
+  if (!cleanOpt || cleanOpt === 'All Time' || cleanOpt === 'All') {
+    return true;
+  }
+
+  const todayYMD = getAsiaKolkataYMD(now);
+  const bookingYMD = resolveBookingSystemDateYMDIST(lead, now);
+  if (!bookingYMD) return false;
+
+  switch (cleanOpt) {
+    case 'Today':
+      return bookingYMD === todayYMD;
+    case 'Yesterday':
+      return bookingYMD === getAsiaKolkataYesterdayYMD(now);
+    case 'Last 7 days': {
+      const pastYMD = getAsiaKolkataYMD(new Date(now.getTime() - 6 * 86400000));
+      return bookingYMD >= pastYMD && bookingYMD <= todayYMD;
+    }
+    case 'Last 30 days': {
+      const pastYMD = getAsiaKolkataYMD(new Date(now.getTime() - 29 * 86400000));
+      return bookingYMD >= pastYMD && bookingYMD <= todayYMD;
+    }
+    case 'This month': {
+      const [curY, curM] = todayYMD.split('-');
+      return bookingYMD.startsWith(`${curY}-${curM}`);
+    }
+    case 'Last month': {
+      const curY = parseInt(todayYMD.split('-')[0], 10);
+      const curM = parseInt(todayYMD.split('-')[1], 10);
+      const lastY = curM === 1 ? curY - 1 : curY;
+      const lastM = curM === 1 ? 12 : curM - 1;
+      const prefix = `${lastY}-${String(lastM).padStart(2, '0')}`;
+      return bookingYMD.startsWith(prefix);
+    }
+    case 'Quaterly': {
+      const curY = parseInt(todayYMD.split('-')[0], 10);
+      const curM = parseInt(todayYMD.split('-')[1], 10);
+      const qStartMonth = Math.floor((curM - 1) / 3) * 3 + 1;
+      const qEndMonth = qStartMonth + 2;
+      const bkY = parseInt(bookingYMD.split('-')[0], 10);
+      const bkM = parseInt(bookingYMD.split('-')[1], 10);
+      return bkY === curY && bkM >= qStartMonth && bkM <= qEndMonth;
+    }
+    case 'Six months': {
+      const pastYMD = getAsiaKolkataYMD(new Date(now.getTime() - 180 * 86400000));
+      return bookingYMD >= pastYMD && bookingYMD <= todayYMD;
+    }
+    case 'Yearly': {
+      const curY = todayYMD.split('-')[0];
+      return bookingYMD.startsWith(`${curY}-`);
+    }
+    case 'Custom date range': {
+      const start = customStart?.trim();
+      const end = customEnd?.trim();
+      if (start && end) {
+        const minD = start <= end ? start : end;
+        const maxD = start <= end ? end : start;
+        return bookingYMD >= minD && bookingYMD <= maxD;
+      }
+      if (start) return bookingYMD >= start;
+      if (end) return bookingYMD <= end;
+      return true;
+    }
+    default:
+      return true;
+  }
+}
+
 export function filterBookingAnalysisRecords(
   leads: Lead[],
   staffList: Staff[] = [],
@@ -137,7 +250,7 @@ export function filterBookingAnalysisRecords(
     projectFilter = 'All',
     sourceFilter = 'All',
     bookingStatusFilter = 'All',
-    dateFilterOption = 'Today',
+    dateFilterOption = 'All Time',
     customStartDate = '',
     customEndDate = ''
   } = options;
@@ -167,7 +280,7 @@ export function filterBookingAnalysisRecords(
 
     if (!normalizeSourceEquivalence(l.source || (l as any).leadSource, sourceFilter)) continue;
 
-    if (!isLeadMatchingReportDateFilter(l, dateFilterOption, customStartDate, customEndDate)) continue;
+    if (!isBookingMatchingAnalysisDateFilter(l, dateFilterOption, customStartDate, customEndDate)) continue;
 
     results.push({
       lead: l,

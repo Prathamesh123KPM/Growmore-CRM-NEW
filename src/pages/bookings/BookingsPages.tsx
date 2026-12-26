@@ -1072,6 +1072,7 @@ export function AdminBookingsPage({
   const liveStaff = useLiveStaff();
   const canManageBookings = canUserEditBookingForm(currentUser, undefined, liveStaff);
   const [filter, setFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'>('Pending');
+  const hasUserSelectedFilterRef = useRef(false);
   const [search, setSearch] = useState('');
 
   // Selected Booking for Full Dossier Review
@@ -1196,6 +1197,12 @@ export function AdminBookingsPage({
   const approvedCount = bookedLeads.filter(isLeadConfirmed).length;
   const rejectedCount = bookedLeads.filter(l => String(l.bookingApprovalStatus || '').toLowerCase() === 'rejected').length;
   const cancelledCount = bookedLeads.filter(isLeadCancelled).length;
+
+  useEffect(() => {
+    if (!hasUserSelectedFilterRef.current && filter === 'Pending' && pendingCount === 0 && bookedLeads.length > 0) {
+      setFilter('All');
+    }
+  }, [filter, pendingCount, bookedLeads.length]);
 
   const filteredLeads = useMemo(() => {
     return (bookedLeads || []).filter(l => {
@@ -1701,7 +1708,10 @@ export function AdminBookingsPage({
           {(['Pending', 'All', 'Approved', 'Cancelled'] as const).map(tab => (
             <button
               key={tab}
-              onClick={() => setFilter(tab as any)}
+              onClick={() => {
+                hasUserSelectedFilterRef.current = true;
+                setFilter(tab as any);
+              }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all shrink-0 ${
                 filter === tab
                   ? 'bg-slate-900 text-white shadow-xs'
@@ -1939,7 +1949,10 @@ export function AdminBookingsPage({
                     {filter === 'Pending' && (
                       <div className="flex items-center justify-center gap-2 pt-2">
                         <button
-                          onClick={() => setFilter('All')}
+                          onClick={() => {
+                            hasUserSelectedFilterRef.current = true;
+                            setFilter('All');
+                          }}
                           className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl cursor-pointer transition-all flex items-center gap-1.5"
                         >
                           <BookOpen className="w-3.5 h-3.5" /> View All Bookings ({bookedLeads.length})
@@ -2420,7 +2433,8 @@ export function getCombinedBookings(customLeads?: Lead[]): BookingItem[] {
       const st = rawStatus.toLowerCase().trim();
       const hasValidBookingName = typeof l.bookingCustomerName === 'string' && l.bookingCustomerName.trim().length > 0;
       const hasValidBookingValue = (typeof l.bookingValue === 'string' || typeof l.bookingValue === 'number') && String(l.bookingValue).trim().length > 0;
-      const isBooked = isBookedLead(l) || st === 'booked' || st === 'deal closed' || st === 'won' || hasValidBookingValue || hasValidBookingName;
+      const hasValidAgreementValue = (typeof l.bookingAgreementValue === 'string' || typeof l.bookingAgreementValue === 'number') && String(l.bookingAgreementValue).trim().length > 0;
+      const isBooked = isBookedLead(l) || st === 'booked' || st === 'deal closed' || st === 'won' || hasValidBookingValue || hasValidAgreementValue || hasValidBookingName;
       const appStatus = typeof l.bookingApprovalStatus === 'string' ? l.bookingApprovalStatus.toLowerCase().trim() : '';
 
       if (isBooked && appStatus !== 'cancelled' && appStatus !== 'rejected' && st !== 'booking cancelled') {
