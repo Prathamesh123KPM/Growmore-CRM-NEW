@@ -123,6 +123,12 @@ import {
   rehydrateAcceptedBookingsIntoLeads,
 } from './src/utils/acceptedBookingsLedger';
 import {
+  CrmTagItem,
+  DEFAULT_CRM_TAGS,
+  renameTagInLeadsCollection,
+  sanitizeCrmTagList,
+} from './src/utils/crmTagsUtils';
+import {
   validateAndNormalizeIndianPhone,
   isValidIndianPhone
 } from './src/utils/phoneValidation';
@@ -744,6 +750,7 @@ const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
 const TASKS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tasks.json');
 const BOOKING_NOTIFICATIONS_FILE = path.join(LEADS_DATA_DIR, 'booking_notifications.json');
 const ACCEPTED_BOOKINGS_FILE = path.join(LEADS_DATA_DIR, 'accepted_bookings.json');
+const TAGS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tags.json');
 
 interface PersistedTasksState {
   tasks: TaskItem[];
@@ -897,6 +904,32 @@ function writeAcceptedBookingsToFile(
     console.error('Error writing accepted_bookings.json:', err);
   }
   return ledger;
+}
+
+function readTagsFromFile(): { tags: CrmTagItem[]; isAuthoritative: boolean } {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(TAGS_DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TAGS_DATA_FILE, 'utf8'));
+      if (Array.isArray(parsed)) {
+        return { tags: sanitizeCrmTagList(parsed), isAuthoritative: true };
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading tags.json:', err);
+  }
+  return { tags: DEFAULT_CRM_TAGS.map(t => ({ ...t })), isAuthoritative: false };
+}
+
+function writeTagsToFile(tags: CrmTagItem[]): CrmTagItem[] {
+  const clean = sanitizeCrmTagList(tags);
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(TAGS_DATA_FILE, JSON.stringify(clean, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing tags.json:', err);
+  }
+  return clean;
 }
 
 function syncAcceptedBookingLedgerForLead(lead: any): Record<string, AcceptedBookingLedgerEntry> {
@@ -2852,6 +2885,48 @@ app.post('/api/booking-notifications/dismiss', (req, res) => {
     return res.json({ success: true, notifications: scoped });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to dismiss booking notifications', message: err.message });
+  }
+});
+
+// ── PERSISTENT CRM TAGS API ──
+app.get('/api/tags', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { tags, isAuthoritative } = readTagsFromFile();
+  return res.json({ tags, isAuthoritative });
+});
+
+app.post('/api/tags', (req, res) => {
+  try {
+    const { tags, renameFrom, renameTo } = req.body || {};
+    if (!Array.isArray(tags)) {
+      return res.status(400).json({ error: 'tags array is required' });
+    }
+    const saved = writeTagsToFile(tags);
+
+    if (typeof renameFrom === 'string' && typeof renameTo === 'string' && renameFrom.trim() && renameTo.trim() && renameFrom.trim() !== renameTo.trim()) {
+      const currentLeads = cachedServerLeads.length > 0 ? cachedServerLeads : readLeadsFromFile();
+      const { updatedLeads, changedLeads } = renameTagInLeadsCollection(currentLeads, renameFrom, renameTo);
+      if (changedLeads.length > 0) {
+        cachedServerLeads = updatedLeads;
+        writeLeadsToFile(updatedLeads);
+        broadcastSSE({
+          type: 'LEADS_BATCH_UPDATED',
+          leads: changedLeads,
+          count: changedLeads.length,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
+    broadcastSSE({
+      type: 'CRM_TAGS_UPDATED',
+      tags: saved,
+      allowEmpty: saved.length === 0,
+      timestamp: new Date().toISOString(),
+    });
+    return res.json({ success: true, tags: saved, isAuthoritative: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save tags', message: err.message });
   }
 });
 

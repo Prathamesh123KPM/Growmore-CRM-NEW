@@ -276,6 +276,10 @@ export function filterSSEEventForRecipient(
     return eventData;
   }
 
+  if (eventData.type === 'CRM_TAGS_UPDATED') {
+    return eventData;
+  }
+
   if (
     eventData.type === 'BOOKING_NOTIFICATION_CREATED' ||
     eventData.type === 'BOOKING_NOTIFICATION_UPDATED' ||

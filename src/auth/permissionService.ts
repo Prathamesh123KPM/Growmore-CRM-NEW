@@ -577,6 +577,29 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
   }
 
   // 6. Booking endpoints (GET /api/bookings, GET /api/bookings/:id, POST/PUT/PATCH /api/bookings)
+  if (cleanPath === '/api/tags' || cleanPath.startsWith('/api/tags/')) {
+    if (!user) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: 'Authentication required to access CRM tags.',
+        module: 'Settings',
+      };
+    }
+    if (m !== 'GET' && m !== 'HEAD') {
+      const role = getNormalizedStaffRole(user);
+      if (!isSuperAdminOrDirector(user) && role !== 'Branch Head' && !canAccessModule(user, 'Settings')) {
+        return {
+          allowed: false,
+          status: 403,
+          reason: `Access Restricted: Role '${role}' cannot modify CRM tags.`,
+          module: 'Settings',
+        };
+      }
+    }
+    return { allowed: true, status: 200, reason: 'Allowed', module: 'Settings' };
+  }
+
   if (cleanPath.startsWith('/api/accepted-bookings')) {
     const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
     if (!user || (!canAccessModule(user, 'Bookings') && !isSuperAdminOrDirector(user) && role !== 'Accountant')) {

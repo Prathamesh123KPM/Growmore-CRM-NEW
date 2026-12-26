@@ -17,6 +17,7 @@ import {
   subscribeToAcceptedBookingsLedger,
   syncLeadToAcceptedBookingsLedger,
 } from './services/acceptedBookingsService';
+import { subscribeToCrmTags } from './services/crmTagsService';
 import type { LeadSyncStatus } from './services/cloudLeadState';
 import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity } from 'lucide-react';
 import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView, resolveChangeViewUrlTarget } from './utils/navigationHistory';
@@ -566,6 +567,11 @@ export default function App() {
     if (!isAuthenticated || !leads || leads.length === 0) return;
     reconcileAndSyncBookingNotificationsFromLeads(leads);
   }, [isAuthenticated, leads]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return subscribeToCrmTags(() => {});
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -2771,7 +2777,7 @@ export default function App() {
                       onDeleteStaff={handleDeleteStaff}
                       onUpdateLeads={(updatedLeads) => {
                         setLeads(updatedLeads);
-                        debounceSaveLeads(updatedLeads);
+                        flushLeadsSaveNow(updatedLeads);
                       }}
                     />
                   ) : (

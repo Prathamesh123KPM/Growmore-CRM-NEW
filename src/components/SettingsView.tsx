@@ -1,5 +1,14 @@
 import { getStoredUnqualifiedReasons } from '../services/unqualifiedReasonsService';
-import { saveCompanyProfileToCloud, subscribeToCompanyProfile } from '../firebaseSync';
+import {
+  CrmTagItem,
+  DEFAULT_CRM_TAGS,
+  getStoredTagsList as getSyncedTagsList,
+  persistCrmTagsToCloudAndServer,
+  renameTagInLeadsCollection,
+  subscribeToCrmTags,
+  validateTagSaveInput,
+} from '../services/crmTagsService';
+import { saveCompanyProfileToCloud, subscribeToCompanyProfile, syncAllLeadsToFirebase } from '../firebaseSync';
 import React, { useState, useEffect } from 'react';
 import {
   Building2, Users, UsersRound, Shield, Lock, Database,
@@ -149,15 +158,7 @@ const PIPELINE_STAGES = DEFAULT_PIPELINE_STAGES;
 
 const LEAD_SOURCES = DEFAULT_LEAD_SOURCES;
 
-const TAG_LIST = [
-  { name: 'hot-lead', color: '#ef4444', count: 124 },
-  { name: 'site-visit', color: '#8b5cf6', count: 89 },
-  { name: 'booked', color: '#22c55e', count: 46 },
-  { name: 'cold-lead', color: '#94a3b8', count: 312 },
-  { name: 'negotiation', color: '#f59e0b', count: 37 },
-  { name: 'referral', color: '#06b6d4', count: 58 },
-  { name: 'overdue', color: '#f97316', count: 21 },
-];
+const TAG_LIST = DEFAULT_CRM_TAGS;
 
 const INTEGRATIONS = DEFAULT_INTEGRATIONS;
 
@@ -2494,24 +2495,18 @@ function LeadSourcesTab() {
   );
 }
 
-export function getStoredTagsList(): Array<{ name: string; color: string; count: number }> {
-  try {
-    const saved = localStorage.getItem('growmore_crm_tags_v1');
-    if (saved) return JSON.parse(saved);
-  } catch {}
-  return [
-    { name: 'hot-lead', color: '#ef4444', count: 124 },
-    { name: 'site-visit', color: '#8b5cf6', count: 89 },
-    { name: 'booked', color: '#22c55e', count: 46 },
-    { name: 'cold-lead', color: '#94a3b8', count: 312 },
-    { name: 'negotiation', color: '#f59e0b', count: 37 },
-    { name: 'referral', color: '#06b6d4', count: 58 },
-    { name: 'overdue', color: '#f97316', count: 21 },
-  ];
+export function getStoredTagsList(): CrmTagItem[] {
+  return getSyncedTagsList();
 }
 
-function TagsTab() {
-  const [tags, setTags] = useState<Array<{ name: string; color: string; count: number }>>(getStoredTagsList);
+function TagsTab({
+  leads = [],
+  onUpdateLeads,
+}: {
+  leads?: Lead[];
+  onUpdateLeads?: (updated: Lead[]) => void;
+}) {
+  const [tags, setTags] = useState<CrmTagItem[]>(getSyncedTagsList);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [tagName, setTagName] = useState('');
@@ -2519,16 +2514,21 @@ function TagsTab() {
   const [tagCount, setTagCount] = useState<number>(0);
   const [toastMsg, setToastMsg] = useState('');
 
+  useEffect(() => {
+    return subscribeToCrmTags(setTags);
+  }, []);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(''), 3000);
   };
 
-  const saveTags = (newList: typeof tags) => {
+  const saveTags = (
+    newList: CrmTagItem[],
+    renameMeta?: { oldName: string; newName: string }
+  ) => {
     setTags(newList);
-    try {
-      localStorage.setItem('growmore_crm_tags_v1', JSON.stringify(newList));
-    } catch {}
+    persistCrmTagsToCloudAndServer(newList, renameMeta).catch(() => {});
   };
 
   const handleOpenAddModal = () => {
@@ -2558,32 +2558,62 @@ function TagsTab() {
   };
 
   const handleColorChange = (idx: number, newColor: string) => {
-    const updated = tags.map((t, i) => i === idx ? { ...t, color: newColor } : t);
+    const nowIso = new Date().toISOString();
+    const updated = tags.map((t, i) =>
+      i === idx ? { ...t, color: newColor, updatedAt: nowIso } : t
+    );
     saveTags(updated);
   };
 
   const handleSaveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = tagName.trim().toLowerCase().replace(/\s+/g, '-');
-    if (!cleanName) {
-      alert('Please enter a tag name.');
+    const validation = validateTagSaveInput(tags, tagName, editingIndex);
+    if (validation.ok === false) {
+      alert(validation.error);
       return;
     }
+    const cleanName = validation.cleanName;
+    const nowIso = new Date().toISOString();
 
     if (editingIndex === null) {
-      if (tags.some(t => t.name.toLowerCase() === cleanName)) {
-        alert(`Tag "${cleanName}" already exists! Please choose a unique tag name.`);
-        return;
-      }
-      const newTag = { name: cleanName, color: tagColor, count: Number(tagCount) || 0 };
+      const newTag: CrmTagItem = {
+        id: `tag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        color: tagColor,
+        count: Number(tagCount) || 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
       const updated = [...tags, newTag];
       saveTags(updated);
       showToast(`Tag "${cleanName}" created successfully!`);
     } else {
+      const previousTag = tags[editingIndex];
+      const oldName = previousTag?.name || '';
       const updated = tags.map((t, i) =>
-        i === editingIndex ? { ...t, name: cleanName, color: tagColor, count: Number(tagCount) || 0 } : t
+        i === editingIndex
+          ? {
+              ...t,
+              name: cleanName,
+              color: tagColor,
+              count: Number(tagCount) || 0,
+              updatedAt: nowIso,
+            }
+          : t
       );
-      saveTags(updated);
+      const renamed = Boolean(oldName && oldName !== cleanName);
+      saveTags(updated, renamed ? { oldName, newName: cleanName } : undefined);
+      if (renamed && leads && leads.length > 0) {
+        const { updatedLeads, changedLeads } = renameTagInLeadsCollection(
+          leads,
+          oldName,
+          cleanName
+        );
+        if (changedLeads.length > 0) {
+          onUpdateLeads?.(updatedLeads);
+          syncAllLeadsToFirebase(changedLeads).catch(() => {});
+        }
+      }
       showToast(`Tag "${cleanName}" updated successfully!`);
     }
     setIsModalOpen(false);
@@ -2618,11 +2648,11 @@ function TagsTab() {
 
       <div className="space-y-2.5">
         {tags.map((tag, idx) => (
-          <div key={tag.name} className="flex items-center justify-between bg-white rounded-xl border border-slate-200 p-3.5 hover:border-slate-300 hover:shadow-sm transition-all">
+          <div key={tag.id || `tag_row_${idx}`} className="flex items-center justify-between bg-white rounded-xl border border-slate-200 p-3.5 hover:border-slate-300 hover:shadow-sm transition-all">
             <div className="flex items-center gap-3">
               <div className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs" style={{ backgroundColor: tag.color }} />
-              <span className="text-sm font-bold text-slate-800 font-mono">{tag.name}</span>
-              <span className="text-[10px] font-extrabold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+              <span className="text-sm font-semibold text-slate-800 tracking-tight">{tag.name}</span>
+              <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
                 {tag.count} leads
               </span>
             </div>
@@ -2668,12 +2698,12 @@ function TagsTab() {
               <input
                 type="text"
                 required
-                placeholder="e.g. hot-lead, vip-client, site-visit..."
+                placeholder="e.g. Hot-Lead, VIP Client, Site Visit..."
                 value={tagName}
                 onChange={(e) => setTagName(e.target.value)}
-                className="w-full text-xs rounded-xl bg-slate-50 border border-slate-200 p-2.5 font-mono text-slate-800 focus:border-[#00AFD1] focus:outline-none"
+                className="w-full text-xs rounded-xl bg-slate-50 border border-slate-200 p-2.5 font-semibold text-slate-800 focus:border-[#00AFD1] focus:outline-none"
               />
-              <p className="text-[11px] text-slate-400 mt-1">Spaces are automatically converted to hyphens (e.g. "hot lead" → "hot-lead")</p>
+              <p className="text-[11px] text-slate-400 mt-1">Spelling and capitalization are preserved exactly as entered (e.g. &quot;Hot-lead&quot; or &quot;Hot Lead&quot;).</p>
             </div>
 
             <div>
@@ -4637,7 +4667,7 @@ export default function SettingsView({
       case 'unqualified-reasons': return <UnqualifiedReasonsTab />;
       case 'lost-reasons': return <LostReasonsTab />;
       case 'lead-sources': return <LeadSourcesTab />;
-      case 'tags': return <TagsTab />;
+      case 'tags': return <TagsTab leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'audit-logs': return <AuditLogsTab />;
       case 'auto-assignment':
         return (
