@@ -11,8 +11,11 @@ import { openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
 import { updateStoredStaff } from '../../data';
-import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget } from '../../services/targetService';
+import { getStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget, resolveCanonicalBranchForTarget } from '../../services/targetService';
 import { DEFAULT_EMPLOYEE_TARGETS, isAccountStaff } from '../../components/EmployeeTargetsPage';
+import { doesLeadBookingMatchStaff } from '../../utils/targetAuditUtils';
+import { isSuperAdminOrDirector, isActualBranchHeadUser } from '../../auth/permissionService';
+import { getActiveCRMStaff } from '../../projectsData';
 import { parseAgreementValue, isSiteVisitCompleted, isBookingConfirmed } from '../../leadRouting';
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
 import { formatINR, formatINRCompact, formatDateOnly } from '../../utils/formatUtils';
@@ -24,6 +27,7 @@ interface EmployeeProfilePageProps {
   staffId?: string;
   allStaff: Staff[];
   leads?: Lead[];
+  currentUser?: Staff;
   onViewChange?: (view: string) => void;
   onUpdateStaff?: (staff: Staff) => void;
 }
@@ -32,19 +36,38 @@ export function EmployeeProfilePage({
   staffId: propStaffId,
   allStaff,
   leads = [],
+  currentUser: propCurrentUser,
   onViewChange,
   onUpdateStaff
 }: EmployeeProfilePageProps) {
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [branchToast, setBranchToast] = useState('');
-  // Read staffId from prop or URL search param
-  const urlParams = new URLSearchParams(window.location.search);
-  const activeStaffId = propStaffId || urlParams.get('staffId') || urlParams.get('id') || allStaff[0]?.id || 'emp_1';
+  const viewer = propCurrentUser || getActiveCRMStaff() || allStaff[0];
+  const isAdminViewer = isSuperAdminOrDirector(viewer);
+  const isBranchHeadViewer = !isAdminViewer && isActualBranchHeadUser(viewer);
+  const viewerBranchLower = resolveCanonicalBranchForTarget(viewer).toLowerCase();
 
-  // Selected Employee object
+  // Role-scoped list of profiles this viewer is authorized to inspect
+  const selectableStaff = useMemo(() => {
+    if (isAdminViewer) return allStaff;
+    if (isBranchHeadViewer && viewerBranchLower && viewerBranchLower !== 'head office' && viewerBranchLower !== 'all') {
+      const scoped = allStaff.filter(
+        s => s.id === viewer?.id || resolveCanonicalBranchForTarget(s).toLowerCase() === viewerBranchLower
+      );
+      return scoped.length > 0 ? scoped : allStaff.filter(s => s.id === viewer?.id);
+    }
+    const ownOnly = allStaff.filter(s => s.id === viewer?.id);
+    return ownOnly.length > 0 ? ownOnly : (viewer ? [viewer] : allStaff.slice(0, 1));
+  }, [allStaff, isAdminViewer, isBranchHeadViewer, viewerBranchLower, viewer]);
+
+  // Read staffId from prop or URL search param, clamped strictly to authorized scope
+  const urlParams = new URLSearchParams(window.location.search);
+  const requestedStaffId = propStaffId || urlParams.get('staffId') || urlParams.get('id') || viewer?.id || selectableStaff[0]?.id || 'emp_1';
+
+  // Selected Employee object (enforces permission boundary even if URL ?staffId= is altered)
   const employee = useMemo(() => {
-    return allStaff.find(s => s.id === activeStaffId) || allStaff[0];
-  }, [allStaff, activeStaffId]);
+    return selectableStaff.find(s => s.id === requestedStaffId) || selectableStaff[0] || allStaff[0];
+  }, [selectableStaff, requestedStaffId, allStaff]);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'performance' | 'activities'>('overview');
   const [searchLeadQuery, setSearchLeadQuery] = useState('');
@@ -75,15 +98,10 @@ export function EmployeeProfilePage({
     }
   };
 
-  // Filter leads assigned to this employee
+  // Filter leads assigned to this employee accurately (never substring match client names)
   const staffLeads = useMemo(() => {
-    return leads.filter(l => {
-      if (l.assignedStaffId === employee.id) return true;
-      const empName = employee.name.toLowerCase();
-      const leadName = (l.name || '').toLowerCase();
-      return leadName.includes(empName);
-    });
-  }, [leads, employee.id, employee.name]);
+    return leads.filter(l => l.assignedStaffId === employee.id || doesLeadBookingMatchStaff(l, employee));
+  }, [leads, employee]);
 
   // Filtered assigned leads for table
   const filteredStaffLeads = useMemo(() => {
@@ -224,21 +242,23 @@ export function EmployeeProfilePage({
             </div>
           </div>
 
-          {/* Employee Selector Dropdown */}
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <span className="text-xs text-slate-400 font-medium whitespace-nowrap">Switch Staff:</span>
-            <select
-              value={employee.id}
-              onChange={(e) => handleSwitchStaff(e.target.value)}
-              className="px-3.5 py-2 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-[#00AFD1] cursor-pointer w-full md:w-56"
-            >
-              {allStaff.map(s => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.designation})
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Employee Selector Dropdown (visible only to Admin or Branch Head for their branch roster) */}
+          {selectableStaff.length > 1 && (
+            <div className="flex items-center gap-2 w-full md:w-auto">
+              <span className="text-xs text-slate-400 font-medium whitespace-nowrap">Switch Staff:</span>
+              <select
+                value={employee.id}
+                onChange={(e) => handleSwitchStaff(e.target.value)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-[#00AFD1] cursor-pointer w-full md:w-56"
+              >
+                {selectableStaff.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.designation})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Copy Shareable URL Bar */}

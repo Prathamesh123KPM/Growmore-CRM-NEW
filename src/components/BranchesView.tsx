@@ -39,7 +39,8 @@ import {
   calculateBranchEmployeeTargetSum,
   getBranchTargetComparison,
   resolveEmployeeTarget,
-  syncBranchTargetsFromEmployeeTargets
+  syncBranchTargetsFromEmployeeTargets,
+  isAccountStaff
 } from '../services/targetService';
 import { updateStoredStaff } from '../data';
 import { isBookedLead, isBookingConfirmed, isBookingPendingApproval, parseAgreementValue, isSiteVisitCompleted, isActualBranchHead } from '../leadRouting';
@@ -635,15 +636,17 @@ export default function BranchesView({
         </div>
       )}
 
-      {/* Branch Target Label for Clarity */}
-      <div className="flex items-center justify-between px-1">
-        <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
-          {effectiveActiveBranch === 'All' ? 'All Branches Combined Target' : `${effectiveActiveBranch} Branch Target (Team Total)`}
-        </span>
-      </div>
+      {isBranchHeadOrAdmin && (
+        <>
+          {/* Branch Target Label for Clarity */}
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+              {effectiveActiveBranch === 'All' ? 'All Branches Combined Target' : `${effectiveActiveBranch} Branch Target (Team Total)`}
+            </span>
+          </div>
 
-      {/* Aggregate Metric Summary Pills (4 Cards) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Aggregate Metric Summary Pills (4 Cards) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Metric 1: Site Visits */}
         {(() => {
           const svPct = Math.round((totalSvConducted / (totalSvTarget || 1)) * 100);
@@ -770,24 +773,12 @@ export default function BranchesView({
             </div>
           );
         })()}
-      </div>
+          </div>
+        </>
+      )}
 
-      {/* Branch Head Separate Personal Target + Total of All Branch Targets */}
-      {!isAdminSandeep && isActualBranchHead(currentUser) && (() => {
-        const branchesList = ['Palghar', 'Boisar', 'Saphale', 'Virar'];
-        const allScaled = branchesList.reduce(
-          (acc, k) => {
-            const cfg = branchTargetsMap[k] || DEFAULT_BRANCH_TARGETS[k] || { svTarget: 50, bookingTarget: 10, salesTarget: 50000000, revenueTarget: 15000000 };
-            const s = getScaledTargets(cfg);
-            acc.sv += s.svTarget;
-            acc.bk += s.bookingTarget;
-            acc.sales += s.salesTarget;
-            acc.rev += s.revenueTarget;
-            return acc;
-          },
-          { sv: 0, bk: 0, sales: 0, rev: 0 }
-        );
-
+      {/* Personal Target Summary (for non-Admin staff; Branch Head sees personal only, no other branches' totals) */}
+      {!isAdminSandeep && !isAccountStaff(currentUser) && (() => {
         const mult = targetPeriodFilter === 'Yearly' ? 12 : targetPeriodFilter === '6 Months' ? 6 : targetPeriodFilter === 'Quarterly' ? 3 : 1;
         const now = new Date();
         const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -806,39 +797,20 @@ export default function BranchesView({
         const myRevDone = mySalesDone;
 
         return (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800 block">
-                  My Personal Target ({currentUser.name})
-                </span>
-                <span className="text-[11px] text-indigo-600 font-medium">
-                  Individual {targetPeriodFilter.toLowerCase()} goal (separate from branch)
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-black text-indigo-950">
-                <span>SV: {mySvDone}/{pSv}</span>
-                <span>Deals: {myBkDone}/{pBk}</span>
-                <span>Sales: {formatINRCompact(mySalesDone)}/{formatINRCompact(pSales)}</span>
-                <span>Rev: {formatINRCompact(myRevDone)}/{formatINRCompact(pRev)}</span>
-              </div>
+          <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800 block">
+                My Personal Target ({currentUser.name})
+              </span>
+              <span className="text-[11px] text-indigo-600 font-medium">
+                Individual {targetPeriodFilter.toLowerCase()} goal (your assigned target only)
+              </span>
             </div>
-
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 block">
-                  Total of All Branch Targets (4 Branches)
-                </span>
-                <span className="text-[11px] text-slate-500 font-medium">
-                  Combined Palghar + Boisar + Saphale + Virar ({targetPeriodFilter})
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-black text-slate-900">
-                <span>SV: {allScaled.sv}</span>
-                <span>Deals: {allScaled.bk}</span>
-                <span>Sales: {formatINRCompact(allScaled.sales)}</span>
-                <span>Rev: {formatINRCompact(allScaled.rev)}</span>
-              </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-black text-indigo-950">
+              <span>SV: {mySvDone}/{pSv}</span>
+              <span>Deals: {myBkDone}/{pBk}</span>
+              <span>Sales: {formatINRCompact(mySalesDone)}/{formatINRCompact(pSales)}</span>
+              <span>Rev: {formatINRCompact(myRevDone)}/{formatINRCompact(pRev)}</span>
             </div>
           </div>
         );
@@ -965,8 +937,10 @@ export default function BranchesView({
                 )}
               </div>
 
-              {/* 🎯 Branch Target vs Employees Target Sum Comparison Strip */}
-              <div className="bg-slate-50/90 dark:bg-slate-900/40 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800 space-y-2">
+              {/* 🎯 Branch Target vs Employees Target Sum Comparison Strip & 2x2 Target Grid (Admin & respective Branch Head only) */}
+              {isBranchHeadOrAdmin && (
+                <>
+                <div className="bg-slate-50/90 dark:bg-slate-900/40 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <Target className="w-3.5 h-3.5 text-purple-600 shrink-0" />
@@ -1222,7 +1196,9 @@ export default function BranchesView({
                     )}
                   </div>
                 )}
-              </div>
+                </div>
+                </>
+              )}
 
               {/* Branch Card Bottom Footer (Complete Staff Roster List) */}
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
@@ -1234,13 +1210,15 @@ export default function BranchesView({
                     </span>
                   </div>
 
-                  <button
-                    onClick={() => onViewChange && onViewChange('branch-leads', branch.name)}
-                    className="flex items-center gap-1 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold rounded-lg text-xs cursor-pointer transition-all border border-emerald-200/60"
-                  >
-                    <span>View Leads ({metrics.assignedLeadsCount || 0})</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+                  {isBranchHeadOrAdmin && (
+                    <button
+                      onClick={() => onViewChange && onViewChange('branch-leads', branch.name)}
+                      className="flex items-center gap-1 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold rounded-lg text-xs cursor-pointer transition-all border border-emerald-200/60"
+                    >
+                      <span>View Leads ({metrics.assignedLeadsCount || 0})</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
                 {/* List of All Staff assigned to this Branch */}
@@ -1284,7 +1262,7 @@ export default function BranchesView({
                                   {m.department ? `${m.department} Team` : ((m.role || '').toLowerCase().includes('telecaller') ? 'Telecalling Team' : 'Sales Team')}
                                 </span> • {m.designation || m.role || 'Sales Executive'}
                               </p>
-                              {!mIsAccountant && (
+                              {!mIsAccountant && (isBranchHeadOrAdmin || m.id === currentUser.id) && (
                                 <p className="text-[10px] text-slate-600 font-bold truncate mt-0.5 tabular-nums">
                                   Target: <span className="text-slate-900 font-black">{formatINRCompact(mSalesTarget)}</span> • Achieved: <span className="text-emerald-700 font-black">{formatINRCompact(mAchieved)}</span>
                                 </p>

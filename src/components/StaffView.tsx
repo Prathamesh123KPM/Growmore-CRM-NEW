@@ -10,8 +10,14 @@ import {
   saveStoredEmployeeTargets,
   subscribeToEmployeeTargets,
   resolveEmployeeTarget,
+  resolveCanonicalBranchForTarget,
+  isAccountStaff,
   EmployeeTargetConfig,
 } from '../services/targetService';
+import {
+  isSuperAdminOrDirector,
+  isActualBranchHeadUser,
+} from '../auth/permissionService';
 import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
 import { doesLeadBookingMatchStaff } from '../utils/targetAuditUtils';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
@@ -273,8 +279,23 @@ export default function StaffView({
   const locationsList = ['All', ...Array.from(new Set(allStaff.map(s => s.location).filter(Boolean)))];
   const departmentsList = ['All', ...Array.from(new Set(allStaff.map(s => s.department).filter(Boolean)))];
 
-  // Filter staff based on search and selected filters
+  const isAdminViewer = isSuperAdminOrDirector(currentUser);
+  const isBranchHeadViewer = !isAdminViewer && isActualBranchHeadUser(currentUser);
+  const viewerBranchLower = resolveCanonicalBranchForTarget(currentUser).toLowerCase();
+
+  // Filter staff based on role scope (Admin: all, Branch Head: own branch, Staff: own record only) and search/filters
   const filteredStaff = allStaff.filter(s => {
+    if (!isAdminViewer) {
+      if (isBranchHeadViewer && viewerBranchLower && viewerBranchLower !== 'head office' && viewerBranchLower !== 'all') {
+        const sBranchLower = resolveCanonicalBranchForTarget(s).toLowerCase();
+        if (sBranchLower !== viewerBranchLower && s.id !== currentUser?.id) {
+          return false;
+        }
+      } else if (s.id !== currentUser?.id) {
+        return false;
+      }
+    }
+
     const matchesSearch = 
       s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       s.designation.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -899,8 +920,8 @@ export default function StaffView({
                   </p>
                 </div>
 
-                {/* Target progress indicators for Sales */}
-                {staff.salesTarget !== undefined && (
+                {/* Target progress indicators for Sales (visible strictly to Admin, Branch Head, or the staff member themselves) */}
+                {staff.salesTarget !== undefined && !isAccountStaff(staff) && (isAdminViewer || isBranchHeadViewer || staff.id === currentUser?.id) && (
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 mb-4">
                     <div className="flex justify-between text-[10px] font-bold">
                       <span className="text-slate-500 flex items-center gap-1"><Target className="w-3.5 h-3.5 text-emerald-600" /> Target Progress</span>

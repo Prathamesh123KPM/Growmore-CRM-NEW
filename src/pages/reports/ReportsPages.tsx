@@ -40,7 +40,7 @@ import { parseAgreementValue, isAdminStaff, isBookingConfirmed, isBookingPending
 import { isLeadSiteVisitConducted, isLeadBookingConfirmed } from '../../services/crmMetricsService';
 import { isDateExceeded, isLeadToday, isLeadYesterday, isLeadMatchingReportDateFilter, getLeadArrivalDateYMDIST } from '../../utils/dateUtils';
 export { isLeadMatchingReportDateFilter };
-import { canAccessRevenueReports } from '../../auth/permissionService';
+import { canAccessRevenueReports, isSuperAdminOrDirector, isActualBranchHeadUser } from '../../auth/permissionService';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../../services/pipelineStagesService';
 import { PRIMARY_LEADS_KEY, saveLeadsToIdb } from '../../utils/crmStorage';
 import { syncLeadToFirebase } from '../../firebaseSync';
@@ -65,6 +65,7 @@ import {
 import {
   canUserViewAllBranchBookings,
   getUserBookingBranch,
+  isBookingAccountantUser,
   scopeBookingRecordsForUser,
 } from '../../utils/bookingAccessUtils';
 import { resolveLeadBookingStage } from '../../utils/bookingStageUtils';
@@ -128,13 +129,26 @@ export function getReportUserBranch(currentUser?: any): string {
 
 export function getReportScopedStaffList(currentUser?: any, selectedBranch: string = 'All'): Staff[] {
   const activeUser = currentUser || getActiveCRMStaff();
+  const staffOnly = getStoredStaffList().filter(st => !isAdminStaff(st) && st.status !== 'Inactive');
+
+  // Regular staff (non-Admin, non-Branch Head, non-Accountant) may ONLY view their own staff entry
+  if (
+    activeUser &&
+    !isSuperAdminOrDirector(activeUser) &&
+    !isActualBranchHeadUser(activeUser) &&
+    !isBookingAccountantUser(activeUser)
+  ) {
+    const activeId = String(activeUser.id || '').trim();
+    const activeNameLower = String(activeUser.name || '').trim().toLowerCase();
+    return staffOnly.filter(
+      st => (activeId && st.id === activeId) || (activeNameLower && st.name.toLowerCase() === activeNameLower)
+    );
+  }
+
   const userBranch = getReportUserBranch(activeUser);
   const isBranchRestricted = userBranch !== 'All';
 
   const effectiveBranch = isBranchRestricted ? userBranch : selectedBranch;
-
-  // Filter out Admins and inactive accounts so report employee filters stay aligned with active operational staff
-  const staffOnly = getStoredStaffList().filter(st => !isAdminStaff(st) && st.status !== 'Inactive');
 
   if (effectiveBranch === 'All') {
     return staffOnly;

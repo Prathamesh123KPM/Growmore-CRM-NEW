@@ -78,6 +78,7 @@ import {
   isSuperAdminOrDirector
 } from './src/auth/permissionService';
 import { RAW_STAFF_LIST } from './src/data';
+import { scopeTargetsForUser } from './src/services/targetService';
 import {
   validateAndNormalizeIndianPhone,
   isValidIndianPhone
@@ -2267,9 +2268,12 @@ app.post('/api/leads/sync', (req, res) => {
 });
 
 // ── PERSISTENT BRANCH & EMPLOYEE TARGETS API ──
-app.get('/api/targets', (_req, res) => {
+app.get('/api/targets', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  return res.json(readTargetsFromFile());
+  res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
+  const reqUser = extractUserFromRequest(req);
+  const rawTargets = readTargetsFromFile();
+  return res.json(scopeTargetsForUser(rawTargets, reqUser, RAW_STAFF_LIST));
 });
 
 app.post('/api/targets/branch', (req, res) => {

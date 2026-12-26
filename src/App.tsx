@@ -2373,6 +2373,7 @@ export default function App() {
                   <EmployeeProfilePage
                     allStaff={staff}
                     leads={leads}
+                    currentUser={currentUser}
                     onViewChange={changeView}
                     onUpdateStaff={handleUpdateStaff}
                   />

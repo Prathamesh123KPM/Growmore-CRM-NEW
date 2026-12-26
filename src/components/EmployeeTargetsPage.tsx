@@ -191,6 +191,8 @@ export function EmployeeTargetsPage({
     String(currentUser?.role || '').toLowerCase() === 'branch head' ||
     String(currentUser?.designation || '').toLowerCase().includes('branch head')
   );
+  const isAccountantViewer = isAccountStaff(currentUser);
+  const isPersonalStaffViewer = Boolean(currentUser) && !isAdminSandeep && !isBranchHeadViewer && !isAccountantViewer;
 
   const activePeriodTitle = useMemo(() => {
     const mObj = CALENDAR_MONTHS.find(m => m.id === selectedMonthId);
@@ -524,6 +526,11 @@ export function EmployeeTargetsPage({
     return fullStaffList
       .filter(s => s.id !== 'emp_1' && !s.name.toLowerCase().includes('sandeep sharma') && !isAccountStaff(s))
       .filter(s => {
+        // Non-Admin, non-Branch-Head staff strictly view ONLY their own assigned targets
+        if (isPersonalStaffViewer) {
+          return s.id === currentUser?.id;
+        }
+
         const q = searchTerm.toLowerCase().trim();
         const name = s.name.toLowerCase();
         const role = (s.role || s.designation || '').toLowerCase();
@@ -543,7 +550,7 @@ export function EmployeeTargetsPage({
 
         return matchesSearch && matchesBranch && matchesRole;
       });
-  }, [fullStaffList, searchTerm, branchFilter, roleFilter, isAdminSandeep, userAssignedBranch, currentUser]);
+  }, [fullStaffList, searchTerm, branchFilter, roleFilter, isAdminSandeep, isPersonalStaffViewer, userAssignedBranch, currentUser]);
 
   // Total Target Aggregations for selected period & branch scope (Excluding non-sales Accounts staff)
   const totalAggregates = useMemo(() => {
@@ -552,7 +559,7 @@ export function EmployeeTargetsPage({
     let totalVisits = 0;
     let totalAchievedRevenue = 0;
 
-    const scopedEmployees = isBranchHeadViewer
+    const scopedEmployees = (isBranchHeadViewer || isPersonalStaffViewer)
       ? filteredStaff
       : fullStaffList.filter(s => {
           if (s.id === 'emp_1' || s.name.toLowerCase().includes('sandeep sharma') || isAccountStaff(s)) return false;
@@ -578,10 +585,13 @@ export function EmployeeTargetsPage({
       totalAchievedRevenue,
       totalStaff: scopedEmployees.length
     };
-  }, [targetsMap, fullStaffList, filteredStaff, branchFilter, isBranchHeadViewer, selectedYear, selectedMonthId, staffPerformanceMap]);
+  }, [targetsMap, fullStaffList, filteredStaff, branchFilter, isBranchHeadViewer, isPersonalStaffViewer, selectedYear, selectedMonthId, staffPerformanceMap]);
 
-  // Compare official branch targets (scaled for Month / Q1-Q4 / Full Year) against employees' sum
+  // Compare official branch targets (visible strictly to Admin and respective Branch Head)
   const branchComparisons = useMemo(() => {
+    if (!isAdminSandeep && !isBranchHeadViewer) {
+      return [];
+    }
     const branchNames =
       isBranchHeadViewer && userAssignedBranch !== 'All'
         ? [userAssignedBranch]
@@ -598,19 +608,19 @@ export function EmployeeTargetsPage({
       const scaledBranchTarget = scaleBranchTargetForPeriod(baseBranchTarget, curPeriod);
       return getBranchTargetComparison(bName, scaledBranchTarget, empSum);
     });
-  }, [branchTargetsMap, fullStaffList, targetsMap, selectedYear, selectedMonthId, isBranchHeadViewer, userAssignedBranch]);
+  }, [branchTargetsMap, fullStaffList, targetsMap, selectedYear, selectedMonthId, isAdminSandeep, isBranchHeadViewer, userAssignedBranch]);
 
   const formatRupees = (amt: number) => {
     return formatINRCompact(amt);
   };
 
-  if (!isAdminSandeep && !isBranchHeadViewer) {
+  if (!currentUser || isAccountantViewer) {
     return (
       <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-3 font-sans my-8">
         <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-2xl mx-auto">🔒</div>
         <h3 className="text-base font-black text-slate-900">Access Restricted</h3>
         <p className="text-xs text-slate-500 max-w-md mx-auto font-medium">
-          The Staff &amp; Employee Target Assignment portal is restricted to Admin and Branch Heads (own branch view).
+          Sales targets are not applicable for Accounts &amp; Finance profiles.
         </p>
       </div>
     );
@@ -627,9 +637,13 @@ export function EmployeeTargetsPage({
 
       {/* Page Header */}
       <PageHeader
-        title="Employee Target Assignment"
-        subtitle={`Allocate and monitor monthly or yearly sales, unit, and site visit targets for ${activePeriodTitle}`}
-        breadcrumbs={[{ label: 'Settings' }, { label: 'Employee Targets' }]}
+        title={isPersonalStaffViewer ? 'My Assigned Targets' : 'Employee Target Assignment'}
+        subtitle={
+          isPersonalStaffViewer
+            ? `View your monthly or yearly sales, unit, and site visit targets for ${activePeriodTitle}`
+            : `Allocate and monitor monthly or yearly sales, unit, and site visit targets for ${activePeriodTitle}`
+        }
+        breadcrumbs={[{ label: 'Settings' }, { label: isPersonalStaffViewer ? 'My Targets' : 'Employee Targets' }]}
         icon={<Target className="w-5 h-5 text-indigo-600" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -750,56 +764,58 @@ export function EmployeeTargetsPage({
         </div>
       </div>
 
-      {/* Clean Branch Targets vs Employees Sum Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        {branchComparisons.map((comp) => {
-          const isSelected = branchFilter === comp.branchName;
-          return (
-            <button
-              key={comp.branchName}
-              type="button"
-              onClick={() => setBranchFilter(prev => prev === comp.branchName ? 'All' : comp.branchName)}
-              className={`text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
-                isSelected
-                  ? 'border-indigo-600 bg-indigo-50/40 ring-2 ring-indigo-200 shadow-xs'
-                  : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-                  {comp.branchName}
-                </span>
-                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                  comp.salesAllocatedPct >= 95 && comp.salesAllocatedPct <= 105
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : comp.salesAllocatedPct < 95
-                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                    : 'bg-blue-50 text-blue-700 border border-blue-200'
-                }`}>
-                  {comp.salesAllocatedPct}% Allocated
-                </span>
-              </div>
-
-              <div className="flex items-baseline justify-between text-xs font-mono pt-1 border-t border-slate-100">
-                <div>
-                  <span className="text-[10px] font-sans text-slate-400 block">Branch Target</span>
-                  <strong className="text-slate-900">{formatINRCompact(comp.branchTarget.salesTarget)}</strong>
+      {/* Clean Branch Targets vs Employees Sum Strip (Admin & respective Branch Head only) */}
+      {(isAdminSandeep || isBranchHeadViewer) && branchComparisons.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {branchComparisons.map((comp) => {
+            const isSelected = branchFilter === comp.branchName;
+            return (
+              <button
+                key={comp.branchName}
+                type="button"
+                onClick={() => setBranchFilter(prev => prev === comp.branchName ? 'All' : comp.branchName)}
+                className={`text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
+                  isSelected
+                    ? 'border-indigo-600 bg-indigo-50/40 ring-2 ring-indigo-200 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                    {comp.branchName}
+                  </span>
+                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                    comp.salesAllocatedPct >= 95 && comp.salesAllocatedPct <= 105
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : comp.salesAllocatedPct < 95
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-blue-50 text-blue-700 border border-blue-200'
+                  }`}>
+                    {comp.salesAllocatedPct}% Allocated
+                  </span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-sans text-slate-400 block">Staff Sum ({comp.employeeSum.employeeCount})</span>
-                  <strong className="text-indigo-600">{formatINRCompact(comp.employeeSum.totalSalesTarget)}</strong>
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                <span>Deals: <strong className="text-slate-800">{comp.employeeSum.totalBookingUnitsTarget}/{comp.branchTarget.bookingTarget}</strong></span>
-                <span>Visits: <strong className="text-slate-800">{comp.employeeSum.totalSiteVisitsTarget}/{comp.branchTarget.svTarget}</strong></span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+                <div className="flex items-baseline justify-between text-xs font-mono pt-1 border-t border-slate-100">
+                  <div>
+                    <span className="text-[10px] font-sans text-slate-400 block">Branch Target</span>
+                    <strong className="text-slate-900">{formatINRCompact(comp.branchTarget.salesTarget)}</strong>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] font-sans text-slate-400 block">Staff Sum ({comp.employeeSum.employeeCount})</span>
+                    <strong className="text-indigo-600">{formatINRCompact(comp.employeeSum.totalSalesTarget)}</strong>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                  <span>Deals: <strong className="text-slate-800">{comp.employeeSum.totalBookingUnitsTarget}/{comp.branchTarget.bookingTarget}</strong></span>
+                  <span>Visits: <strong className="text-slate-800">{comp.employeeSum.totalSiteVisitsTarget}/{comp.branchTarget.svTarget}</strong></span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Staff Filter Toolbar & Table Card */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
@@ -807,49 +823,57 @@ export function EmployeeTargetsPage({
           <div>
             <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide flex items-center gap-2">
               <Users className="w-4 h-4 text-indigo-600" />
-              Employee Target Matrix — {activePeriodTitle} ({filteredStaff.length} Employees)
+              {isPersonalStaffViewer
+                ? `My Target Summary — ${activePeriodTitle}`
+                : `Employee Target Matrix — ${activePeriodTitle} (${filteredStaff.length} Employees)`}
             </h3>
-            <p className="text-xs text-slate-400">Click "Set Target" on any staff member to update individual sales revenue, unit, site visit, and call quotas for {activePeriodTitle}</p>
+            <p className="text-xs text-slate-400">
+              {isPersonalStaffViewer
+                ? `Your assigned sales revenue, booking unit, site visit, and daily call quotas for ${activePeriodTitle}`
+                : `Click "Set Target" on any staff member to update individual sales revenue, unit, site visit, and call quotas for ${activePeriodTitle}`}
+            </p>
           </div>
 
-          {/* Search & Filters */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search staff name..."
-                className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 bg-white"
-              />
-            </div>
+          {/* Search & Filters (hidden for personal single-employee view) */}
+          {!isPersonalStaffViewer && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search staff name..."
+                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 bg-white"
+                />
+              </div>
 
-            {isAdminSandeep && (
+              {isAdminSandeep && (
+                <select
+                  value={branchFilter}
+                  onChange={(e) => setBranchFilter(e.target.value)}
+                  className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="All">All Locations</option>
+                  <option value="Palghar">Palghar (HO)</option>
+                  <option value="Boisar">Boisar</option>
+                  <option value="Virar">Virar</option>
+                  <option value="Saphale">Saphale</option>
+                </select>
+              )}
+
               <select
-                value={branchFilter}
-                onChange={(e) => setBranchFilter(e.target.value)}
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
                 className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
               >
-                <option value="All">All Locations</option>
-                <option value="Palghar">Palghar (HO)</option>
-                <option value="Boisar">Boisar</option>
-                <option value="Virar">Virar</option>
-                <option value="Saphale">Saphale</option>
+                <option value="All">All Roles</option>
+                <option value="Sales Executive">Sales Executives</option>
+                <option value="Telecaller">Telecallers</option>
+                <option value="Manager">Managers & Heads</option>
               </select>
-            )}
-
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="All">All Roles</option>
-              <option value="Sales Executive">Sales Executives</option>
-              <option value="Telecaller">Telecallers</option>
-              <option value="Manager">Managers & Heads</option>
-            </select>
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">

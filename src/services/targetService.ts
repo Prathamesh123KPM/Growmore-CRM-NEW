@@ -3,6 +3,10 @@ import { Staff } from '../types';
 import { getStoredStaffList, updateStoredStaff } from '../data';
 import { isStaffDeleted } from '../utils/deletedRecords';
 import { STAFF_BRANCH_MAP } from '../leadRouting';
+import {
+  isSuperAdminOrDirector,
+  isActualBranchHeadUser,
+} from '../auth/permissionService';
 
 function shouldSkipCloudTargetSync(): boolean {
   return Boolean((globalThis as any).__DISABLE_CLOUD_SYNC__);
@@ -978,5 +982,151 @@ export function getBranchTargetComparison(
     bookingAllocatedPct,
     svAllocatedPct,
     isFullyAllocated: salesAllocatedPct >= 95 && bookingAllocatedPct >= 95
+  };
+}
+
+/**
+ * Checks whether an employee-target map entry belongs strictly to the specified staff member.
+ */
+export function doesTargetEntryBelongToStaff(
+  entryKey: string,
+  entryValue: any,
+  staff: Staff | { id?: string; name?: string } | null | undefined
+): boolean {
+  if (!staff || !entryValue || typeof entryValue !== 'object') return false;
+  const staffId = String(staff.id || '').trim();
+  const staffNameLower = String(staff.name || '').trim().toLowerCase();
+  const key = String(entryKey || '').trim();
+  const keyLower = key.toLowerCase();
+
+  const entryStaffId = String(entryValue.staffId || '').trim();
+  if (entryStaffId) {
+    return Boolean(staffId && entryStaffId === staffId);
+  }
+
+  if (staffId && (key === staffId || key.endsWith(`_${staffId}`))) {
+    return true;
+  }
+
+  const entryStaffNameLower = String(entryValue.staffName || '').trim().toLowerCase();
+  if (staffNameLower && (entryStaffNameLower === staffNameLower || keyLower === staffNameLower || keyLower.endsWith(`_${staffNameLower}`))) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Resolve canonical branch name for a staff member when filtering targets.
+ */
+export function resolveCanonicalBranchForTarget(
+  user: Staff | { id?: string; location?: string; branch?: string; name?: string; designation?: string } | null | undefined
+): string {
+  if (!user) return '';
+  const id = String(user.id || '').trim();
+  const mapped = id ? STAFF_BRANCH_MAP[id] : '';
+  const raw = String(mapped || user.branch || user.location || user.designation || '').trim();
+  const lower = raw.toLowerCase();
+  if (lower.includes('boisar')) return 'Boisar';
+  if (lower.includes('virar')) return 'Virar';
+  if (lower.includes('palghar')) return 'Palghar';
+  if (lower.includes('saphale')) return 'Saphale';
+  return raw;
+}
+
+/**
+ * Filter branch and employee target state based on the caller's role, branch, and identity:
+ * - Admin (Super Admin / Director): full access to all branch & employee targets
+ * - Branch Head: strictly their own branch target & own branch employees' targets
+ * - Regular Staff: NO branch targets, strictly their own assigned employee targets only
+ * - Accountant / Unauthenticated: empty target maps
+ */
+export function scopeTargetsForUser<T extends {
+  branchTargets?: Record<string, any>;
+  branchUpdatedAt?: number;
+  employeeTargets?: Record<string, any>;
+  employeeUpdatedAt?: number;
+}>(
+  targetsState: T,
+  user: Staff | any | null | undefined,
+  staffList: Staff[] = []
+): T {
+  const safeBranchTargets = targetsState?.branchTargets && typeof targetsState.branchTargets === 'object'
+    ? targetsState.branchTargets
+    : {};
+  const safeEmployeeTargets = targetsState?.employeeTargets && typeof targetsState.employeeTargets === 'object'
+    ? targetsState.employeeTargets
+    : {};
+
+  if (!user) {
+    return {
+      ...targetsState,
+      branchTargets: {},
+      employeeTargets: {},
+    };
+  }
+
+  if (isSuperAdminOrDirector(user)) {
+    return {
+      ...targetsState,
+      branchTargets: safeBranchTargets,
+      employeeTargets: safeEmployeeTargets,
+    };
+  }
+
+  if (isAccountStaff(user)) {
+    return {
+      ...targetsState,
+      branchTargets: {},
+      employeeTargets: {},
+    };
+  }
+
+  if (isActualBranchHeadUser(user)) {
+    const userBranch = resolveCanonicalBranchForTarget(user);
+    const userBranchLower = userBranch.toLowerCase();
+
+    const scopedBranchTargets: Record<string, any> = {};
+    if (userBranchLower && userBranchLower !== 'head office' && userBranchLower !== 'all') {
+      for (const [bKey, bVal] of Object.entries(safeBranchTargets)) {
+        const bKeyClean = bKey.toLowerCase().replace(/\s*\(ho\)|\s*branch/gi, '').trim();
+        if (bKeyClean === userBranchLower || bKeyClean.includes(userBranchLower)) {
+          scopedBranchTargets[bKey] = bVal;
+        }
+      }
+    }
+
+    const branchMembers = userBranch ? getBranchStaff(userBranch, staffList) : [];
+    const allowedMembers = branchMembers.some(m => m.id === user.id)
+      ? branchMembers
+      : [user, ...branchMembers];
+
+    const scopedEmployeeTargets: Record<string, any> = {};
+    for (const [k, v] of Object.entries(safeEmployeeTargets)) {
+      if (allowedMembers.some(member => doesTargetEntryBelongToStaff(k, v, member))) {
+        scopedEmployeeTargets[k] = v;
+      }
+    }
+
+    return {
+      ...targetsState,
+      branchTargets: scopedBranchTargets,
+      employeeTargets: scopedEmployeeTargets,
+    };
+  }
+
+  // Regular Staff (Sales Executive, Sales Manager, Telecaller, etc.):
+  // Cannot view ANY branch targets or other staff members' targets.
+  const ownEmployeeTargets: Record<string, any> = {};
+  for (const [k, v] of Object.entries(safeEmployeeTargets)) {
+    if (doesTargetEntryBelongToStaff(k, v, user)) {
+      ownEmployeeTargets[k] = v;
+    }
+  }
+
+  return {
+    ...targetsState,
+    branchTargets: {},
+    employeeTargets: ownEmployeeTargets,
   };
 }
