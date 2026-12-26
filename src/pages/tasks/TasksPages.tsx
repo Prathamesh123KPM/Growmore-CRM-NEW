@@ -1,9 +1,37 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CheckSquare, Plus, Filter, Calendar, X, Check, Clock, User, Link2, Building2, AlertCircle, Trash2, CheckCircle2, ArrowLeft, Lock, Timer, ArrowRight, FileText, Copy, Sparkles, RotateCcw, Share2, Heart, Edit3, Search, ChevronDown } from 'lucide-react';
+import { CheckSquare, Plus, Filter, Calendar, X, Check, Clock, User, Link2, Building2, AlertCircle, Trash2, CheckCircle2, ArrowLeft, Lock, Timer, ArrowRight, FileText, Copy, Sparkles, RotateCcw, Share2, Heart, Edit3, Search, ChevronDown, Archive } from 'lucide-react';
 import { getStoredStaffList, useLiveStaff } from '../../data';
 import { Staff } from '../../types';
 import { getEmployeeLocation, getActiveCRMStaff } from '../../projectsData';
-import { formatDate, formatDateOnly, formatTimeOnly } from '../../utils/formatUtils';
+import { formatDate, formatDateOnly } from '../../utils/formatUtils';
+import {
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+  canUserDeleteTask,
+  canUserEditOrReassignTask,
+  canUserViewTask,
+  changeTaskStatus,
+  createAllocatedTask,
+  deleteAllocatedTask,
+  deleteTaskOnServer,
+  generateTaskId,
+  getAllowedTaskAssignees,
+  getStoredTasks,
+  isBranchHeadRelatedTask,
+  isBranchHeadUser,
+  isSelfAddedTask,
+  isSuperAdminUser,
+  isTaskAssignedToUser,
+  isTaskCreatedByUser,
+  isTaskOverdue,
+  resolveStaffBranch,
+  saveStoredTasks,
+  subscribeToTasks,
+  syncTasksToCloudAndServer,
+  updateAllocatedTask,
+} from '../../services/tasksService';
+export type { TaskItem };
 
 interface SearchableEmployeeSelectProps {
   value: string;
@@ -108,25 +136,6 @@ const SearchableEmployeeSelect: React.FC<SearchableEmployeeSelectProps> = ({
   );
 };
 
-export interface TaskItem {
-  id: string;
-  title: string;
-  leadName: string;
-  assignedTo: string;
-  assignedToId: string;
-  assignedBy?: string;
-  assignedById?: string;
-  status: 'Pending' | 'In Progress' | 'Completed' | 'Overdue';
-  priority: 'High' | 'Medium' | 'Low';
-  createdOn: string;
-  dueOn: string;
-  notes?: string;
-  estimatedDuration?: string;
-  completedAt?: string;
-  prerequisiteTaskId?: string;
-  pendingReason?: string;
-}
-
 // ── Pre-Typed Standard Daily To-Do List Structure ──
 export interface DailyTodoTemplateItem {
   id: string;
@@ -159,37 +168,6 @@ export function generateTodoReportText(items: DailyTodoTemplateItem[], userName:
     return `${idx + 1}. ${item.title}${valStr}`;
   });
   return `${h}\n\n${lines.join('\n\n')}\n\nRegards,\n${userName} 🌺`;
-}
-
-const DEFAULT_SAMPLE_TASKS: TaskItem[] = [
-  { id: 'T-101', title: 'Schedule Boisar Site Visit & Cab Pickup', leadName: 'Ravi (#31221)', assignedTo: 'Nilesh Bhagat', assignedToId: 'emp_10', assignedBy: 'Sandeep Sharma', status: 'Pending', priority: 'High', createdOn: 'Jul 23, 2026 at 2:44 PM', dueOn: 'Jul 24, 2026 at 11:00 AM', notes: 'Arrange cab pickup from Boisar station at 11 AM.', estimatedDuration: '2 hours' },
-  { id: 'T-102', title: 'Followup call regarding 2BHK cost sheet', leadName: 'Pankaj Mishra (#31218)', assignedTo: 'Shashank Tiwari', assignedToId: 'emp_8', assignedBy: 'Sandeep Sharma', status: 'Pending', priority: 'Medium', createdOn: 'Jul 23, 2026 at 1:50 PM', dueOn: 'Jul 24, 2026 at 3:30 PM', notes: 'Send cost sheet breakdown for Phase 2.', estimatedDuration: '30 mins', prerequisiteTaskId: 'T-101' },
-  { id: 'T-103', title: 'Send revised floor plans & RERA docs', leadName: 'Sanjit Rai (#31076)', assignedTo: 'Pooja Pandey', assignedToId: 'emp_3', assignedBy: 'Sandeep Sharma', status: 'In Progress', priority: 'Low', createdOn: 'Jul 20, 2026 at 10:39 AM', dueOn: 'Jul 23, 2026 at 6:00 PM', notes: 'Send 3BHK layout plan via WhatsApp.', estimatedDuration: '1 hour', prerequisiteTaskId: 'T-102' },
-  { id: 'T-104', title: 'Verify site visit feedback form', leadName: 'Archana Meghshyam (#30914)', assignedTo: 'Nitu Rajbhar', assignedToId: 'emp_9', assignedBy: 'Sandeep Sharma', status: 'Completed', priority: 'High', createdOn: 'Jul 17, 2026 at 8:53 PM', dueOn: 'Jul 18, 2026 at 12:00 PM', estimatedDuration: '1.5 hours', completedAt: 'Jul 18, 2026 at 10:30 AM' },
-  { id: 'T-105', title: 'Collect home loan sanction letter copy', leadName: 'Vikram Bharwad (#30832)', assignedTo: 'Arvind Sharma', assignedToId: 'emp_4', assignedBy: 'Sandeep Sharma', status: 'Overdue', priority: 'High', createdOn: 'Jul 16, 2026 at 2:08 PM', dueOn: 'Jul 21, 2026 at 4:00 PM', estimatedDuration: '45 mins' },
-  { id: 'T-106', title: 'Call back customer regarding payment schedule', leadName: 'Ajay (#30400)', assignedTo: 'Hemlata Sharma', assignedToId: 'emp_2', assignedBy: 'Sandeep Sharma', status: 'Pending', priority: 'High', createdOn: 'Jul 24, 2026 at 9:00 AM', dueOn: 'Jul 25, 2026 at 2:00 PM', estimatedDuration: '20 mins', prerequisiteTaskId: 'T-102' },
-];
-
-import { isQaTestTask } from '../../utils/qaTestDataCleanup';
-
-function getStoredTasks(): TaskItem[] {
-  try {
-    const saved = localStorage.getItem('boss_crm_tasks_v30');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) {
-        // Strip out any legacy hardcoded demo tasks and QA test tasks
-        return parsed.filter(t => !['T-101', 'T-102', 'T-103', 'T-104', 'T-105', 'T-106'].includes(t.id) && !isQaTestTask(t));
-      }
-    }
-  } catch (e) {}
-  return []; // Clean empty start
-}
-
-function saveTasks(tasks: TaskItem[]) {
-  try {
-    localStorage.setItem('boss_crm_tasks_v30', JSON.stringify(tasks));
-  } catch (e) {}
 }
 
 function getStoredCurrentUser(): Staff {
@@ -235,15 +213,36 @@ function formatTaskItemCompletionDuration(createdOn: string, completedAt?: strin
 }
 
 // ── Shared Task Management View ────────────────────────────────────────────────
-function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', showEmpty = false }: { initialFilter?: string; initialOwnership?: 'All' | 'AssignedByMe' | 'AssignedToMe' | 'SelfAdded' | 'BranchHeads' | 'Members'; showEmpty?: boolean }) {
+function SellDoTasksView({
+  initialFilter = 'All',
+  initialOwnership = 'All',
+  openCreateOnMount = false,
+}: {
+  initialFilter?: string;
+  initialOwnership?: 'All' | 'AssignedByMe' | 'AssignedToMe' | 'SelfAdded' | 'BranchHeads' | 'Members';
+  openCreateOnMount?: boolean;
+}) {
   const liveStaff = useLiveStaff();
   const [filter, setFilter] = useState(initialFilter);
   const [staffFilter, setStaffFilter] = useState<string>('All');
   const [ownershipFilter, setOwnershipFilter] = useState<'All' | 'AssignedByMe' | 'AssignedToMe' | 'SelfAdded' | 'BranchHeads' | 'Members'>(initialOwnership);
-  const [creatorFilter, setCreatorFilter] = useState<string>('All');
-  const [assigneeFilter, setAssigneeFilter] = useState<string>('All');
-  const [tasks, setTasks] = useState<TaskItem[]>(getStoredTasks);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [tasks, setTasks] = useState<TaskItem[]>(() => getStoredTasks());
+  const [isModalOpen, setIsModalOpen] = useState<boolean>(openCreateOnMount);
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [taskFormError, setTaskFormError] = useState<string | null>(null);
+  const [taskToast, setTaskToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+  const [isSubmittingTask, setIsSubmittingTask] = useState(false);
+
+  const showTaskToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setTaskToast({ msg, type });
+    setTimeout(() => setTaskToast(null), 4000);
+  };
+
+  useEffect(() => {
+    return subscribeToTasks(next => {
+      setTasks(next);
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -265,78 +264,52 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
     prerequisiteTask: TaskItem;
   } | null>(null);
 
-  // Current logged in staff user
-  const currentUser = getStoredCurrentUser();
+  const [activeUserId, setActiveUserId] = useState<string>(() => {
+    try { return localStorage.getItem('boss_crm_user_id') || 'emp_1'; } catch { return 'emp_1'; }
+  });
 
-  const isSuperAdmin = useMemo(() => {
-    if (!currentUser) return false;
-    const role = (currentUser.role || '').toLowerCase();
-    const name = (currentUser.name || '').toLowerCase();
-    const email = (currentUser.email || '').toLowerCase();
-    return role.includes('super admin') || role.includes('director') || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || name.includes('sandeep sharma') || name.includes('hemlata sharma') || email.includes('sandeep') || email.includes('hemlata');
-  }, [currentUser]);
+  useEffect(() => {
+    const syncUser = () => {
+      try {
+        const id = localStorage.getItem('boss_crm_user_id') || 'emp_1';
+        setActiveUserId(id);
+      } catch {}
+    };
+    window.addEventListener('storage', syncUser);
+    return () => window.removeEventListener('storage', syncUser);
+  }, []);
 
-  const isBranchHead = useMemo(() => {
-    if (!currentUser || isSuperAdmin) return false;
-    const role = (currentUser.role || '').toLowerCase();
-    const des = (currentUser.designation || '').toLowerCase();
-    const name = (currentUser.name || '').toLowerCase();
-    const id = currentUser.id || '';
-    return role.includes('manager') || des.includes('branch head') || des.includes('branch manager') || ['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(id) || name.includes('pooja') || name.includes('arvind') || name.includes('shubham') || name.includes('nandani');
-  }, [currentUser, isSuperAdmin]);
+  // Current logged in staff user (memoized stably by activeUserId + liveStaff)
+  const currentUser = useMemo(() => {
+    return liveStaff.find(s => s.id === activeUserId) || getStoredCurrentUser();
+  }, [liveStaff, activeUserId]);
 
+  const isSuperAdmin = useMemo(() => isSuperAdminUser(currentUser), [currentUser]);
+  const isBranchHead = useMemo(() => isBranchHeadUser(currentUser), [currentUser]);
   const isBranchHeadOrAdmin = isSuperAdmin || isBranchHead;
   const isManagerOrAdmin = isBranchHeadOrAdmin;
 
   const branchLocation = useMemo(() => {
-    return getEmployeeLocation(currentUser);
+    return resolveStaffBranch(currentUser) || getEmployeeLocation(currentUser);
   }, [currentUser]);
 
-  // Allowed staff for assigning tasks:
-  // - Admin can assign to everyone
-  // - Branch Head can assign to themselves and their branch team members only
+  // Allowed active staff for assigning tasks:
+  // - Admin can assign to all active staff
+  // - Branch Head can assign to themselves and their active branch team members only
   // - Regular staff can assign only to themselves
   const allowedAssigneeStaff = useMemo(() => {
-    if (isSuperAdmin) {
-      return liveStaff;
-    }
-    if (isBranchHead) {
-      const bTag = branchLocation.toLowerCase();
-      const team = liveStaff.filter(s => {
-        const sName = (s.name || '').toLowerCase();
-        const sLoc = (s.branch || s.location || '').toLowerCase();
-        const sDesig = (s.designation || '').toLowerCase();
-        const sRole = (s.role || '').toLowerCase();
+    return getAllowedTaskAssignees(currentUser, liveStaff);
+  }, [liveStaff, currentUser]);
 
-        if (sName.includes('sandeep sharma') || sName.includes('hemlata sharma') || sRole.includes('super admin') || sRole.includes('director')) {
-          return false;
-        }
-
-        return sLoc === bTag || sLoc.includes(bTag) || sDesig.includes(bTag) || s.id === currentUser.id;
-      });
-      return team.length > 0 ? team : [currentUser];
-    }
-    return [currentUser];
-  }, [liveStaff, currentUser, isSuperAdmin, isBranchHead, branchLocation]);
-
-  // Permission to delete task: Admin or Branch Head (for their branch / own tasks); Regular staff cannot delete tasks
   const canDeleteTask = (task: TaskItem): boolean => {
-    if (isSuperAdmin) return true;
-    if (isBranchHead) {
-      const teamIds = new Set(allowedAssigneeStaff.map(s => s.id));
-      const teamNames = new Set(allowedAssigneeStaff.map(s => s.name.toLowerCase()));
-      if (teamIds.has(task.assignedToId) || (task.assignedById && teamIds.has(task.assignedById))) return true;
-      if (teamNames.has((task.assignedTo || '').toLowerCase()) || teamNames.has((task.assignedBy || '').toLowerCase())) return true;
-      return false;
-    }
-    return false;
+    return canUserDeleteTask(task, currentUser, liveStaff);
   };
 
-  // Form State for Adding Task
+  // Form State for Creating / Editing / Reassigning Task
   const [title, setTitle] = useState('');
   const [leadName, setLeadName] = useState('');
   const [targetStaffId, setTargetStaffId] = useState<string>(() => currentUser?.id || 'emp_1');
-  const [priority, setPriority] = useState<'High' | 'Medium' | 'Low'>('High');
+  const [priority, setPriority] = useState<TaskPriority>('High');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('11:00');
   const [notes, setNotes] = useState('');
@@ -344,12 +317,66 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
   const [prerequisiteTaskId, setPrerequisiteTaskId] = useState('');
   const [quickTodoInput, setQuickTodoInput] = useState('');
 
-  // Keep targetStaffId synced to allowed staff
+  // Keep targetStaffId valid ONLY when user role/team changes and current selection is not in allowedAssigneeStaff
   useEffect(() => {
-    if (currentUser?.id) {
-      setTargetStaffId(currentUser.id);
+    if (!allowedAssigneeStaff.some(s => s.id === targetStaffId)) {
+      setTargetStaffId(allowedAssigneeStaff[0]?.id || currentUser.id);
     }
-  }, [currentUser]);
+  }, [allowedAssigneeStaff, currentUser.id, targetStaffId]);
+
+  const resetTaskForm = () => {
+    setTitle('');
+    setLeadName('');
+    setTargetStaffId(isBranchHeadOrAdmin ? (allowedAssigneeStaff[0]?.id || currentUser.id) : currentUser.id);
+    setPriority('High');
+    setDueDate('');
+    setDueTime('11:00');
+    setNotes('');
+    setEstimatedDuration('30 mins');
+    setPrerequisiteTaskId('');
+    setTaskFormError(null);
+    setEditingTask(null);
+  };
+
+  const handleOpenCreateModal = () => {
+    resetTaskForm();
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (task: TaskItem) => {
+    setEditingTask(task);
+    setTitle(task.title);
+    setLeadName(task.leadName === 'General Task' ? '' : task.leadName);
+    const matchingAssignee = allowedAssigneeStaff.find(
+      s => s.id === task.assignedToId || s.name.trim().toLowerCase() === (task.assignedTo || '').trim().toLowerCase()
+    );
+    setTargetStaffId(matchingAssignee?.id || task.assignedToId || currentUser.id);
+    setPriority(task.priority);
+
+    const dueParts = String(task.dueOn || '').split(/\s+at\s+/i);
+    if (dueParts[0] && /^\d{4}-\d{2}-\d{2}$/.test(dueParts[0].trim())) {
+      setDueDate(dueParts[0].trim());
+    } else {
+      setDueDate('');
+    }
+    if (dueParts[1] && /^\d{2}:\d{2}$/.test(dueParts[1].trim())) {
+      setDueTime(dueParts[1].trim());
+    } else {
+      setDueTime('11:00');
+    }
+
+    setNotes(task.notes || '');
+    setEstimatedDuration(task.estimatedDuration || '30 mins');
+    setPrerequisiteTaskId(task.prerequisiteTaskId || '');
+    setTaskFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const commitTasksUpdate = (nextTasks: TaskItem[], deletedIds?: string[]) => {
+    const clean = saveStoredTasks(nextTasks, true);
+    setTasks(clean);
+    syncTasksToCloudAndServer(clean, deletedIds).catch(() => {});
+  };
 
   // Daily Pre-Typed To-Do Template State
   const [isDailyTodoModalOpen, setIsDailyTodoModalOpen] = useState(false);
@@ -402,26 +429,49 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
     setTimeout(() => setCopySuccessToast(false), 3000);
   };
 
-  // Save to CRM Tasks for live tracking today
+  // Save to CRM Tasks for live tracking today (deduplicated against today's existing Daily Work Plan items)
   const handleSaveToCrmTasks = () => {
     const todayStr = formatDateOnly(new Date());
-    const newTasks: TaskItem[] = dailyItems.map((item, idx) => ({
-      id: `T-DAILY-${Date.now()}-${idx + 1}`,
-      title: `${item.title}${item.value ? ' (' + item.value + ')' : ''}`,
-      leadName: 'Daily Work Plan',
-      assignedTo: currentUser.name,
-      assignedToId: currentUser.id,
-      assignedBy: currentUser.name,
-      status: 'Pending',
-      priority: 'High',
-      createdOn: formatDate(new Date()),
-      dueOn: `${todayStr} at 07:00 PM`,
-      notes: `Daily Standard To-Do Item ${idx + 1}`,
-    }));
+    const dueOn = `${todayStr} at 07:00 PM`;
+    const branch = resolveStaffBranch(currentUser);
+    const createdNow = formatDate(new Date());
+    const nowIso = new Date().toISOString();
 
-    const updatedTasks = [...newTasks, ...tasks];
-    setTasks(updatedTasks);
-    saveTasks(updatedTasks);
+    const newTasks: TaskItem[] = [];
+    for (let idx = 0; idx < dailyItems.length; idx++) {
+      const item = dailyItems[idx];
+      const fullTitle = `${item.title}${item.value ? ' (' + item.value + ')' : ''}`;
+      const alreadyExists = tasks.some(t =>
+        !t.archived &&
+        t.assignedToId === currentUser.id &&
+        t.dueOn === dueOn &&
+        t.leadName === 'Daily Work Plan' &&
+        t.title.trim().toLowerCase() === fullTitle.trim().toLowerCase()
+      );
+      if (!alreadyExists) {
+        newTasks.push({
+          id: generateTaskId('T-DAILY'),
+          title: fullTitle,
+          leadName: 'Daily Work Plan',
+          assignedTo: currentUser.name,
+          assignedToId: currentUser.id,
+          assignedBy: currentUser.name,
+          assignedById: currentUser.id,
+          ...(branch ? { branch } : {}),
+          status: 'Pending',
+          priority: 'High',
+          createdOn: createdNow,
+          dueOn,
+          notes: `Daily Standard To-Do Item ${idx + 1}`,
+          updatedAt: nowIso,
+          createdAtIso: nowIso,
+        });
+      }
+    }
+
+    if (newTasks.length > 0) {
+      commitTasksUpdate([...newTasks, ...tasks]);
+    }
 
     try {
       localStorage.setItem('boss_crm_daily_todo_items_v2', JSON.stringify(dailyItems));
@@ -437,88 +487,67 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
     if (!quickTodoInput.trim()) return;
 
     const todayStr = formatDateOnly(new Date());
-    const newTask: TaskItem = {
-      id: `T-${Date.now().toString().slice(-5)}`,
-      title: quickTodoInput.trim(),
-      leadName: 'Personal To-Do',
-      assignedTo: currentUser.name,
-      assignedToId: currentUser.id,
-      assignedBy: currentUser.name,
-      status: 'Pending',
-      priority: 'Medium',
-      createdOn: formatDate(new Date()),
-      dueOn: `${todayStr} at 06:00 PM`,
-    };
-
-    setTasks([newTask, ...tasks]);
+    const res = createAllocatedTask(
+      tasks,
+      {
+        title: quickTodoInput.trim(),
+        leadName: 'Personal To-Do',
+        targetStaffId: currentUser.id,
+        priority: 'Medium',
+        dueOn: `${todayStr} at 06:00 PM`,
+      },
+      currentUser,
+      liveStaff
+    );
+    if (!res.ok) {
+      showTaskToast(res.error || 'Could not add to-do item.', 'error');
+      return;
+    }
+    commitTasksUpdate(res.tasks);
     setQuickTodoInput('');
+    showTaskToast('To-do item added to your list.');
   };
 
-  // Persist tasks whenever changed
-  useEffect(() => {
-    saveTasks(tasks);
-  }, [tasks]);
+  // First enforce role/branch authorization so counts and table NEVER expose unauthorized tasks
+  const scopedTasks = useMemo(() => {
+    return tasks.filter(t => canUserViewTask(t, currentUser, liveStaff));
+  }, [tasks, currentUser, liveStaff]);
 
-  // Task Ownership & Source Counts
+  const activeScopedTasks = useMemo(() => scopedTasks.filter(t => !t.archived), [scopedTasks]);
+
+  // Task Ownership & Source Counts (strictly scoped to what currentUser is authorized to see)
   const taskCounts = useMemo(() => {
-    const isCreatedByMe = (t: TaskItem) =>
-      (t.assignedById && t.assignedById === currentUser.id) ||
-      (t.assignedBy && t.assignedBy.toLowerCase().trim().includes(currentUser.name.toLowerCase().trim()));
-    const isAssignedToMe = (t: TaskItem) =>
-      (t.assignedToId && t.assignedToId === currentUser.id) ||
-      (t.assignedTo && t.assignedTo.toLowerCase().trim().includes(currentUser.name.toLowerCase().trim()));
-    const isSelfAdded = (t: TaskItem) =>
-      (t.assignedBy && t.assignedTo && t.assignedBy.toLowerCase().trim() === t.assignedTo.toLowerCase().trim()) ||
-      (t.assignedById && t.assignedToId && t.assignedById === t.assignedToId);
-
-    const isBranchHeadTask = (t: TaskItem) => {
-      const bhIds = ['emp_3', 'emp_4', 'emp_5', 'emp_6'];
-      const assigneeId = t.assignedToId || '';
-      const assignerId = t.assignedById || '';
-      const assigneeName = (t.assignedTo || '').toLowerCase();
-      const assignerName = (t.assignedBy || '').toLowerCase();
-      return bhIds.includes(assigneeId) || bhIds.includes(assignerId) ||
-             assigneeName.includes('pooja') || assigneeName.includes('arvind') || assigneeName.includes('shubham') || assigneeName.includes('nandani') ||
-             assignerName.includes('pooja') || assignerName.includes('arvind') || assignerName.includes('shubham') || assignerName.includes('nandani');
-    };
-
     return {
-      all: tasks.length,
-      assignedByMe: tasks.filter(isCreatedByMe).length,
-      assignedToMe: tasks.filter(isAssignedToMe).length,
-      branchHeads: tasks.filter(isBranchHeadTask).length,
-      members: tasks.filter(t => !isBranchHeadTask(t)).length,
-      selfAdded: tasks.filter(isSelfAdded).length,
+      all: activeScopedTasks.length,
+      assignedByMe: activeScopedTasks.filter(t => isTaskCreatedByUser(t, currentUser)).length,
+      assignedToMe: activeScopedTasks.filter(t => isTaskAssignedToUser(t, currentUser)).length,
+      branchHeads: activeScopedTasks.filter(t => isBranchHeadRelatedTask(t, liveStaff)).length,
+      members: activeScopedTasks.filter(t => !isBranchHeadRelatedTask(t, liveStaff)).length,
+      selfAdded: activeScopedTasks.filter(isSelfAddedTask).length,
+      archived: scopedTasks.filter(t => Boolean(t.archived)).length,
     };
-  }, [tasks, currentUser]);
+  }, [activeScopedTasks, scopedTasks, currentUser, liveStaff]);
 
   // Filtered task calculation
   const filteredTasks = useMemo(() => {
-    return tasks.filter(t => {
-      // 1. Status Filter
-      let matchesStatus = true;
-      if (filter === 'Open') matchesStatus = t.status === 'Pending' || t.status === 'In Progress' || t.status === 'Overdue';
-      else if (filter === 'Completed') matchesStatus = t.status === 'Completed';
-      else if (filter === 'Overdue') matchesStatus = t.status === 'Overdue';
-      if (!matchesStatus) return false;
+    return scopedTasks.filter(t => {
+      // 1. Archive & Status Filter
+      if (filter === 'Archived') {
+        if (!t.archived) return false;
+      } else {
+        if (t.archived) return false;
+        let matchesStatus = true;
+        if (filter === 'Open') matchesStatus = t.status === 'Pending' || t.status === 'In Progress' || t.status === 'Overdue' || isTaskOverdue(t);
+        else if (filter === 'Completed') matchesStatus = t.status === 'Completed';
+        else if (filter === 'Overdue') matchesStatus = isTaskOverdue(t);
+        if (!matchesStatus) return false;
+      }
 
       // 2. Ownership Tab Filter
-      const isCreatedByMe = (t.assignedById && t.assignedById === currentUser.id) ||
-                            (t.assignedBy && t.assignedBy.toLowerCase().trim().includes(currentUser.name.toLowerCase().trim()));
-      const isAssignedToMe = (t.assignedToId && t.assignedToId === currentUser.id) ||
-                             (t.assignedTo && t.assignedTo.toLowerCase().trim().includes(currentUser.name.toLowerCase().trim()));
-      const isSelfAdded = (t.assignedBy && t.assignedTo && t.assignedBy.toLowerCase().trim() === t.assignedTo.toLowerCase().trim()) ||
-                          (t.assignedById && t.assignedToId && t.assignedById === t.assignedToId);
-      const isBranchHeadTask = (() => {
-        const bhIds = ['emp_3', 'emp_4', 'emp_5', 'emp_6'];
-        const assigneeId = t.assignedToId || '';
-        const assignerId = t.assignedById || '';
-        const assigneeName = (t.assignedTo || '').toLowerCase();
-        const assignerName = (t.assignedBy || '').toLowerCase();
-        return bhIds.includes(assigneeId) || bhIds.includes(assignerId) ||
-               assigneeName.includes('pooja') || assigneeName.includes('arvind') || assigneeName.includes('shubham') || assigneeName.includes('nandani') ||
-               assignerName.includes('pooja') || assignerName.includes('arvind') || assignerName.includes('shubham') || assignerName.includes('nandani');
-      })();
+      const isCreatedByMe = isTaskCreatedByUser(t, currentUser);
+      const isAssignedToMe = isTaskAssignedToUser(t, currentUser);
+      const isSelfAdded = isSelfAddedTask(t);
+      const isBranchHeadTask = isBranchHeadRelatedTask(t, liveStaff);
 
       if (ownershipFilter === 'AssignedByMe' && !isCreatedByMe) return false;
       if (ownershipFilter === 'AssignedToMe' && !isAssignedToMe) return false;
@@ -526,84 +555,89 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
       if (ownershipFilter === 'Members' && isBranchHeadTask) return false;
       if (ownershipFilter === 'SelfAdded' && !isSelfAdded) return false;
 
-      // 3. Creator / Assigner Filter
-      if (creatorFilter !== 'All') {
-        const matchesCreator = t.assignedById === creatorFilter ||
-                               (t.assignedBy || '').toLowerCase().includes(creatorFilter.toLowerCase());
-        if (!matchesCreator) return false;
-      }
-
-      // 4. Assignee Filter
-      if (assigneeFilter !== 'All') {
-        const matchesAssignee = t.assignedToId === assigneeFilter ||
-                                (t.assignedTo || '').toLowerCase().includes(assigneeFilter.toLowerCase());
-        if (!matchesAssignee) return false;
-      }
-
-      // 5. Staff Filter (Legacy Dropdown)
+      // 3. Staff Filter (Available for Admin & Branch Heads)
       if (staffFilter !== 'All') {
-        const matchesStaff = t.assignedToId === staffFilter || (t.assignedTo || '').toLowerCase().includes(staffFilter.toLowerCase());
+        const selectedMember = liveStaff.find(s => s.id === staffFilter);
+        const matchesStaff =
+          t.assignedToId === staffFilter ||
+          (selectedMember && (t.assignedTo || '').trim().toLowerCase() === selectedMember.name.trim().toLowerCase());
         if (!matchesStaff) return false;
       }
 
-      // 6. Role-based Scoping Isolation:
-      if (isSuperAdmin) {
-        return true;
-      }
-      if (isBranchHead) {
-        const teamIds = new Set(allowedAssigneeStaff.map(s => s.id));
-        const teamNames = new Set(allowedAssigneeStaff.map(s => s.name.toLowerCase()));
-        return teamIds.has(t.assignedToId) || (t.assignedById && teamIds.has(t.assignedById)) ||
-               teamNames.has((t.assignedTo || '').toLowerCase()) || teamNames.has((t.assignedBy || '').toLowerCase());
-      }
-      // Regular Staff: only see tasks assigned to them or created by them
-      return isAssignedToMe || isCreatedByMe;
+      return true;
     });
-  }, [tasks, filter, ownershipFilter, creatorFilter, assigneeFilter, staffFilter, currentUser, isSuperAdmin, isBranchHead, allowedAssigneeStaff]);
+  }, [scopedTasks, filter, ownershipFilter, staffFilter, currentUser, liveStaff]);
 
-  const handleCreateTask = (e: React.FormEvent) => {
+  const handleSaveTaskSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (isSubmittingTask) return;
+    setIsSubmittingTask(true);
+    setTaskFormError(null);
 
-    // For Branch Head or Admin, assign to chosen staff member within allowedAssigneeStaff; for regular staff, assign to self
-    const selectedStaffId = isBranchHeadOrAdmin ? targetStaffId : currentUser.id;
-    const assignedStaffMember = allowedAssigneeStaff.find(s => s.id === selectedStaffId) || liveStaff.find(s => s.id === selectedStaffId) || currentUser;
-    const todayStr = formatDateOnly(new Date());
-    const formattedDue = dueDate ? `${dueDate} at ${dueTime}` : `${todayStr} at ${dueTime}`;
-
-    const newTask: TaskItem = {
-      id: `T-${Date.now().toString().slice(-5)}`,
-      title: title.trim(),
-      leadName: leadName.trim() || 'General Task',
-      assignedTo: assignedStaffMember.name,
-      assignedToId: assignedStaffMember.id,
-      assignedBy: currentUser.name,
-      assignedById: currentUser.id,
-      status: 'Pending',
-      priority: priority,
-      createdOn: formatDate(new Date()),
-      dueOn: formattedDue,
-      notes: notes.trim(),
-      estimatedDuration: estimatedDuration || '30 mins',
-      prerequisiteTaskId: prerequisiteTaskId || undefined,
-    };
-
-    const updated = [newTask, ...tasks];
-    setTasks(updated);
-    saveTasks(updated);
-    setIsModalOpen(false);
-
-    // Reset Form
-    setTitle('');
-    setLeadName('');
-    setNotes('');
-    setEstimatedDuration('30 mins');
-    setPrerequisiteTaskId('');
+    try {
+      if (editingTask) {
+        const res = updateAllocatedTask(
+          tasks,
+          editingTask.id,
+          {
+            title,
+            leadName,
+            targetStaffId: isBranchHeadOrAdmin ? targetStaffId : editingTask.assignedToId,
+            priority,
+            dueDate: dueDate || undefined,
+            dueTime,
+            dueOn: !dueDate && editingTask.dueOn ? editingTask.dueOn : undefined,
+            notes,
+            estimatedDuration,
+            prerequisiteTaskId,
+          },
+          currentUser,
+          liveStaff
+        );
+        if (!res.ok) {
+          setTaskFormError(res.error || 'Could not update task.');
+          setIsSubmittingTask(false);
+          return;
+        }
+        commitTasksUpdate(res.tasks);
+        setIsModalOpen(false);
+        resetTaskForm();
+        showTaskToast(`Task "${res.task?.title}" updated & assigned to ${res.task?.assignedTo}.`);
+      } else {
+        const res = createAllocatedTask(
+          tasks,
+          {
+            title,
+            leadName,
+            targetStaffId: isBranchHeadOrAdmin ? targetStaffId : currentUser.id,
+            priority,
+            dueDate: dueDate || undefined,
+            dueTime,
+            notes,
+            estimatedDuration,
+            prerequisiteTaskId,
+          },
+          currentUser,
+          liveStaff
+        );
+        if (!res.ok) {
+          setTaskFormError(res.error || 'Could not create task.');
+          setIsSubmittingTask(false);
+          return;
+        }
+        commitTasksUpdate(res.tasks);
+        setIsModalOpen(false);
+        resetTaskForm();
+        showTaskToast(`Task assigned to ${res.task?.assignedTo} successfully.`);
+      }
+    } finally {
+      setIsSubmittingTask(false);
+    }
   };
 
   // Pending reason modal states
   const [pendingReasonModalTask, setPendingReasonModalTask] = useState<TaskItem | null>(null);
-  const [selectedPendingReason, setSelectedPendingReason] = useState<string>('📞 Customer Did Not Answer Call / Switch Off');
+  const [, setSelectedPendingReason] = useState<string>('📞 Customer Did Not Answer Call / Switch Off');
   const [customPendingReason, setCustomPendingReason] = useState<string>('');
 
   const handleOpenPendingReasonModal = (task: TaskItem) => {
@@ -628,45 +662,55 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
       return;
     }
 
-    // Check if trying to complete an uncompleted task with a pending prerequisite
-    if (target.prerequisiteTaskId) {
-      const prereq = tasks.find(t => t.id === target.prerequisiteTaskId);
-      if (prereq && prereq.status !== 'Completed') {
-        setBlockedPrereqModal({ targetTask: target, prerequisiteTask: prereq });
-        return;
-      }
+    const res = changeTaskStatus(tasks, taskId, 'Completed');
+    if (!res.ok && res.blockedByPrerequisite) {
+      setBlockedPrereqModal({ targetTask: target, prerequisiteTask: res.blockedByPrerequisite });
+      return;
     }
-
-    const completedAtStr = formatDate(new Date());
-
-    setTasks(prev => prev.map(t => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          status: 'Completed',
-          completedAt: completedAtStr
-        };
-      }
-      return t;
-    }));
+    if (res.ok) {
+      commitTasksUpdate(res.tasks);
+    }
   };
 
   const handleResolvePrereqAndComplete = () => {
     if (!blockedPrereqModal) return;
-    const { targetTask, prerequisiteTask } = blockedPrereqModal;
-    const completedAtStr = formatDate(new Date());
-
-    setTasks(prev => prev.map(t => {
-      if (t.id === prerequisiteTask.id) {
-        return { ...t, status: 'Completed', completedAt: completedAtStr };
-      }
-      if (t.id === targetTask.id) {
-        return { ...t, status: 'Completed', completedAt: completedAtStr };
-      }
-      return t;
-    }));
-
+    const res = changeTaskStatus(tasks, blockedPrereqModal.targetTask.id, 'Completed', { resolvePrerequisite: true });
+    if (res.ok) {
+      commitTasksUpdate(res.tasks);
+    }
     setBlockedPrereqModal(null);
+  };
+
+  const handleChangeTaskStatusSelect = (task: TaskItem, newStatus: TaskStatus) => {
+    if (newStatus === 'Pending') {
+      handleOpenPendingReasonModal(task);
+      return;
+    }
+    if (newStatus === 'Completed') {
+      if (task.status === 'Completed') return;
+      handleToggleTaskStatus(task.id);
+      return;
+    }
+    const res = changeTaskStatus(tasks, task.id, newStatus);
+    if (res.ok) {
+      commitTasksUpdate(res.tasks);
+    }
+  };
+
+  const handleToggleArchiveTask = (task: TaskItem) => {
+    const res = updateAllocatedTask(
+      tasks,
+      task.id,
+      { archived: !task.archived },
+      currentUser,
+      liveStaff
+    );
+    if (res.ok) {
+      commitTasksUpdate(res.tasks);
+      showTaskToast(task.archived ? 'Task restored to active list.' : 'Task moved to archive.');
+    } else if (res.error) {
+      showTaskToast(res.error, 'error');
+    }
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -679,9 +723,14 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
     }
 
     if (window.confirm('Are you sure you want to delete this task?')) {
-      const updated = tasks.filter(t => t.id !== taskId);
-      setTasks(updated);
-      saveTasks(updated);
+      const res = deleteAllocatedTask(tasks, taskId, currentUser, liveStaff);
+      if (res.ok) {
+        saveStoredTasks(res.tasks, true);
+        setTasks(res.tasks);
+        deleteTaskOnServer(taskId).catch(() => {});
+        syncTasksToCloudAndServer(res.tasks).catch(() => {});
+        showTaskToast('Task deleted permanently.');
+      }
     }
   };
 
@@ -721,6 +770,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
               <option value="Open">{isBranchHeadOrAdmin ? 'Open Tasks' : 'Pending To-Do'}</option>
               <option value="Completed">{isBranchHeadOrAdmin ? 'Completed Tasks' : 'Completed Items'}</option>
               <option value="Overdue">{isBranchHeadOrAdmin ? 'Overdue Tasks' : 'Overdue Items'}</option>
+              <option value="Archived">Archived ({taskCounts.archived})</option>
             </select>
 
             {/* Staff Filter (Available for Admin & Branch Heads) */}
@@ -756,7 +806,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
             {isManagerOrAdmin && (
               <button
                 type="button"
-                onClick={() => setIsModalOpen(true)}
+                onClick={handleOpenCreateModal}
                 className="flex items-center gap-1.5 px-4 py-2 bg-[#6b52d1] hover:bg-[#583ebf] text-white rounded-xl text-xs font-extrabold shadow-xs transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -831,6 +881,19 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
             {isManagerOrAdmin ? `Total Tasks: ${filteredTasks.length}` : `My To-Do Items: ${filteredTasks.length}`}
           </span>
         </div>
+
+        {taskToast && (
+          <div className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
+            taskToast.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}>
+            <span>{taskToast.msg}</span>
+            <button type="button" onClick={() => setTaskToast(null)} className="text-current opacity-70 hover:opacity-100 cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tasks Table */}
@@ -940,19 +1003,24 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
                       </td>
 
                       {/* Assigned To */}
-                      <td className="p-3 font-extrabold text-[#6b52d1]">
-                        {task.assignedTo}
+                      <td className="p-3">
+                        <div className="font-extrabold text-[#6b52d1]">{task.assignedTo}</div>
+                        {task.branch && (
+                          <span className="inline-block mt-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 border border-slate-200">
+                            {task.branch}
+                          </span>
+                        )}
                       </td>
 
                       {/* Assigned By */}
                       <td className="p-3 font-semibold">
-                        {task.assignedBy && task.assignedTo && task.assignedBy.toLowerCase().trim() === task.assignedTo.toLowerCase().trim() ? (
+                        {isSelfAddedTask(task) ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
                             👤 Self Added
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-purple-50 text-purple-800 border border-purple-200">
-                            📤 {task.assignedBy || 'Sandeep Sharma'}
+                            📤 {task.assignedBy || 'Manager'}
                           </span>
                         )}
                       </td>
@@ -961,16 +1029,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
                       <td className="p-3">
                         <select
                           value={task.status}
-                          onChange={(e) => {
-                            const newStatus = e.target.value as any;
-                            if (newStatus === 'Pending') {
-                              setPendingReasonModalTask(task);
-                            } else if (newStatus === 'Completed') {
-                              handleToggleTaskStatus(task.id);
-                            } else {
-                              setTasks(prev => prev.map(t => t.id === task.id ? { ...t, status: newStatus } : t));
-                            }
-                          }}
+                          onChange={(e) => handleChangeTaskStatusSelect(task, e.target.value as TaskStatus)}
                           className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider cursor-pointer focus:outline-none ${
                             task.status === 'Completed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                             task.status === 'Overdue' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
@@ -999,20 +1058,44 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
 
                       {/* Actions */}
                       <td className="p-3 text-right">
-                        {canDeleteTask(task) ? (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTask(task.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                            title="Delete Task"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        ) : (
-                          <span className="text-slate-300 text-[11px] p-1.5" title="Only Branch Head or Admin can delete tasks">
-                            —
-                          </span>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {canUserEditOrReassignTask(task, currentUser, liveStaff) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(task)}
+                              className="p-1.5 text-slate-400 hover:text-[#6b52d1] hover:bg-purple-50 rounded-lg transition-colors cursor-pointer"
+                              title={isManagerOrAdmin ? 'Edit or Reassign Task' : 'Edit Task'}
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canUserEditOrReassignTask(task, currentUser, liveStaff) && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleArchiveTask(task)}
+                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                              title={task.archived ? 'Restore from Archive' : 'Archive Task'}
+                            >
+                              <Archive className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canDeleteTask(task) ? (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTask(task.id)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              title="Delete Task"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            !canUserEditOrReassignTask(task, currentUser, liveStaff) && (
+                              <span className="text-slate-300 text-[11px] p-1.5" title="Only Branch Head or Admin can delete tasks">
+                                —
+                              </span>
+                            )
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1185,18 +1268,10 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
                   disabled={!customPendingReason.trim()}
                   onClick={() => {
                     const finalReason = customPendingReason.trim() || 'Pending Action';
-                    
-                    setTasks(prev => prev.map(t => {
-                      if (t.id === pendingReasonModalTask.id) {
-                        return {
-                          ...t,
-                          status: 'Pending',
-                          pendingReason: finalReason,
-                          completedAt: undefined
-                        };
-                      }
-                      return t;
-                    }));
+                    const res = changeTaskStatus(tasks, pendingReasonModalTask.id, 'Pending', { pendingReason: finalReason });
+                    if (res.ok) {
+                      commitTasksUpdate(res.tasks);
+                    }
                     setPendingReasonModalTask(null);
                   }}
                   className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-extrabold rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
@@ -1221,12 +1296,19 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-[#00AFD1]" />
                 <h3 className="text-sm sm:text-base font-extrabold tracking-tight">
-                  {isManagerOrAdmin ? 'Create & Assign Staff Task' : 'Add New Item to My To-Do List'}
+                  {editingTask
+                    ? 'Edit & Reassign Task'
+                    : isManagerOrAdmin
+                      ? 'Create & Assign Staff Task'
+                      : 'Add New Item to My To-Do List'}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  resetTaskForm();
+                }}
                 className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors shrink-0"
               >
                 <X className="w-5 h-5" />
@@ -1234,7 +1316,13 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
             </div>
 
             {/* Form */}
-            <form onSubmit={handleCreateTask} className="p-4 sm:p-6 space-y-4 text-xs font-medium overflow-y-auto">
+            <form onSubmit={handleSaveTaskSubmit} className="p-4 sm:p-6 space-y-4 text-xs font-medium overflow-y-auto">
+              {taskFormError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{taskFormError}</span>
+                </div>
+              )}
               
               {/* Task Title */}
               <div>
@@ -1363,7 +1451,7 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-800 font-bold focus:border-[#6b52d1] focus:outline-none cursor-pointer"
                       >
                         <option value="">-- No Prerequisite --</option>
-                        {tasks.filter(t => t.status !== 'Completed').map(t => (
+                        {tasks.filter(t => t.status !== 'Completed' && !t.archived && t.id !== editingTask?.id).map(t => (
                           <option key={t.id} value={t.id}>
                             🔒 [{t.id}] {t.title.length > 25 ? t.title.substring(0, 25) + '...' : t.title}
                           </option>
@@ -1391,17 +1479,25 @@ function SellDoTasksView({ initialFilter = 'All', initialOwnership = 'All', show
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    resetTaskForm();
+                  }}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-100 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-extrabold rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-1.5"
+                  disabled={isSubmittingTask}
+                  className="px-6 py-2.5 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-extrabold rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" />
-                  {isManagerOrAdmin ? 'Assign Task' : 'Save To-Do Item'}
+                  {editingTask
+                    ? 'Save Changes'
+                    : isManagerOrAdmin
+                      ? 'Assign Task'
+                      : 'Save To-Do Item'}
                 </button>
               </div>
 
@@ -1623,9 +1719,9 @@ export function CompletedTasksPage() {
 }
 
 export function ArchivedTasksPage() {
-  return <SellDoTasksView initialFilter="All" showEmpty />;
+  return <SellDoTasksView initialFilter="Archived" />;
 }
 
 export function NewTaskPage() {
-  return <SellDoTasksView initialFilter="All" />;
+  return <SellDoTasksView initialFilter="All" openCreateOnMount={true} />;
 }

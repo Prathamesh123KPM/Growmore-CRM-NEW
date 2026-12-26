@@ -53,6 +53,12 @@ import { isLeadUntouchedOrInactive24h, isLeadNewEnquiry, isLeadArrivedLast24Hour
 import { isOverdueFollowup, getSharedCrmMetrics, getSiteVisitsMetric, getBookingsWonMetric, getTotalLeadsMetric, getAchievedBookings } from '../services/crmMetricsService';
 import { getStoredBranchTargets, subscribeToBranchTargets } from '../services/targetService';
 import {
+  TaskItem,
+  canUserViewTask,
+  getStoredTasks,
+  subscribeToTasks,
+} from '../services/tasksService';
+import {
   isRelevantSalesAssignee,
   resolveStaffAssignmentBranch,
 } from '../utils/leadAssignmentUtils';
@@ -169,6 +175,19 @@ export default function DashboardView({
       setBranchTargetsMap(updated);
     });
   }, []);
+
+  const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
+  React.useEffect(() => {
+    return subscribeToTasks(setCrmTasks);
+  }, []);
+
+  const openAllocatedTasks = React.useMemo(() => {
+    return crmTasks.filter(t => {
+      if (t.archived || t.status === 'Completed') return false;
+      if (!currentUser) return true;
+      return canUserViewTask(t, currentUser, allStaff);
+    });
+  }, [crmTasks, currentUser, allStaff]);
 
   const handleAssignCampaign = (campaignName: string, newBranch: string) => {
     if (onUpdateCampaignBranch) {
@@ -1071,7 +1090,7 @@ export default function DashboardView({
                     : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100/50'
                 }`}
               >
-                Open Tasks (0)
+                Open Tasks ({openAllocatedTasks.length})
               </button>
             </div>
 
@@ -1207,6 +1226,29 @@ export default function DashboardView({
                   )}
                 </div>
 
+              </div>
+            ) : openAllocatedTasks.length > 0 ? (
+              <div className="p-4 space-y-2.5 overflow-y-auto max-h-[540px] flex-1">
+                {openAllocatedTasks.slice(0, 12).map(task => (
+                  <div
+                    key={task.id}
+                    onClick={() => {
+                      window.history.pushState({}, '', '?view=tasks/my');
+                      window.dispatchEvent(new Event('popstate'));
+                      if (onViewChange) onViewChange('tasks/my');
+                    }}
+                    className="bg-slate-50 border border-slate-200 hover:border-[#00AFD1] rounded-xl p-3 space-y-1 cursor-pointer transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-900 truncate">{task.title}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black uppercase shrink-0">
+                        {task.priority}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500">{task.leadName} &bull; Due: {task.dueOn}</p>
+                    <p className="text-[10px] font-bold text-[#6b52d1]">Assigned to: {task.assignedTo}</p>
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-slate-400 space-y-2">

@@ -3,6 +3,11 @@ import { Lead, Booking, Property, Staff } from '../types';
 import { formatINR, formatINRCompact, formatDateOnly } from '../utils/formatUtils';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../services/pipelineStagesService';
 import {
+  TaskItem,
+  getStoredTasks,
+  subscribeToTasks,
+} from '../services/tasksService';
+import {
   getAllLeadSourceOptions,
   getEffectiveLeadSource,
   getStoredLeadSources,
@@ -194,10 +199,16 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
     });
   }, [filteredLeads, pipelineStages]);
 
+  const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
+  React.useEffect(() => {
+    return subscribeToTasks(setCrmTasks);
+  }, []);
+
   // Static calendar sidebar defaults
   const calendarSiteVisitsCount = 0;
   const calendarFollowupsCount = 27;
-  const calendarTasksCount = 0;
+  const openReportTasks = useMemo(() => crmTasks.filter(t => !t.archived && t.status !== 'Completed'), [crmTasks]);
+  const calendarTasksCount = openReportTasks.length;
 
   // Followups list for the sidebar
   const calendarFollowupsList = useMemo(() => {
@@ -605,6 +616,22 @@ export default function ReportsView({ leads, bookings, properties, allStaff, def
                     <div className="text-[9px] text-indigo-600 font-black flex items-center gap-1 font-mono pt-1">
                       <Clock className="w-3 h-3" />
                       11:32 AM
+                    </div>
+                  </div>
+                ))
+              ) : activeCalendarTab === 'tasks' && openReportTasks.length > 0 ? (
+                openReportTasks.slice(0, 8).map(task => (
+                  <div key={task.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs text-slate-700">
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="font-extrabold text-slate-900 block truncate">{task.title}</span>
+                      <span className="text-[9px] bg-purple-100 text-purple-800 border border-purple-200 px-1.5 py-0.5 rounded font-bold shrink-0">
+                        {task.status}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-medium">Assigned to: <strong>{task.assignedTo}</strong></div>
+                    <div className="text-[9px] text-indigo-600 font-black flex items-center gap-1 font-mono pt-0.5">
+                      <Clock className="w-3 h-3" />
+                      {task.dueOn}
                     </div>
                   </div>
                 ))

@@ -5648,6 +5648,7 @@ export default function LeadsView({
                 return !matchesLead;
               });
               localStorage.setItem('boss_crm_tasks_v30', JSON.stringify(updatedTasks));
+              window.dispatchEvent(new CustomEvent('growmore_tasks_updated', { detail: updatedTasks }));
             }
           }
         } catch (err) {}

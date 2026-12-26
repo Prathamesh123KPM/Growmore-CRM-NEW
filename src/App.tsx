@@ -1,5 +1,12 @@
 import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
 import { subscribeCloudLeadSources } from './services/leadSourcesService';
+import {
+  getStoredTasks,
+  isTaskAssignedToUser,
+  subscribeCloudTasks,
+  subscribeToTasks,
+  TaskItem,
+} from './services/tasksService';
 import { getCloudLeads, removeCloudLead, upsertCloudLeads } from './services/cloudLeadState';
 import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
@@ -388,6 +395,18 @@ export default function App() {
       l => l && !isLeadDeleted(l) && !(l as any)._mergedIntoLeadId && isBookingPendingApproval(l)
     );
   }, [leads, isOwnerAdmin]);
+
+  const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
+  useEffect(() => {
+    return subscribeToTasks(setCrmTasks);
+  }, []);
+
+  const assignedOpenTasks = React.useMemo(() => {
+    if (!currentUser) return [];
+    return crmTasks.filter(t => !t.archived && t.status !== 'Completed' && isTaskAssignedToUser(t, currentUser));
+  }, [crmTasks, currentUser]);
+
+  const totalNotificationAlertsCount = pendingBookingApprovals.length + assignedOpenTasks.length;
 
   // Scoped leads strictly aligned to user role and branch hierarchy
   const userScopedLeads = React.useMemo(() => {
@@ -956,12 +975,14 @@ export default function App() {
     let unsubscribe: (() => void) | undefined;
     let stopSettings: (() => void) | undefined;
     let stopLeadSources: (() => void) | undefined;
+    let stopTasks: (() => void) | undefined;
 
     // Run cache preservation in background without delaying lead subscription
     preserveLegacyCrmCache().catch(() => {});
 
     stopSettings = subscribeCloudPipelineStages();
     stopLeadSources = subscribeCloudLeadSources();
+    stopTasks = subscribeCloudTasks();
     unsubscribe = subscribeToCloudLeads(state => {
       // Do not overwrite leads with empty array during initial connection or save a non-authoritative boot slice to IDB
       if (state.leads.length > 0 || state.status === 'synced') {
@@ -980,7 +1001,7 @@ export default function App() {
       setLeadSyncError(state.error || null);
     });
 
-    return () => { active = false; unsubscribe?.(); stopSettings?.(); stopLeadSources?.(); };
+    return () => { active = false; unsubscribe?.(); stopSettings?.(); stopLeadSources?.(); stopTasks?.(); };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -1606,23 +1627,23 @@ export default function App() {
               )}
             </button>
 
-            {/* Notification Bell Dropdown (Live Booking Approvals & Alerts) */}
+            {/* Notification Bell Dropdown (Live Booking Approvals & Allocated Tasks) */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setIsNotificationOpen(prev => !prev)}
-                className={`relative p-2 rounded-xl border transition-all cursor-pointer ${pendingBookingApprovals.length > 0
+                className={`relative p-2 rounded-xl border transition-all cursor-pointer ${totalNotificationAlertsCount > 0
                     ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-100'
                     : themeMode === 'dark'
                       ? 'bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800'
                       : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
                   }`}
-                title={isSandeepAdmin ? "Notifications & Booking Approvals" : "Notifications & Alerts"}
+                title={isSandeepAdmin ? "Notifications, Tasks & Booking Approvals" : "Notifications, Tasks & Alerts"}
               >
                 <Bell className="w-4 h-4" />
-                {pendingBookingApprovals.length > 0 && (
+                {totalNotificationAlertsCount > 0 && (
                   <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-rose-600 text-[9px] font-black text-white shadow-sm animate-pulse">
-                    {pendingBookingApprovals.length}
+                    {totalNotificationAlertsCount}
                   </span>
                 )}
               </button>
@@ -1639,12 +1660,12 @@ export default function App() {
                       <div className="flex items-center gap-2">
                         <Bell className="w-4 h-4 text-amber-400" />
                         <span className="text-xs font-black uppercase tracking-wider">
-                          {isSandeepAdmin ? 'Booking Approvals & Alerts' : 'Notifications & Alerts'}
+                          {isSandeepAdmin ? 'Approvals, Tasks & Alerts' : 'Tasks & Notifications'}
                         </span>
                       </div>
-                      {pendingBookingApprovals.length > 0 ? (
+                      {totalNotificationAlertsCount > 0 ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
-                          {pendingBookingApprovals.length} Pending
+                          {totalNotificationAlertsCount} Pending
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
@@ -1654,18 +1675,43 @@ export default function App() {
                     </div>
 
                     <div className="max-h-80 overflow-y-auto p-2 space-y-2 divide-y divide-slate-100 dark:divide-slate-800">
-                      {pendingBookingApprovals.length === 0 ? (
+                      {totalNotificationAlertsCount === 0 ? (
                         <div className="p-6 text-center text-slate-400">
                           <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
                           <p className="text-xs font-bold text-slate-700 dark:text-slate-200">All caught up!</p>
                           <p className="text-[11px] text-slate-400 mt-0.5">
                             {isSandeepAdmin
-                              ? 'No pending booking approvals at this time.'
-                              : 'No pending alerts. Booking approvals are routed directly to Admin Sandeep Sharma.'}
+                              ? 'No pending booking approvals or allocated tasks right now.'
+                              : 'No pending tasks or alerts assigned to you right now.'}
                           </p>
                         </div>
                       ) : (
-                        pendingBookingApprovals.map(lead => (
+                        <>
+                        {assignedOpenTasks.map(task => (
+                          <div
+                            key={`task_notif_${task.id}`}
+                            onClick={() => {
+                              setIsNotificationOpen(false);
+                              changeView('tasks/my');
+                            }}
+                            className="pt-2 first:pt-0 p-2.5 rounded-xl hover:bg-purple-50/70 dark:hover:bg-slate-800/60 transition-colors space-y-1 cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[9px] font-black uppercase tracking-wider text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-950/60 px-1.5 py-0.5 rounded">
+                                📌 Allocated Task ({task.status})
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-500">{task.priority} Priority</span>
+                            </div>
+                            <h4 className="text-xs font-bold text-slate-900 dark:text-white">{task.title}</h4>
+                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                              Lead: <strong className="text-slate-700 dark:text-slate-200">{task.leadName}</strong> &bull; Due: {task.dueOn}
+                            </p>
+                            {task.assignedBy && (
+                              <p className="text-[10px] text-slate-400">Assigned by: <strong>{task.assignedBy}</strong></p>
+                            )}
+                          </div>
+                        ))}
+                        {pendingBookingApprovals.map(lead => (
                           <div key={lead.id} className="pt-2 first:pt-0 p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2">
                             <div className="flex items-start justify-between gap-2">
                               <div>
@@ -1740,6 +1786,8 @@ export default function App() {
                             </div>
                           </div>
                         ))
+                        }
+                        </>
                       )}
                     </div>
 

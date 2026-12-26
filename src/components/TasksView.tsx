@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   CheckSquare, Plus, Search, Filter, Clock, AlertCircle,
   CheckCircle2, Circle, Calendar, User, Tag, ChevronDown,
@@ -10,6 +10,21 @@ import { Badge, getPriorityVariant, getTaskStatusVariant } from './shared/Badge'
 import { EmptyState } from './shared/EmptyState';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
 import { formatDateOnly } from '../utils/formatUtils';
+import { useLiveStaff } from '../data';
+import { getActiveCRMStaff } from '../projectsData';
+import {
+  TaskItem,
+  canUserViewTask,
+  changeTaskStatus,
+  createAllocatedTask,
+  getAllowedTaskAssignees,
+  getStoredTasks,
+  isTaskAssignedToUser,
+  isTaskOverdue,
+  saveStoredTasks,
+  subscribeToTasks,
+  syncTasksToCloudAndServer,
+} from '../services/tasksService';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type TaskStatus = 'Open' | 'In Progress' | 'Done' | 'Overdue' | 'Cancelled';
@@ -37,20 +52,6 @@ interface Task {
   estimatedDuration?: string;
   prerequisiteTaskId?: string;
 }
-
-// ── Mock Data ──────────────────────────────────────────────────────────────────
-const MOCK_TASKS: Task[] = [
-  { id: 't1', title: 'Call Priya Sharma for site visit confirmation', type: 'Call', status: 'Open', priority: 'High', dueDate: '2026-07-23', dueTime: '11:00', assignedTo: 'Raj Kumar', assignedToId: 'emp_2', relatedLead: 'Priya Sharma', relatedProject: 'Growmore Heights', tags: ['hot-lead', 'site-visit'], createdAt: '2026-07-22T10:00:00', starred: true, estimatedDuration: '30 mins' },
-  { id: 't2', title: 'Send floor plans to Rohan Mehta', type: 'Email', status: 'Open', priority: 'Medium', dueDate: '2026-07-23', dueTime: '14:00', assignedTo: 'Sneha Tiwari', assignedToId: 'emp_11', relatedLead: 'Rohan Mehta', relatedProject: 'Shree Saphale City', tags: ['documentation'], createdAt: '2026-07-22T11:00:00', starred: false, estimatedDuration: '45 mins', prerequisiteTaskId: 't1' },
-  { id: 't3', title: 'Schedule site visit for Kavita Rao', type: 'Site Visit', status: 'In Progress', priority: 'High', dueDate: '2026-07-23', dueTime: '11:00', assignedTo: 'Raj Kumar', assignedToId: 'emp_2', relatedLead: 'Kavita Rao', relatedProject: 'Boisar Township', tags: ['confirmed'], createdAt: '2026-07-22T09:00:00', starred: false, estimatedDuration: '2 hours', prerequisiteTaskId: 't1' },
-  { id: 't4', title: 'Follow up with Amit Verma on project brochure', type: 'Follow-up', status: 'Open', priority: 'Low', dueDate: '2026-07-24', assignedTo: 'Meera Singh', assignedToId: 'emp_4', relatedLead: 'Amit Verma', tags: ['cold-lead'], createdAt: '2026-07-21T10:00:00', starred: false, estimatedDuration: '20 mins' },
-  { id: 't5', title: 'Prepare payment schedule for Anita Kulkarni', type: 'Document', status: 'Done', priority: 'High', dueDate: '2026-07-22', assignedTo: 'Raj Kumar', assignedToId: 'emp_2', relatedLead: 'Anita Kulkarni', relatedProject: 'Boisar Township', tags: ['booked'], completedAt: '2026-07-22T15:30:00', createdAt: '2026-07-21T14:00:00', starred: false, estimatedDuration: '1.5 hours' },
-  { id: 't6', title: 'Daily follow-up check — all overdue leads', type: 'Follow-up', status: 'Overdue', priority: 'High', dueDate: '2026-07-22', dueTime: '09:00', assignedTo: 'Sneha Tiwari', assignedToId: 'emp_11', tags: ['overdue', 'team-task'], recurring: 'daily', createdAt: '2026-07-20T09:00:00', starred: false, estimatedDuration: '1 hour' },
-  { id: 't7', title: 'Weekly performance review meeting', type: 'Meeting', status: 'Open', priority: 'Medium', dueDate: '2026-07-25', dueTime: '10:00', assignedTo: 'All Team', assignedToId: 'emp_1', tags: ['team'], recurring: 'weekly', createdAt: '2026-07-20T10:00:00', starred: true, estimatedDuration: '1.5 hours' },
-  { id: 't8', title: 'Update lead status for 12 untouched leads', type: 'Other', status: 'Open', priority: 'Medium', dueDate: '2026-07-23', assignedTo: 'Raj Kumar', assignedToId: 'emp_2', tags: ['admin'], createdAt: '2026-07-23T08:00:00', starred: false, estimatedDuration: '40 mins' },
-  { id: 't9', title: 'Call back Deepak Gupta (missed call)', type: 'Call', status: 'Overdue', priority: 'High', dueDate: '2026-07-23', dueTime: '10:00', assignedTo: 'Meera Singh', assignedToId: 'emp_4', relatedLead: 'Deepak Gupta', relatedProject: 'Virar Skyrise', tags: ['missed-call', 'urgent'], createdAt: '2026-07-23T09:05:00', starred: true, estimatedDuration: '15 mins', prerequisiteTaskId: 't6' },
-  { id: 't10', title: 'Send WhatsApp greeting to new leads batch', type: 'Follow-up', status: 'Done', priority: 'Low', dueDate: '2026-07-21', assignedTo: 'Sneha Tiwari', assignedToId: 'emp_11', tags: ['automation'], completedAt: '2026-07-21T12:00:00', createdAt: '2026-07-21T11:00:00', starred: false, estimatedDuration: '1 hour' },
-];
 
 const TYPE_ICONS: Record<TaskType, React.ReactNode> = {
   'Call':       <Phone className="w-3.5 h-3.5" />,
@@ -261,7 +262,42 @@ function TaskCard({
 
 // ── Main Component ─────────────────────────────────────────────────────────────
 export default function TasksView() {
-  const [tasks, setTasks] = useState<Task[]>(MOCK_TASKS);
+  const liveStaff = useLiveStaff();
+  const currentUser = useMemo(() => getActiveCRMStaff() || liveStaff[0], [liveStaff]);
+  const allowedAssignees = useMemo(
+    () => (currentUser ? getAllowedTaskAssignees(currentUser, liveStaff) : liveStaff),
+    [currentUser, liveStaff]
+  );
+
+  const [rawTasks, setRawTasks] = useState<TaskItem[]>(() => getStoredTasks());
+  useEffect(() => {
+    return subscribeToTasks(setRawTasks);
+  }, []);
+
+  const tasks: Task[] = useMemo(() => {
+    return rawTasks
+      .filter(t => !t.archived && (!currentUser || canUserViewTask(t, currentUser, liveStaff)))
+      .map(t => ({
+        id: t.id,
+        title: t.title,
+        description: t.notes,
+        type: 'Follow-up' as TaskType,
+        status: (t.status === 'Completed' ? 'Done' : isTaskOverdue(t) ? 'Overdue' : t.status) as TaskStatus,
+        priority: t.priority,
+        dueDate: String(t.dueOn || '').split(/\s+at\s+/i)[0] || formatDateOnly(new Date()),
+        dueTime: String(t.dueOn || '').split(/\s+at\s+/i)[1],
+        assignedTo: t.assignedTo,
+        assignedToId: t.assignedToId,
+        relatedLead: t.leadName,
+        tags: t.branch ? [t.branch] : [],
+        completedAt: t.completedAt,
+        createdAt: t.createdAtIso || t.createdOn,
+        starred: false,
+        estimatedDuration: t.estimatedDuration,
+        prerequisiteTaskId: t.prerequisiteTaskId,
+      }));
+  }, [rawTasks, currentUser, liveStaff]);
+
   const [activeTab, setActiveTab] = useState<'all' | 'mine' | 'today' | 'overdue' | 'done'>('all');
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | 'all'>('all');
@@ -281,11 +317,19 @@ export default function TasksView() {
     type: 'Call' as TaskType,
     priority: 'Medium' as TaskPriority,
     dueDate: '',
-    assignedTo: 'Raj Kumar',
+    assignedToId: '',
     notes: '',
     estimatedDuration: '30 mins',
     prerequisiteTaskId: '',
   });
+
+  useEffect(() => {
+    if (!newTask.assignedToId || !allowedAssignees.some(s => s.id === newTask.assignedToId)) {
+      if (allowedAssignees[0]?.id) {
+        setNewTask(p => ({ ...p, assignedToId: allowedAssignees[0].id }));
+      }
+    }
+  }, [allowedAssignees, newTask.assignedToId]);
 
   const filtered = useMemo(() => {
     let list = tasks.filter(t => {
@@ -295,7 +339,7 @@ export default function TasksView() {
 
       let matchTab = true;
       const today = new Date().toDateString();
-      if (activeTab === 'mine') matchTab = t.assignedToId === 'emp_2';
+      if (activeTab === 'mine') matchTab = currentUser ? t.assignedToId === currentUser.id : true;
       if (activeTab === 'today') matchTab = new Date(t.dueDate).toDateString() === today;
       if (activeTab === 'overdue') matchTab = isOverdue(t);
       if (activeTab === 'done') matchTab = t.status === 'Done';
@@ -318,73 +362,76 @@ export default function TasksView() {
 
   const counts = useMemo(() => ({
     all: tasks.filter(t => t.status !== 'Done').length,
-    mine: tasks.filter(t => t.assignedToId === 'emp_2' && t.status !== 'Done').length,
+    mine: tasks.filter(t => (currentUser ? t.assignedToId === currentUser.id : true) && t.status !== 'Done').length,
     today: tasks.filter(t => new Date(t.dueDate).toDateString() === new Date().toDateString() && t.status !== 'Done').length,
     overdue: tasks.filter(isOverdue).length,
     done: tasks.filter(t => t.status === 'Done').length,
   }), [tasks]);
 
   const handleToggle = (id: string) => {
-    const target = tasks.find(t => t.id === id);
-    if (!target) return;
+    const target = rawTasks.find(t => t.id === id);
+    const uiTarget = tasks.find(t => t.id === id);
+    if (!target || !uiTarget) return;
 
-    // Check if trying to complete an uncompleted task with a pending prerequisite
-    if (target.status !== 'Done' && target.prerequisiteTaskId) {
-      const prereq = tasks.find(t => t.id === target.prerequisiteTaskId);
-      if (prereq && prereq.status !== 'Done') {
-        setBlockedPrereqModal({ targetTask: target, prerequisiteTask: prereq });
-        return;
+    const nextStatus = target.status === 'Completed' ? 'Pending' : 'Completed';
+    const res = changeTaskStatus(rawTasks, id, nextStatus);
+    if (!res.ok && res.blockedByPrerequisite) {
+      const uiPrereq = tasks.find(t => t.id === res.blockedByPrerequisite!.id);
+      if (uiPrereq) {
+        setBlockedPrereqModal({ targetTask: uiTarget, prerequisiteTask: uiPrereq });
       }
+      return;
     }
-
-    setTasks(prev => prev.map(t => t.id === id
-      ? { ...t, status: t.status === 'Done' ? 'Open' : 'Done', completedAt: t.status !== 'Done' ? new Date().toISOString() : undefined }
-      : t
-    ));
+    if (res.ok) {
+      const clean = saveStoredTasks(res.tasks, true);
+      setRawTasks(clean);
+      syncTasksToCloudAndServer(clean).catch(() => {});
+    }
   };
 
   const handleResolvePrereqAndComplete = () => {
     if (!blockedPrereqModal) return;
-    const { targetTask, prerequisiteTask } = blockedPrereqModal;
-    const now = new Date().toISOString();
-
-    setTasks(prev => prev.map(t => {
-      if (t.id === prerequisiteTask.id) {
-        return { ...t, status: 'Done', completedAt: now };
-      }
-      if (t.id === targetTask.id) {
-        return { ...t, status: 'Done', completedAt: now };
-      }
-      return t;
-    }));
-
+    const res = changeTaskStatus(rawTasks, blockedPrereqModal.targetTask.id, 'Completed', { resolvePrerequisite: true });
+    if (res.ok) {
+      const clean = saveStoredTasks(res.tasks, true);
+      setRawTasks(clean);
+      syncTasksToCloudAndServer(clean).catch(() => {});
+    }
     setBlockedPrereqModal(null);
   };
 
-  const handleStar = (id: string) => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, starred: !t.starred } : t));
-  };
+  const handleStar = (_id: string) => {};
 
   const createTask = () => {
-    if (!newTask.title || !newTask.dueDate) return;
-    const t: Task = {
-      id: `t${Date.now()}`,
-      title: newTask.title,
-      type: newTask.type,
-      status: 'Open',
-      priority: newTask.priority,
-      dueDate: newTask.dueDate,
-      assignedTo: newTask.assignedTo,
-      assignedToId: 'emp_2',
-      description: newTask.notes,
-      tags: [],
-      createdAt: new Date().toISOString(),
-      starred: false,
-      estimatedDuration: newTask.estimatedDuration || '30 mins',
-      prerequisiteTaskId: newTask.prerequisiteTaskId || undefined,
-    };
-    setTasks(prev => [t, ...prev]);
-    setNewTask({ title: '', type: 'Call', priority: 'Medium', dueDate: '', assignedTo: 'Raj Kumar', notes: '', estimatedDuration: '30 mins', prerequisiteTaskId: '' });
+    if (!newTask.title || !newTask.dueDate || !currentUser) return;
+    const res = createAllocatedTask(
+      rawTasks,
+      {
+        title: newTask.title,
+        targetStaffId: newTask.assignedToId || allowedAssignees[0]?.id || currentUser.id,
+        priority: newTask.priority,
+        dueDate: newTask.dueDate,
+        notes: newTask.notes,
+        estimatedDuration: newTask.estimatedDuration || '30 mins',
+        prerequisiteTaskId: newTask.prerequisiteTaskId || undefined,
+      },
+      currentUser,
+      liveStaff
+    );
+    if (!res.ok) return;
+    const clean = saveStoredTasks(res.tasks, true);
+    setRawTasks(clean);
+    syncTasksToCloudAndServer(clean).catch(() => {});
+    setNewTask({
+      title: '',
+      type: 'Call',
+      priority: 'Medium',
+      dueDate: '',
+      assignedToId: allowedAssignees[0]?.id || currentUser.id,
+      notes: '',
+      estimatedDuration: '30 mins',
+      prerequisiteTaskId: '',
+    });
     setShowNewTaskModal(false);
   };
 
@@ -609,8 +656,12 @@ export default function TasksView() {
               <input type="date" className={inputCls} value={newTask.dueDate} onChange={e => setNewTask(p => ({ ...p, dueDate: e.target.value }))} />
             </Field>
             <Field label="Assign To">
-              <select className={selectCls} value={newTask.assignedTo} onChange={e => setNewTask(p => ({ ...p, assignedTo: e.target.value }))}>
-                {['Raj Kumar', 'Sneha Tiwari', 'Meera Singh', 'Arjun Nair'].map(s => <option key={s}>{s}</option>)}
+              <select className={selectCls} value={newTask.assignedToId} onChange={e => setNewTask(p => ({ ...p, assignedToId: e.target.value }))}>
+                {allowedAssignees.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.role})
+                  </option>
+                ))}
               </select>
             </Field>
           </div>

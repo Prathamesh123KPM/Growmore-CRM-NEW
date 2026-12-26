@@ -91,6 +91,12 @@ import {
   sanitizeLeadSourceName,
 } from './src/services/leadSourcesService';
 import { RAW_STAFF_LIST } from './src/data';
+import {
+  mergeTasksCollections,
+  sanitizeTaskItem,
+  sanitizeTaskList,
+  TaskItem,
+} from './src/utils/taskAllocationUtils';
 import { scopeTargetsForUser } from './src/services/targetService';
 import {
   validateAndNormalizeIndianPhone,
@@ -711,6 +717,45 @@ function writeLeadsToFile(leads: any[]) {
 const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
 const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
 const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
+const TASKS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tasks.json');
+
+interface PersistedTasksState {
+  tasks: TaskItem[];
+  deletedIds: string[];
+}
+
+function readTasksStateFromFile(): PersistedTasksState {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(TASKS_DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TASKS_DATA_FILE, 'utf8'));
+      const deletedIds = Array.isArray(parsed?.deletedIds)
+        ? parsed.deletedIds.map((id: any) => String(id).trim()).filter(Boolean)
+        : [];
+      const deletedSet = new Set(deletedIds);
+      const rawTasks = Array.isArray(parsed?.tasks) ? parsed.tasks : Array.isArray(parsed) ? parsed : [];
+      const tasks = sanitizeTaskList(rawTasks).filter(t => !deletedSet.has(t.id));
+      return { tasks, deletedIds };
+    }
+  } catch (err) {
+    console.warn('Error reading tasks.json:', err);
+  }
+  return { tasks: [], deletedIds: [] };
+}
+
+function writeTasksStateToFile(state: PersistedTasksState): PersistedTasksState {
+  const deletedIds = Array.from(new Set((state.deletedIds || []).map(id => String(id).trim()).filter(Boolean))).slice(-500);
+  const deletedSet = new Set(deletedIds);
+  const tasks = sanitizeTaskList(state.tasks || []).filter(t => !deletedSet.has(t.id));
+  const next: PersistedTasksState = { tasks, deletedIds };
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(TASKS_DATA_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing tasks.json:', err);
+  }
+  return next;
+}
 
 function readLeadSourcesFromFile(): string[] {
   try {
@@ -2418,6 +2463,89 @@ app.post('/api/leads/sync', (req, res) => {
     return res.status(400).json({ error: 'Array of leads is required' });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to sync leads', message: err.message });
+  }
+});
+
+// ── PERSISTENT TASK ALLOCATION API ──
+app.get('/api/tasks', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const state = readTasksStateFromFile();
+  return res.json({ tasks: state.tasks, deletedIds: state.deletedIds });
+});
+
+app.post('/api/tasks', (req, res) => {
+  try {
+    const body = req.body || {};
+    const current = readTasksStateFromFile();
+    const incomingDeleted = Array.isArray(body.deletedIds)
+      ? body.deletedIds.map((id: any) => String(id).trim()).filter(Boolean)
+      : [];
+    const deletedIds = Array.from(new Set([...current.deletedIds, ...incomingDeleted]));
+
+    let incomingTasks: TaskItem[] = [];
+    if (Array.isArray(body.tasks)) {
+      incomingTasks = sanitizeTaskList(body.tasks);
+    } else if (body.task && typeof body.task === 'object') {
+      const clean = sanitizeTaskItem(body.task);
+      if (clean) incomingTasks = [clean];
+    } else if (body.id && body.title) {
+      const clean = sanitizeTaskItem(body);
+      if (clean) incomingTasks = [clean];
+    }
+
+    const merged = mergeTasksCollections(incomingTasks, current.tasks, deletedIds);
+    const saved = writeTasksStateToFile({ tasks: merged, deletedIds });
+    broadcastSSE({
+      type: 'TASKS_UPDATED',
+      count: saved.tasks.length,
+      timestamp: new Date().toISOString(),
+    });
+    return res.json({ success: true, tasks: saved.tasks, deletedIds: saved.deletedIds });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to save tasks', message: err.message });
+  }
+});
+
+app.put('/api/tasks/:id', (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Task id is required' });
+    const current = readTasksStateFromFile();
+    const existing = current.tasks.find(t => t.id === id);
+    const patch = sanitizeTaskItem({ ...(existing || {}), ...(req.body || {}), id, updatedAt: new Date().toISOString() });
+    if (!patch) {
+      return res.status(400).json({ error: 'Invalid task payload' });
+    }
+    const deletedIds = current.deletedIds.filter(d => d !== id);
+    const merged = mergeTasksCollections([patch], current.tasks, deletedIds);
+    const saved = writeTasksStateToFile({ tasks: merged, deletedIds });
+    broadcastSSE({
+      type: 'TASKS_UPDATED',
+      taskId: id,
+      timestamp: new Date().toISOString(),
+    });
+    return res.json({ success: true, task: patch, tasks: saved.tasks });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to update task', message: err.message });
+  }
+});
+
+app.delete('/api/tasks/:id', (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Task id is required' });
+    const current = readTasksStateFromFile();
+    const deletedIds = Array.from(new Set([...current.deletedIds, id]));
+    const nextTasks = current.tasks.filter(t => t.id !== id);
+    const saved = writeTasksStateToFile({ tasks: nextTasks, deletedIds });
+    broadcastSSE({
+      type: 'TASKS_UPDATED',
+      deletedTaskId: id,
+      timestamp: new Date().toISOString(),
+    });
+    return res.json({ success: true, tasks: saved.tasks, deletedIds: saved.deletedIds });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to delete task', message: err.message });
   }
 });
 

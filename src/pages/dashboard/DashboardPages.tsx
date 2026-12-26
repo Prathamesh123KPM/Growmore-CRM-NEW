@@ -32,6 +32,15 @@ import { resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
+  TaskItem,
+  canUserViewTask,
+  changeTaskStatus,
+  getStoredTasks,
+  saveStoredTasks,
+  subscribeToTasks,
+  syncTasksToCloudAndServer,
+} from '../../services/tasksService';
+import {
   getNewEnquiries24h,
   getMissedFollowups,
   getOverdueFollowups,
@@ -165,6 +174,18 @@ export function DashboardPage({
   const [scheduleCustomTo, setScheduleCustomTo] = useState('');
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [approvalToast, setApprovalToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+  const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
+
+  React.useEffect(() => {
+    return subscribeToTasks(setCrmTasks);
+  }, []);
+
+  const scopedDashboardOpenTasks = useMemo(() => {
+    const activeUser = currentUser || getActiveCRMStaff();
+    return crmTasks.filter(
+      t => !t.archived && t.status !== 'Completed' && (!activeUser || canUserViewTask(t, activeUser, liveStaff))
+    );
+  }, [crmTasks, currentUser, liveStaff]);
 
   // Use all stored leads for dashboard analytics (single source of truth)
   const effectiveLeads = useMemo(() => {
@@ -2482,8 +2503,12 @@ export function DashboardPage({
                   }`}
               >
                 <span>Tasks</span>
-                <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600 font-mono border border-slate-200">
-                  0
+                <span className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded-full font-mono border ${
+                  scopedDashboardOpenTasks.length > 0
+                    ? 'bg-purple-100 text-purple-800 border-purple-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}>
+                  {scopedDashboardOpenTasks.length}
                 </span>
               </button>
             </div>
@@ -2590,7 +2615,86 @@ export function DashboardPage({
 
             {/* Stack of Task / Upcoming Cards */}
             <div className="space-y-3 pt-1">
-              {activeAgendaTab === 'upcoming' || activePill === 'upcoming' ? (
+              {activeAgendaTab === 'tasks' ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-500">
+                      Allocated Tasks ({scopedDashboardOpenTasks.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const route = isAdmin ? 'tasks' : 'tasks/my';
+                        if (onViewChange) onViewChange(route);
+                        window.history.pushState({}, '', `?view=${route}`);
+                        window.dispatchEvent(new Event('popstate'));
+                      }}
+                      className="text-[10.5px] font-extrabold text-[#6b52d1] hover:underline cursor-pointer flex items-center gap-0.5"
+                    >
+                      <span>Open Tasks</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                  {scopedDashboardOpenTasks.length === 0 ? (
+                    <div className="text-center py-10 px-4 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-500 space-y-2">
+                      <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                      <p className="text-xs font-black text-slate-700">No Pending Tasks</p>
+                      <p className="text-[11px] text-slate-400 font-medium">
+                        Allocated tasks assigned to you or your team will appear here immediately.
+                      </p>
+                    </div>
+                  ) : (
+                    scopedDashboardOpenTasks.slice(0, 10).map(task => (
+                      <div
+                        key={task.id}
+                        className="bg-white border border-slate-200 hover:border-purple-300 rounded-xl p-3 shadow-xs space-y-1.5 transition-all"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-black text-slate-900 truncate">{task.title}</p>
+                            <p className="text-[10.5px] text-slate-500 font-medium truncate">
+                              {task.leadName} &bull; Due: {task.dueOn}
+                            </p>
+                          </div>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
+                            task.priority === 'High'
+                              ? 'bg-rose-100 text-rose-700'
+                              : task.priority === 'Medium'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {task.priority}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10px]">
+                          <span className="font-bold text-[#6b52d1] truncate">
+                            To: {task.assignedTo}
+                            {task.assignedBy && task.assignedBy !== task.assignedTo ? ` (by ${task.assignedBy})` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = changeTaskStatus(crmTasks, task.id, 'Completed');
+                              if (res.ok) {
+                                saveStoredTasks(res.tasks, true);
+                                setCrmTasks(res.tasks);
+                                syncTasksToCloudAndServer(res.tasks).catch(() => {});
+                              } else {
+                                if (onViewChange) onViewChange('tasks');
+                                window.history.pushState({}, '', '?view=tasks');
+                                window.dispatchEvent(new Event('popstate'));
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold cursor-pointer shrink-0"
+                          >
+                            Mark Done
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : activeAgendaTab === 'upcoming' || activePill === 'upcoming' ? (
                 upcomingCards.length === 0 ? (
                   <div className="text-center py-10 px-4 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-500 space-y-2">
                     <CheckCircle2 className="w-8 h-8 text-purple-500 mx-auto" />
