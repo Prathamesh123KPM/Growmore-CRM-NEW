@@ -26,6 +26,7 @@ import {
   markBookingNotificationReadRemote,
   syncBookingNotificationForLead,
 } from '../services/bookingApprovalNotificationService';
+import { syncLeadToAcceptedBookingsLedger } from '../services/acceptedBookingsService';
 import {
   Search,
   Plus,
@@ -5792,12 +5793,16 @@ export default function LeadsView({
           details: `${logDetails} | Token Amount: ${tokenCheck.formatted} | Carpet Area: ${mandatoryCheck.carpetArea} | Other Charges: ${mandatoryCheck.otherCharges}`
         }, ...(bookingTargetLead.changeLogs || [])]
       };
-      const updatedLead = applyCanonicalBookingDetailAliases(
-        baseUpdatedLead,
-        mandatoryCheck.carpetArea,
-        mandatoryCheck.otherCharges
-      );
+      const updatedLead = {
+        ...applyCanonicalBookingDetailAliases(
+          baseUpdatedLead,
+          mandatoryCheck.carpetArea,
+          mandatoryCheck.otherCharges
+        ),
+        _cleanSlateVersion: '20261127_v8',
+      } as Lead;
 
+      syncLeadToAcceptedBookingsLedger(updatedLead);
       syncBookingNotificationForLead(updatedLead);
       onUpdateLead(updatedLead);
 
@@ -5872,6 +5877,8 @@ export default function LeadsView({
     const updatedLead: Lead = {
       ...lead,
       status: 'Booked',
+      stage: 'Booked',
+      _cleanSlateVersion: '20261127_v8',
       ...approvalMeta,
       changeLogs: [{
         id: `log_approved_${Date.now()}`,
@@ -5881,7 +5888,8 @@ export default function LeadsView({
         action: 'Booking Approved & Confirmed by Admin',
         details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested}) accepted and confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
-    };
+    } as Lead;
+    syncLeadToAcceptedBookingsLedger(updatedLead);
     syncBookingNotificationForLead(updatedLead);
     markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);

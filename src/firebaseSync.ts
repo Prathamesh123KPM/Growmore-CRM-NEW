@@ -6,6 +6,11 @@ import { db, doc, setDoc, deleteDoc, writeBatch, collection, getDocs, onSnapshot
 import { pruneLegacyStorageKeys } from './utils/crmStorage';
 import { mergeStaffPreservingNewerPassword } from './auth/passwordService';
 import {
+  clearPendingBookingSyncLead,
+  enqueuePendingBookingSyncLead,
+  syncLeadToAcceptedBookingsLedger,
+} from './services/acceptedBookingsService';
+import {
   isStaffDeleted,
   recordDeletedStaffTombstone,
   mergeCloudDeletedStaffTombstones,
@@ -208,6 +213,16 @@ export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
 export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
   if (!lead?.id || isLeadDeleted(lead)) return false;
 
+  const hasBookingState = Boolean(
+    lead.bookingApprovalStatus ||
+    lead.bookingApprovedAt ||
+    lead.bookingSubmittedAt ||
+    lead.bookedAt
+  );
+  if (hasBookingState) {
+    syncLeadToAcceptedBookingsLedger(lead);
+  }
+
   const isLocalHost =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
@@ -229,6 +244,7 @@ export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
       const row = leadToRow(lead);
       const { error } = await supabase.from('leads').upsert(row);
       if (!error) return true;
+      console.warn('[Supabase] Lead upsert failed:', error.message || error);
       return false;
     } catch (error) {
       reportCloudWriteError(error, 'Saving lead');
@@ -236,14 +252,14 @@ export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
     }
   })();
 
-  // Dispatch authoritative local Express persistence immediately without waiting on offline cloud timeouts
+  // Dispatch authoritative Express persistence on same origin (localhost & hosted Node server) without waiting on cloud quota timeouts
   const expressPromise = (async () => {
-    if (!isLocalHost) return false;
+    if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
     try {
       const resp = await fetch('/api/leads/update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lead: cleanForFirestore(lead) }),
+        body: JSON.stringify({ lead: cleanLeadForFirestore(lead) }),
       });
       return resp.ok;
     } catch {
@@ -256,6 +272,14 @@ export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
     supabasePromise,
     firestorePromise,
   ]);
+
+  if (hasBookingState) {
+    if (supabaseOk && firestoreOk) {
+      clearPendingBookingSyncLead(lead.id);
+    } else {
+      enqueuePendingBookingSyncLead(lead);
+    }
+  }
 
   return expressOk || supabaseOk || firestoreOk;
 }

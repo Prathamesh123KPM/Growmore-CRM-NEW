@@ -116,6 +116,13 @@ import {
 import { preserveBookingApprovalProgression } from './src/services/cloudLeadState';
 import { preservePermanentBookingTimestamps } from './src/utils/bookingDatesUtils';
 import {
+  AcceptedBookingLedgerEntry,
+  buildAcceptedBookingLedgerEntry,
+  isAcceptedBookingLead,
+  mergeAcceptedBookingsLedger,
+  rehydrateAcceptedBookingsIntoLeads,
+} from './src/utils/acceptedBookingsLedger';
+import {
   validateAndNormalizeIndianPhone,
   isValidIndianPhone
 } from './src/utils/phoneValidation';
@@ -736,6 +743,7 @@ const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
 const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
 const TASKS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tasks.json');
 const BOOKING_NOTIFICATIONS_FILE = path.join(LEADS_DATA_DIR, 'booking_notifications.json');
+const ACCEPTED_BOOKINGS_FILE = path.join(LEADS_DATA_DIR, 'accepted_bookings.json');
 
 interface PersistedTasksState {
   tasks: TaskItem[];
@@ -864,6 +872,61 @@ function reconcileAndSaveBookingNotificationsFromLeads(leads: any[]): BookingApp
   return saved;
 }
 
+function readAcceptedBookingsFromFile(): Record<string, AcceptedBookingLedgerEntry> {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(ACCEPTED_BOOKINGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ACCEPTED_BOOKINGS_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading accepted_bookings.json:', err);
+  }
+  return {};
+}
+
+function writeAcceptedBookingsToFile(
+  ledger: Record<string, AcceptedBookingLedgerEntry>
+): Record<string, AcceptedBookingLedgerEntry> {
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(ACCEPTED_BOOKINGS_FILE, JSON.stringify(ledger, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing accepted_bookings.json:', err);
+  }
+  return ledger;
+}
+
+function syncAcceptedBookingLedgerForLead(lead: any): Record<string, AcceptedBookingLedgerEntry> {
+  const current = readAcceptedBookingsFromFile();
+  if (!lead || !lead.id) return current;
+  const entry = isAcceptedBookingLead(lead) ? buildAcceptedBookingLedgerEntry(lead) : null;
+  const next = mergeAcceptedBookingsLedger(current, entry ? [entry] : [], [lead]);
+  if (JSON.stringify(next) !== JSON.stringify(current)) {
+    writeAcceptedBookingsToFile(next);
+  }
+  return next;
+}
+
+function reconcileServerLeadsWithAcceptedLedger(leads: any[]): any[] {
+  const current = readAcceptedBookingsFromFile();
+  const entries: AcceptedBookingLedgerEntry[] = [];
+  for (const lead of leads || []) {
+    if (isAcceptedBookingLead(lead)) {
+      const built = buildAcceptedBookingLedgerEntry(lead);
+      if (built) entries.push(built);
+    }
+  }
+  const nextLedger = mergeAcceptedBookingsLedger(current, entries, leads);
+  if (JSON.stringify(nextLedger) !== JSON.stringify(current)) {
+    writeAcceptedBookingsToFile(nextLedger);
+  }
+  const { leads: rehydrated } = rehydrateAcceptedBookingsIntoLeads(leads || [], nextLedger);
+  return rehydrated;
+}
+
 interface PersistedTargetsState {
   branchTargets: Record<string, any>;
   branchUpdatedAt: number;
@@ -954,11 +1017,12 @@ function writeRoutingRulesToFile(rules: any[]) {
 let cachedServerLeads: any[] = (() => {
   const fileLeads = readLeadsFromFile();
   const healed = fixExistingFutureDatedLeads(fileLeads);
+  const rehydrated = reconcileServerLeadsWithAcceptedLedger(healed.fixedLeads);
   if (healed.fixedCount > 0) {
     console.log(`[Storage Server] Healed ${healed.fixedCount} future-dated leads from leads.json on startup.`);
-    writeLeadsToFile(healed.fixedLeads);
+    writeLeadsToFile(rehydrated);
   }
-  return healed.fixedLeads;
+  return rehydrated;
 })();
 
 // ── REAL-TIME SERVER-SENT EVENTS (SSE) SYNCHRONIZATION POOL ──
@@ -2010,10 +2074,13 @@ app.post('/api/bookings', (req, res) => {
       });
     }
 
-    const stabilizedCandidate = preservePermanentBookingTimestamps(
-      existingLead,
-      existingLead ? preserveBookingApprovalProgression(existingLead, mergedCandidate) : mergedCandidate
-    );
+    const stabilizedCandidate = {
+      ...preservePermanentBookingTimestamps(
+        existingLead,
+        existingLead ? preserveBookingApprovalProgression(existingLead, mergedCandidate) : mergedCandidate
+      ),
+      _cleanSlateVersion: '20261127_v8',
+    };
 
     if (idx !== -1) {
       currentServerLeads[idx] = stabilizedCandidate;
@@ -2024,6 +2091,7 @@ app.post('/api/bookings', (req, res) => {
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
 
+    syncAcceptedBookingLedgerForLead(stabilizedCandidate);
     const bookingNotification = syncAndBroadcastBookingNotificationForLead(stabilizedCandidate);
 
     broadcastSSE({
@@ -2196,6 +2264,7 @@ app.post('/api/leads/update', (req, res) => {
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
 
+    syncAcceptedBookingLedgerForLead(updatedLead);
     syncAndBroadcastBookingNotificationForLead(updatedLead);
 
     broadcastSSE({
@@ -2366,6 +2435,7 @@ app.put('/api/leads/:id', (req, res) => {
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
 
+    syncAcceptedBookingLedgerForLead(updatedLead);
     syncAndBroadcastBookingNotificationForLead(updatedLead);
 
     broadcastSSE({
@@ -2560,7 +2630,7 @@ app.post('/api/leads/sync', (req, res) => {
         }
       });
 
-      const merged = Array.from(serverMap.values());
+      const merged = reconcileServerLeadsWithAcceptedLedger(Array.from(serverMap.values()));
       cachedServerLeads = merged;
       writeLeadsToFile(merged);
       reconcileAndSaveBookingNotificationsFromLeads(merged);
@@ -2659,6 +2729,56 @@ app.delete('/api/tasks/:id', (req, res) => {
     return res.json({ success: true, tasks: saved.tasks, deletedIds: saved.deletedIds });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to delete task', message: err.message });
+  }
+});
+
+// ── PERMANENT ACCEPTED BOOKINGS LEDGER API ──
+app.get('/api/accepted-bookings', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
+  const reqUser = extractUserFromRequest(req);
+  const currentLeads = cachedServerLeads.length > 0 ? cachedServerLeads : readLeadsFromFile();
+  reconcileServerLeadsWithAcceptedLedger(currentLeads);
+  const ledger = readAcceptedBookingsFromFile();
+  const entries = Object.values(ledger);
+  const scopedEntries = reqUser
+    ? entries.filter(e => canUserViewAllBranchBookings(reqUser) || canUserAccessBookingRecord(reqUser, e.lead, RAW_STAFF_LIST))
+    : entries;
+  const scopedLedger: Record<string, AcceptedBookingLedgerEntry> = {};
+  for (const e of scopedEntries) {
+    scopedLedger[e.leadId] = e;
+  }
+  return res.json({ ledger: scopedLedger, total: scopedEntries.length });
+});
+
+app.post('/api/accepted-bookings/sync', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const { entries } = req.body || {};
+    if (!Array.isArray(entries)) {
+      return res.status(400).json({ error: 'entries array is required' });
+    }
+    const existing = readAcceptedBookingsFromFile();
+    const currentLeads = cachedServerLeads.length > 0 ? cachedServerLeads : readLeadsFromFile();
+    const nextLedger = writeAcceptedBookingsToFile(
+      mergeAcceptedBookingsLedger(existing, entries, currentLeads)
+    );
+    const rehydrated = reconcileServerLeadsWithAcceptedLedger(currentLeads);
+    if (rehydrated.length > 0) {
+      cachedServerLeads = rehydrated;
+      writeLeadsToFile(rehydrated);
+    }
+    const allEntries = Object.values(nextLedger);
+    const scopedEntries = reqUser
+      ? allEntries.filter(e => canUserViewAllBranchBookings(reqUser) || canUserAccessBookingRecord(reqUser, e.lead, RAW_STAFF_LIST))
+      : allEntries;
+    const scopedLedger: Record<string, AcceptedBookingLedgerEntry> = {};
+    for (const e of scopedEntries) {
+      scopedLedger[e.leadId] = e;
+    }
+    return res.json({ success: true, ledger: scopedLedger, total: scopedEntries.length });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to sync accepted bookings', message: err.message });
   }
 });
 

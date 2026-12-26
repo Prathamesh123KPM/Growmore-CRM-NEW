@@ -1733,7 +1733,34 @@ export function isBookedLead(l: Partial<Lead>): boolean {
     return false;
   }
 
-  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'deal won', 'won', 'booking approved'];
+  const bookedStatuses = [
+    'booked',
+    'booking',
+    'booking done',
+    'bookings done',
+    'tentative booking',
+    'tentative confirm',
+    'token paid',
+    'confirmed',
+    'growmore offer',
+    'developer offer',
+    'booking pending approval',
+    'pending approval',
+    'deal closed',
+    'deal won',
+    'won',
+    'booking approved',
+  ];
+
+  // Approved / Confirmed or active booking timestamps remain booked regardless of custom pipeline stage labels
+  if (
+    appStatus === 'approved' ||
+    appStatus === 'confirmed' ||
+    appStatus === 'pending approval' ||
+    Boolean(l.bookingApprovedAt)
+  ) {
+    return true;
+  }
 
   // If status is one of the recognized booked statuses, it is booked
   if (bookedStatuses.includes(st) || bookedStatuses.includes(stage)) {
@@ -1863,16 +1890,13 @@ export function isBookingPendingApproval(item: Partial<Lead> | any): boolean {
   if (
     appStatus === 'approved' ||
     appStatus === 'confirmed' ||
-    stage === 'confirmed' ||
-    bookStatus === 'confirmed' ||
-    st === 'confirmed' ||
     st === 'booking approved' ||
     Boolean(item.bookingApprovedAt)
   ) {
     return false;
   }
 
-  // Explicit pending approval states
+  // Explicit pending approval status takes precedence over stage label (e.g. 'Confirmed' option in form)
   if (
     appStatus === 'pending approval' ||
     appStatus === 'pending' ||
@@ -1886,6 +1910,14 @@ export function isBookingPendingApproval(item: Partial<Lead> | any): boolean {
     st === 'pending verification'
   ) {
     return true;
+  }
+
+  if (
+    stage === 'confirmed' ||
+    bookStatus === 'confirmed' ||
+    st === 'confirmed'
+  ) {
+    return false;
   }
 
   // Any booked lead that is not yet confirmed is pending approval

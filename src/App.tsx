@@ -10,7 +10,13 @@ import {
 import { getCloudLeads, removeCloudLead, upsertCloudLeads } from './services/cloudLeadState';
 import React, { useState, useEffect, useRef } from 'react';
 import { mergeLeadUpdates } from './utils/leadUpdates';
-import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
+import { subscribeToCloudLeads, refreshCloudLeads, CLEAN_SLATE_VERSION } from './services/cloudLeadStore';
+import {
+  getStoredAcceptedBookingsLedger,
+  rehydrateAcceptedBookingsIntoLeads,
+  subscribeToAcceptedBookingsLedger,
+  syncLeadToAcceptedBookingsLedger,
+} from './services/acceptedBookingsService';
 import type { LeadSyncStatus } from './services/cloudLeadState';
 import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity } from 'lucide-react';
 import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView, resolveChangeViewUrlTarget } from './utils/navigationHistory';
@@ -488,13 +494,8 @@ export default function App() {
     return crmTasks.filter(t => !t.archived && t.status !== 'Completed' && isTaskAssignedToUser(t, currentUser));
   }, [crmTasks, currentUser]);
 
-  const unreadHandledBookingCount = React.useMemo(
-    () => handledBookingNotifications.filter(n => !n.read).length,
-    [handledBookingNotifications]
-  );
-
   const totalNotificationAlertsCount =
-    pendingBookingApprovals.length + unreadHandledBookingCount + assignedOpenTasks.length;
+    pendingBookingApprovals.length + assignedOpenTasks.length;
 
   // Scoped leads strictly aligned to user role and branch hierarchy
   const userScopedLeads = React.useMemo(() => {
@@ -565,6 +566,19 @@ export default function App() {
     if (!isAuthenticated || !leads || leads.length === 0) return;
     reconcileAndSyncBookingNotificationsFromLeads(leads);
   }, [isAuthenticated, leads]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return subscribeToAcceptedBookingsLedger((ledger) => {
+      setLeads(prev => {
+        const { leads: rehydrated, restoredCount } = rehydrateAcceptedBookingsIntoLeads(prev, ledger);
+        if (restoredCount === 0) return prev;
+        const sequenced = ensureLeadDisplayIds(rehydrated);
+        flushLeadsSaveNow(sequenced);
+        return sequenced;
+      });
+    });
+  }, [isAuthenticated]);
 
   const handleUserChange = (newUserId: string) => {
     if (newUserId === currentUserId) return;
@@ -1072,7 +1086,11 @@ export default function App() {
     unsubscribe = subscribeToCloudLeads(state => {
       // Do not overwrite leads with empty array during initial connection or save a non-authoritative boot slice to IDB
       if (state.leads.length > 0 || state.status === 'synced') {
-        setLeads(state.leads.length > 0 ? ensureLeadDisplayIds(state.leads) : state.leads);
+        const rehydrated = rehydrateAcceptedBookingsIntoLeads(
+          state.leads,
+          getStoredAcceptedBookingsLedger()
+        ).leads;
+        setLeads(rehydrated.length > 0 ? ensureLeadDisplayIds(rehydrated) : rehydrated);
       }
       setLeadSyncStatus(state.status);
       if (state.status === 'synced' && state.isAuthoritative !== false) {
@@ -1310,8 +1328,9 @@ export default function App() {
     const sanitizedLead: Lead = {
       ...leadToSave,
       updatedAt: new Date().toISOString(),
+      _cleanSlateVersion: (leadToSave as any)._cleanSlateVersion || CLEAN_SLATE_VERSION,
       ...(isAssigned ? { isManuallyAssigned: true, transferLocked: true } : {})
-    };
+    } as Lead;
     if (isLeadDeleted(sanitizedLead)) return;
 
     const existingForGuard = leads.find(
@@ -1356,9 +1375,11 @@ export default function App() {
       upsertCloudLeads(nextLeadRecord);
       const isBookingApprovalTransition =
         guardedLead.bookingApprovalStatus === 'Approved' ||
+        guardedLead.bookingApprovalStatus === 'Pending Approval' ||
         guardedLead.bookingApprovalStatus === 'Cancelled' ||
         guardedLead.bookingApprovalStatus === 'Rejected' ||
-        Boolean(guardedLead.bookingApprovedAt);
+        Boolean(guardedLead.bookingApprovedAt) ||
+        Boolean(guardedLead.bookingSubmittedAt);
       if (isBookingApprovalTransition) {
         flushLeadsSaveNow(updated);
       } else {
@@ -1367,6 +1388,7 @@ export default function App() {
       return updated;
     });
 
+    syncLeadToAcceptedBookingsLedger(guardedLead);
     syncLeadToFirebase(guardedLead);
     if (guardedLead.bookingApprovalStatus || isBookedLead(guardedLead) || String(guardedLead.status || '').toLowerCase() === 'booking cancelled') {
       syncBookingNotificationForLead(guardedLead);

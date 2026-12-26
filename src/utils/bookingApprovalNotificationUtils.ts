@@ -176,6 +176,8 @@ export function buildBookingApprovalNotificationFromLead(
 
   const readForCycle = isResubmittedAfterResolve
     ? false
+    : !existing && isResolvedBookingNotificationStatus(resolvedStatus)
+    ? true
     : statusChanged && isResolvedBookingNotificationStatus(resolvedStatus)
     ? Boolean(existing?.read)
     : Boolean(existing?.read);

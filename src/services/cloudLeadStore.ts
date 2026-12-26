@@ -8,6 +8,14 @@ import { cleanRawProjectName } from './formProjectMappingService';
 import { egressMonitor } from './egressMonitor';
 import { isLeadDeleted, mergeCloudDeletedLeadTombstones, recordDeletedLeadTombstone } from '../utils/deletedRecords';
 import { getEffectiveLeadSource, normalizeLeadSourceValue } from './leadSourcesService';
+import {
+  clearPendingBookingSyncLead,
+  fetchAcceptedBookingsLedgerFromCloudAndServer,
+  getPendingBookingSyncLeads,
+  getStoredAcceptedBookingsLedger,
+  reconcileLeadsWithAcceptedBookingsLedger,
+} from './acceptedBookingsService';
+import { isAcceptedBookingLead } from '../utils/acceptedBookingsLedger';
 
 // Explicit column selection - avoids wildcard SELECT * and excludes runaway historical blobs
 export const LEAD_QUERY_COLUMNS = 'id,name,phone,email,city,budget,status,stage,priority,assigned_staff_id,assigned_to,branch,project,source,campaign,created_at,updated_at,data';
@@ -19,6 +27,15 @@ export const CLEAN_SLATE_LEAD_CUTOFF_MS = Date.UTC(2026, 10, 27, 13, 10, 0); // 
 export function isExcludedPreCutoffLead(lead: Lead): boolean {
   if (!lead) return true;
   if ((lead as any)._cleanSlateVersion === CLEAN_SLATE_VERSION) return false;
+  if (
+    isAcceptedBookingLead(lead) ||
+    Boolean(lead.bookingApprovalStatus) ||
+    Boolean(lead.bookingApprovedAt) ||
+    Boolean(lead.bookingSubmittedAt) ||
+    Boolean(lead.bookingApprovalRequestedAt)
+  ) {
+    return false;
+  }
   const rawTs = lead.createdAt || lead.created_time || lead.createdDate;
   if (rawTs) {
     const parsed = Date.parse(String(rawTs));
@@ -31,11 +48,20 @@ export function isExcludedPreCutoffLead(lead: Lead): boolean {
 
 export function applyCleanSlateBaseline(lead: Lead): Lead {
   if ((lead as any)._cleanSlateVersion === CLEAN_SLATE_VERSION) return lead;
+  const appSt = String(lead.bookingApprovalStatus || '').toLowerCase().trim();
   const bookingTsRaw =
     lead.bookingSubmittedAt ||
     lead.bookingApprovalRequestedAt ||
     lead.bookingApprovedAt ||
     lead.bookedAt;
+  if (
+    appSt === 'approved' ||
+    appSt === 'confirmed' ||
+    appSt === 'pending approval' ||
+    Boolean(lead.bookingApprovedAt)
+  ) {
+    return { ...lead, _cleanSlateVersion: CLEAN_SLATE_VERSION } as Lead;
+  }
   if (bookingTsRaw) {
     const bookingTs = Date.parse(String(bookingTsRaw));
     if (!isNaN(bookingTs) && bookingTs >= CLEAN_SLATE_LEAD_CUTOFF_MS) {
@@ -250,11 +276,35 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+async function flushPendingBookingWritesBeforeRead(): Promise<void> {
+  const pendingMap = getPendingBookingSyncLeads();
+  const pendingLeads = Object.values(pendingMap);
+  if (pendingLeads.length === 0 || isSupabaseQuotaBlocked()) return;
+
+  for (const lead of pendingLeads) {
+    if (!lead?.id || isLeadDeleted(lead)) {
+      if (lead?.id) clearPendingBookingSyncLead(lead.id);
+      continue;
+    }
+    try {
+      const row = leadToRow(lead);
+      const { error } = await Promise.resolve(supabase.from('leads').upsert(row));
+      if (!error) {
+        clearPendingBookingSyncLead(lead.id);
+      }
+    } catch {}
+  }
+}
+
 // Full table paginated query using explicit column selection with Firebase Firestore fallback
 async function loadAllLeads(): Promise<Lead[]> {
   const startTime = Date.now();
   const allLeads: Lead[] = [];
   lastLoadSawAuthoritativeRemote = false;
+
+  // Replay any queued booking writes before reading from Supabase (prevents 15-min quota recovery overwrite)
+  await flushPendingBookingWritesBeforeRead();
+  await fetchAcceptedBookingsLedgerFromCloudAndServer().catch(() => {});
 
   // 1. Try Supabase paginated fetch dynamically across all pages (deterministic ordering prevents shifting counts)
   if (!isSupabaseQuotaBlocked()) {
@@ -444,7 +494,7 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
               status: 'ok',
               details: `0 records modified since ${sinceDate}`
             });
-            return cleanBase;
+            return reconcileLeadsWithAcceptedBookingsLedger(cleanBase);
           }
 
           if (data.length < 1000) {
@@ -456,8 +506,10 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
                   ? { type: 'removed' as const, id: l.id }
                   : { type: 'modified' as const, id: l.id, lead: l }
               );
-            const updatedList = applyCloudLeadChanges(baseLeads, deltaChanges).filter(
-              l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l)
+            const updatedList = reconcileLeadsWithAcceptedBookingsLedger(
+              applyCloudLeadChanges(baseLeads, deltaChanges).filter(
+                l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l)
+              )
             );
             const nowTs = Date.now();
             hasAuthoritativeSupabaseSync = true;
@@ -483,11 +535,26 @@ export async function syncLeads(forceFull: boolean = false): Promise<Lead[]> {
       }
     }
 
-    // 3. Full deterministic load: await IndexedDB write before marking lastServerSync so next reload never delta-syncs partial state
-    let allLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
-    if (allLeads.length === 0 && !lastLoadSawAuthoritativeRemote && baseLeads.length > 0) {
-      allLeads = baseLeads.filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
+    // 3. Full deterministic load: merge remote with newer in-memory/IndexedDB & Accepted Bookings Ledger
+    let remoteLeads = (await loadAllLeads()).filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
+    if (remoteLeads.length === 0 && !lastLoadSawAuthoritativeRemote && baseLeads.length > 0) {
+      remoteLeads = baseLeads.filter(l => !isLeadDeleted(l) && !isExcludedPreCutoffLead(l));
     }
+    const localOverlay = [...baseLeads, ...Object.values(getPendingBookingSyncLeads())];
+    const mergedById = new Map<string, Lead>();
+    for (const r of remoteLeads) {
+      if (r?.id) mergedById.set(r.id, r);
+    }
+    for (const loc of localOverlay) {
+      if (!loc?.id || isLeadDeleted(loc) || isExcludedPreCutoffLead(loc)) continue;
+      const existingRemote = mergedById.get(loc.id);
+      if (existingRemote) {
+        mergedById.set(loc.id, pickNewerLeadRecord(existingRemote, loc));
+      } else if (isAcceptedBookingLead(loc) || Boolean(loc.bookingApprovalStatus)) {
+        mergedById.set(loc.id, loc);
+      }
+    }
+    const allLeads = reconcileLeadsWithAcceptedBookingsLedger(Array.from(mergedById.values()));
     const nowTs = Date.now();
     emit({ leads: allLeads, status: 'synced', lastServerSync: nowTs, isAuthoritative: true });
     await saveLeadsToIdb(allLeads);
@@ -568,6 +635,11 @@ function start() {
           if (docId) {
             const lead = raw?.id ? rowToLead({ ...raw, data: raw }) : ({ id: docId } as Lead);
             if (change.type === 'removed' || isExcludedPreCutoffLead(lead) || isLeadDeleted(lead)) {
+              const acceptedLedger = getStoredAcceptedBookingsLedger();
+              if (acceptedLedger[docId] && !isLeadDeleted(lead)) {
+                changes.push({ type: 'modified', id: docId, lead: acceptedLedger[docId].lead });
+                continue;
+              }
               if (change.type === 'removed') {
                 recordDeletedLeadTombstone(docId);
               } else if (isLeadDeleted(lead)) {

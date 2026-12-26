@@ -4,6 +4,7 @@ import {
   markBookingNotificationReadRemote,
   syncBookingNotificationForLead,
 } from '../../services/bookingApprovalNotificationService';
+import { syncLeadToAcceptedBookingsLedger } from '../../services/acceptedBookingsService';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   BookOpen, Users, FileText, DollarSign, Plus, Filter, Search, Calendar,
@@ -1241,6 +1242,7 @@ export function AdminBookingsPage({
       ...lead,
       status: 'Booked',
       stage: 'Booked',
+      _cleanSlateVersion: '20261127_v8',
       ...approvalPatch,
       changeLogs: [{
         id: `log_approved_${Date.now()}`,
@@ -1250,12 +1252,16 @@ export function AdminBookingsPage({
         action: 'Booking Approved & Confirmed by Admin',
         details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested || lead.bookingProjectName || 'Property'}) accepted & confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
-    };
+    } as Lead;
+    syncLeadToAcceptedBookingsLedger(updatedLead);
     syncBookingNotificationForLead(updatedLead);
     markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);
     if (selectedLeadForReview && selectedLeadForReview.id === lead.id) {
       setSelectedLeadForReview(updatedLead);
+    } else if (filter === 'Pending' && pendingCount <= 1) {
+      // Automatically show the newly confirmed deal when the last pending item is approved
+      setFilter('Approved');
     }
     setConfirmationToast(`🎉 Deal Confirmed! Booking for ${lead.bookingCustomerName || lead.name} approved on ${nowStr}.`);
     setTimeout(() => setConfirmationToast(null), 5000);
@@ -2698,15 +2704,20 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
         cancellationNotes: undefined,
         bookedBySales: bookedBySales || targetLead.assignedTo || currentUser?.name || 'Sandeep Sharma'
       } as Lead;
-      const updatedTargetLead = applyCanonicalBookingDetailAliases(
-        baseTargetLead,
-        mandatoryCheck.carpetArea,
-        mandatoryCheck.otherCharges
-      );
+      const updatedTargetLead = {
+        ...applyCanonicalBookingDetailAliases(
+          baseTargetLead,
+          mandatoryCheck.carpetArea,
+          mandatoryCheck.otherCharges
+        ),
+        _cleanSlateVersion: '20261127_v8',
+      } as Lead;
 
-      if (!await syncLeadToFirebase(updatedTargetLead)) return;
+      syncLeadToAcceptedBookingsLedger(updatedTargetLead);
       if (onUpdateLead) {
         onUpdateLead(updatedTargetLead);
+      } else {
+        await syncLeadToFirebase(updatedTargetLead);
       }
 
       const finalRev = getBookingRevenue(updatedTargetLead);
