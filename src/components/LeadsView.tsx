@@ -127,6 +127,15 @@ import {
   isBookingAccountantUser,
   isLeadBookingOrCancelledRecord,
 } from '../utils/bookingAccessUtils';
+import {
+  getConsistentProjectsList,
+  getConsistentProjectOptions,
+  getDefaultProjectForUser,
+  getConsistentAssigneeOptions,
+  resolveDefaultAssigneeForContext,
+  buildConsistentLeadAssignmentUpdate,
+} from '../utils/leadAssignmentUtils';
+import { isStaffDeleted } from '../utils/deletedRecords';
 
 const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
@@ -158,7 +167,9 @@ function SearchableStaffPicker({
   }, []);
 
   const operationalStaffList = useMemo(() => {
-    return (staffList || []).filter(s => !isAdminStaff(s));
+    return (staffList || []).filter(
+      s => s && !isAdminStaff(s) && !isBookingAccountantUser(s) && !isStaffDeleted(s) && s.status !== 'Inactive'
+    );
   }, [staffList]);
 
   const selectedStaff = operationalStaffList.find(s => s.id === value);
@@ -2359,24 +2370,33 @@ export default function LeadsView({
     }, 400);
   };
 
-  // Form states for Add Lead - defaults to Self (the person adding the lead)
-  const [newLeadForm, setNewLeadForm] = useState(() => ({
-    name: '',
-    email: '',
-    phone: '',
-    alternatePhone: '',
-    city: 'Mumbai',
-    source: 'Meta Ads',
-    campaign: '',
-    projectInterested: 'GrowMore Imperial Palms',
-    propertyType: '2 BHK' as any,
-    budget: '₹85 L - ₹1.1 Cr',
-    assignedStaffId: currentUser?.id || allStaff[0]?.id || '',
-    status: 'New' as LeadStatus,
-    subStatus: 'Warm' as any,
-    priority: 'Medium' as LeadPriority,
-    notes: ''
-  }));
+  // Form states for Add Lead - defaults project & executive consistently
+  const defaultLeadProject = useMemo(() => getDefaultProjectForUser(currentUser), [currentUser]);
+  const [newLeadForm, setNewLeadForm] = useState(() => {
+    const initialProj = getDefaultProjectForUser(currentUser);
+    return {
+      name: '',
+      email: '',
+      phone: '',
+      alternatePhone: '',
+      city: 'Mumbai',
+      source: 'Meta Ads',
+      campaign: '',
+      projectInterested: initialProj,
+      propertyType: '2 BHK' as any,
+      budget: '₹85 L - ₹1.1 Cr',
+      assignedStaffId: resolveDefaultAssigneeForContext({
+        currentUser,
+        allStaff,
+        projectName: initialProj,
+        maxNames: 3,
+      }),
+      status: 'New' as LeadStatus,
+      subStatus: 'Warm' as any,
+      priority: 'Medium' as LeadPriority,
+      notes: ''
+    };
+  });
 
   const [newLeadPhoneError, setNewLeadPhoneError] = useState<string | null>(null);
   const [newLeadNameError, setNewLeadNameError] = useState<string | null>(null);
@@ -2386,15 +2406,30 @@ export default function LeadsView({
   // Synchronize default assignment when currentUser changes
   useEffect(() => {
     if (currentUser?.id) {
-      setNewLeadForm(prev => ({
-        ...prev,
-        assignedStaffId: currentUser.id
-      }));
+      setNewLeadForm(prev => {
+        const nextProj = prev.projectInterested || defaultLeadProject;
+        return {
+          ...prev,
+          projectInterested: nextProj,
+          assignedStaffId: resolveDefaultAssigneeForContext({
+            currentUser,
+            allStaff,
+            projectName: nextProj,
+            maxNames: 3,
+          })
+        };
+      });
     }
-  }, [currentUser?.id]);
+  }, [currentUser?.id, defaultLeadProject, allStaff]);
 
   const handleOpenAddLeadModal = () => {
-    const allowed = getAllowedAssignees(currentUser, allStaff, true);
+    const initialProj = getDefaultProjectForUser(currentUser);
+    const defaultExecId = resolveDefaultAssigneeForContext({
+      currentUser,
+      allStaff,
+      projectName: initialProj,
+      maxNames: 3,
+    });
     setNewLeadForm(prev => ({
       ...prev,
       name: '',
@@ -2402,7 +2437,8 @@ export default function LeadsView({
       email: '',
       alternatePhone: '',
       notes: '',
-      assignedStaffId: currentUser?.id || allowed[0]?.id || ''
+      projectInterested: initialProj,
+      assignedStaffId: defaultExecId
     }));
     setBudgetAmount('85');
     setBudgetUnit('L');
@@ -2554,25 +2590,9 @@ export default function LeadsView({
   const [selectedVisitProperties, setSelectedVisitProperties] = useState<string[]>([]);
   const [customVisitProperty, setCustomVisitProperty] = useState('');
 
-  // Project lists for dropdowns scoped to active branch location
-  const projectList = useMemo(() => getUserScopedProjects(currentUser), [currentUser]);
-  const organizedProjectOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: { id: string; label: string; sub?: string }[] = [];
-    projectList.forEach(raw => {
-      const clean = String(raw || '').trim();
-      const key = clean.toLowerCase();
-      if (!clean || seen.has(key)) return;
-      seen.add(key);
-      const loc = getProjectLocation(clean);
-      options.push({
-        id: clean,
-        label: clean,
-        sub: loc && loc !== 'All Locations' ? `${loc} Branch` : undefined,
-      });
-    });
-    return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
-  }, [projectList]);
+  // Project lists for dropdowns scoped uniformly via shared leadAssignmentUtils helper
+  const projectList = useMemo(() => getConsistentProjectsList(currentUser), [currentUser]);
+  const organizedProjectOptions = useMemo(() => getConsistentProjectOptions(currentUser), [currentUser]);
 
   const sourceList = [
     'Meta Ads',
@@ -4105,9 +4125,8 @@ export default function LeadsView({
       action: 'Lead Registered',
       details: `Registered lead via ${newLeadForm.source} for ${newLeadForm.projectInterested} (${newLeadForm.propertyType}).`
     };
-    const assignedStaff = allStaff.find(s => s.id === newLeadForm.assignedStaffId) || currentUser;
-    const finalStaffId = assignedStaff?.id || currentUser?.id || '';
-    const assignedName = assignedStaff?.name || currentUser?.name || 'Unassigned';
+    const selectedStaff = allStaff.find(s => s.id === newLeadForm.assignedStaffId) || null;
+    const finalStaffId = selectedStaff?.id || currentUser?.id || '';
 
     // Enforce role-based assignment restrictions
     const check = isLeadAssigneeAllowed(currentUser, finalStaffId, allStaff);
@@ -4116,25 +4135,23 @@ export default function LeadsView({
       return;
     }
 
+    const assignmentFields = buildConsistentLeadAssignmentUpdate({
+      baseLead: newLeadForm,
+      projectInterested: newLeadForm.projectInterested,
+      targetStaff: selectedStaff || currentUser,
+      leadBranch: newLeadForm.city,
+    });
     const isSelf = Boolean(
       currentUser && (
         newLeadForm.assignedStaffId === currentUser.id ||
-        finalStaffId === currentUser.id ||
+        assignmentFields.assignedStaffId === currentUser.id ||
         newLeadForm.assignedStaffId === 'self'
       )
-    );
-    const isManualAssignee = Boolean(
-      isSelf ||
-      (finalStaffId && finalStaffId !== 'unassigned') ||
-      (newLeadForm.assignedStaffId && newLeadForm.assignedStaffId !== 'unassigned' && newLeadForm.assignedStaffId !== '')
     );
 
     onAddLead({
       ...newLeadForm,
-      assignedStaffId: finalStaffId,
-      assignedTo: assignedName,
-      isManuallyAssigned: isManualAssignee,
-      transferLocked: isManualAssignee,
+      ...assignmentFields,
       isSelfAssigned: isSelf,
       name: rawName,
       phone: phoneCheck.normalized,
@@ -4145,7 +4162,8 @@ export default function LeadsView({
     });
 
     setIsAddModalOpen(false);
-    // Reset form
+    // Reset form using consistent default project & executive
+    const resetProject = getDefaultProjectForUser(currentUser);
     setNewLeadForm({
       name: '',
       email: '',
@@ -4154,10 +4172,15 @@ export default function LeadsView({
       city: 'Mumbai',
       source: 'Meta Ads',
       campaign: '',
-      projectInterested: 'GrowMore Imperial Palms',
+      projectInterested: resetProject,
       propertyType: '2 BHK',
       budget: '₹85 L - ₹1.1 Cr',
-      assignedStaffId: currentUser?.id || allStaff[0]?.id || '',
+      assignedStaffId: resolveDefaultAssigneeForContext({
+        currentUser,
+        allStaff,
+        projectName: resetProject,
+        maxNames: 3,
+      }),
       status: 'New',
       subStatus: 'Warm' as any,
       priority: 'Medium',
@@ -4226,27 +4249,22 @@ export default function LeadsView({
         details: changesList.join(' • ')
       };
 
-      const targetStaff = allStaff.find(s => s.id === editLeadForm.assignedStaffId);
+      const targetStaff = allStaff.find(s => s.id === editLeadForm.assignedStaffId) || null;
       const isUnassigning = editLeadForm.assignedStaffId === 'unassigned' || !editLeadForm.assignedStaffId;
-      const targetName = isUnassigning ? 'Unassigned' : (targetStaff ? targetStaff.name : (editLeadForm.assignedTo || 'Unassigned'));
-      const isTelecaller = targetStaff && (
-        targetStaff.role === 'Telecaller' ||
-        (targetStaff.designation || '').toLowerCase().includes('telecaller') ||
-        targetStaff.id === 'emp_9' ||
-        isNeetuOrNitu(targetName)
-      );
+      const assignmentFields = buildConsistentLeadAssignmentUpdate({
+        baseLead: editLeadForm,
+        projectInterested: editLeadForm.projectInterested,
+        targetStaff,
+        isUnassigning,
+        leadBranch: editLeadForm.branch,
+      });
 
       const updatedLead: Lead = {
         ...editLeadForm,
         name: rawName,
         phone: phoneCheck.normalized,
-        assignedStaffId: isUnassigning ? '' : editLeadForm.assignedStaffId,
-        assignedTo: targetName,
-        telecallerStaffId: isTelecaller ? editLeadForm.assignedStaffId : (isUnassigning ? '' : (editLeadForm.telecallerStaffId || editLeadForm.assignedStaffId)),
-        telecallerName: isTelecaller ? targetName : (isUnassigning ? '' : (editLeadForm.telecallerName || targetName)),
+        ...assignmentFields,
         budget: editLeadForm.budget.trim() || 'No Budget',
-        isManuallyAssigned: !isUnassigning,
-        transferLocked: !isUnassigning,
         changeLogs: [newLog, ...(originalLead?.changeLogs || [])]
       };
 
@@ -4594,7 +4612,7 @@ export default function LeadsView({
     setFollowUpLead(targetLead);
     setFollowUpType(initialType);
     setSiteVisitConfirmation('Confirmed');
-    setFollowUpProject(targetLead.projectInterested || MASTER_PROJECTS_LIST[0] || '');
+    setFollowUpProject(targetLead.projectInterested || getDefaultProjectForUser(currentUser) || '');
     setFollowUpNotes(initialType === 'Site Visit' ? 'Scheduled Site Visit' : '');
     const today = new Date().toISOString().split('T')[0];
     const now = new Date();
@@ -5390,7 +5408,7 @@ export default function LeadsView({
     setBookingCustomerEmail(lead.bookingCustomerEmail || lead.email || '');
     setBookingCustomerPhone(lead.bookingCustomerPhone || lead.phone || '');
     
-    const existingProject = lead.projectInterested || MASTER_PROJECTS_LIST[0] || '';
+    const existingProject = lead.projectInterested || getDefaultProjectForUser(currentUser) || '';
     setBookingProject(existingProject);
     setCustomProjectInput(existingProject);
     setIsCustomProjectMode(false);
@@ -6937,24 +6955,19 @@ export default function LeadsView({
                           return;
                         }
                         const isUnassigning = targetVal === 'unassigned' || !targetVal;
-                        const targetStaff = allStaff.find(s => s.id === targetVal);
-                        const targetName = isUnassigning ? 'Unassigned' : (targetStaff ? targetStaff.name : 'Unassigned');
-                        const isTelecaller = targetStaff && (
-                          targetStaff.role === 'Telecaller' ||
-                          (targetStaff.designation || '').toLowerCase().includes('telecaller') ||
-                          targetStaff.id === 'emp_9' ||
-                          isNeetuOrNitu(targetName)
-                        );
+                        const targetStaff = allStaff.find(s => s.id === targetVal) || null;
+                        const assignmentFields = buildConsistentLeadAssignmentUpdate({
+                          baseLead: activeDetailLead,
+                          projectInterested: activeDetailLead.projectInterested || activeDetailLead.project,
+                          targetStaff,
+                          isUnassigning,
+                          leadBranch: activeDetailLead.branch,
+                        });
+                        const targetName = assignmentFields.assignedTo;
                         const nowStr = formatDate(new Date());
                         const updated: Lead = {
                           ...activeDetailLead,
-                          assignedStaffId: isUnassigning ? '' : targetVal,
-                          assignedTo: targetName,
-                          telecallerStaffId: isTelecaller ? targetVal : (isUnassigning ? '' : (activeDetailLead.telecallerStaffId || targetVal)),
-                          telecallerName: isTelecaller ? targetName : (isUnassigning ? '' : (activeDetailLead.telecallerName || targetName)),
-                          branch: targetStaff?.location || activeDetailLead.branch,
-                          isManuallyAssigned: !isUnassigning,
-                          transferLocked: !isUnassigning,
+                          ...assignmentFields,
                           changeLogs: [{
                             id: `log_trans_${Date.now()}`,
                             timestamp: nowStr,
@@ -6975,10 +6988,17 @@ export default function LeadsView({
                       options={[
                         { id: 'unassigned', label: 'Unassigned' },
                         { id: 'ROUTE_AUTO_ASSIGN', label: '⚡ Transfer as per Active Route Rules' },
-                        ...allStaff.filter(s => !isAdminStaff(s)).map(s => ({
-                          id: s.id,
-                          label: `${s.name} (${s.location || s.role})`,
-                          sub: s.designation || s.role
+                        ...getConsistentAssigneeOptions({
+                          currentUser,
+                          allStaff,
+                          projectName: activeDetailLead.projectInterested || activeDetailLead.project,
+                          leadBranch: activeDetailLead.branch,
+                          existingAssignedStaffId: activeDetailLead.assignedStaffId,
+                          maxNames: 3,
+                        }).map(opt => ({
+                          id: opt.id,
+                          label: `${opt.label} (${opt.staff.location || opt.staff.role})`,
+                          sub: opt.sub
                         }))
                       ]}
                     />
@@ -10441,11 +10461,28 @@ export default function LeadsView({
                   className="text-xs bg-slate-800 border border-slate-700 text-white font-bold rounded-xl p-2 focus:outline-none w-56 cursor-pointer"
                 >
                   <option value="">Select Executive / Branch Head...</option>
-                  {allStaff.filter(s => !isAdminStaff(s)).map(s => (
-                    <option key={s.id} value={s.id}>
-                      👤 {s.name} ({s.location || s.designation || s.role})
-                    </option>
-                  ))}
+                  {(() => {
+                    const selectedFollowUpLeads = selectedLeadIds
+                      .map(id => leads.find(l => l.id === id))
+                      .filter(Boolean) as Lead[];
+                    const commonProj = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.projectInterested || '') === (selectedFollowUpLeads[0].projectInterested || ''))
+                      ? selectedFollowUpLeads[0].projectInterested
+                      : '';
+                    const commonBranch = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.branch || '') === (selectedFollowUpLeads[0].branch || ''))
+                      ? selectedFollowUpLeads[0].branch
+                      : '';
+                    return getConsistentAssigneeOptions({
+                      currentUser,
+                      allStaff,
+                      projectName: commonProj,
+                      leadBranch: commonBranch,
+                      maxNames: 3,
+                    }).map(opt => (
+                      <option key={opt.id} value={opt.id}>
+                        👤 {opt.label} ({opt.sub})
+                      </option>
+                    ));
+                  })()}
                 </select>
 
                 <button
@@ -10458,11 +10495,15 @@ export default function LeadsView({
                     selectedLeadIds.forEach(id => {
                       const lead = leads.find(l => l.id === id);
                       if (lead && onUpdateLead) {
+                        const assignmentFields = buildConsistentLeadAssignmentUpdate({
+                          baseLead: lead,
+                          projectInterested: lead.projectInterested || lead.project,
+                          targetStaff,
+                          leadBranch: lead.branch,
+                        });
                         onUpdateLead({
                           ...lead,
-                          assignedStaffId: targetStaff.id,
-                          assignedTo: targetStaff.name,
-                          branch: targetStaff.location || lead.branch,
+                          ...assignmentFields,
                           changeLogs: [
                             {
                               id: `log_transfer_${Date.now()}_${Math.random()}`,
@@ -12011,15 +12052,16 @@ export default function LeadsView({
                             return;
                           }
                           const isUnassigning = newStaffId === 'unassigned' || !newStaffId;
-                          const targetStaffObj = allStaff.find(s => s.id === newStaffId);
-                          const targetName = isUnassigning ? 'Unassigned' : (targetStaffObj ? targetStaffObj.name : 'Unassigned');
-                          const isTelecaller = targetStaffObj && (
-                            targetStaffObj.role === 'Telecaller' ||
-                            (targetStaffObj.designation || '').toLowerCase().includes('telecaller') ||
-                            targetStaffObj.id === 'emp_9' ||
-                            isNeetuOrNitu(targetName)
-                          );
+                          const targetStaffObj = allStaff.find(s => s.id === newStaffId) || null;
                           if ((targetStaffObj || isUnassigning) && selectedLead) {
+                            const assignmentFields = buildConsistentLeadAssignmentUpdate({
+                              baseLead: selectedLead,
+                              projectInterested: selectedLead.projectInterested || selectedLead.project,
+                              targetStaff: targetStaffObj,
+                              isUnassigning,
+                              leadBranch: selectedLead.branch,
+                            });
+                            const targetName = assignmentFields.assignedTo;
                             const nowStr = formatDate(new Date());
                             const transferLog: LeadLog = {
                               id: `log_transfer_${Date.now()}`,
@@ -12033,13 +12075,7 @@ export default function LeadsView({
                             };
                             const updatedLead: Lead = {
                               ...selectedLead,
-                              assignedStaffId: isUnassigning ? '' : newStaffId,
-                              assignedTo: targetName,
-                              telecallerStaffId: isTelecaller ? newStaffId : (isUnassigning ? '' : (selectedLead.telecallerStaffId || newStaffId)),
-                              telecallerName: isTelecaller ? targetName : (isUnassigning ? '' : (selectedLead.telecallerName || targetName)),
-                              branch: targetStaffObj?.location || selectedLead.branch,
-                              isManuallyAssigned: !isUnassigning,
-                              transferLocked: !isUnassigning,
+                              ...assignmentFields,
                               changeLogs: [transferLog, ...(selectedLead.changeLogs || [])]
                             };
                             onUpdateLead(updatedLead);
@@ -12051,13 +12087,18 @@ export default function LeadsView({
                         options={[
                           { id: 'unassigned', label: 'Unassigned' },
                           { id: 'ROUTE_AUTO_ASSIGN', label: '⚡ Transfer via Active Route Rules' },
-                          ...allStaff
-                            .filter(s => !isAdminStaff(s) && (currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (s.location && currentUser.location && s.location.toLowerCase() === currentUser.location.toLowerCase())))
-                            .map(s => ({
-                              id: s.id,
-                              label: `${s.name} (${s.location || s.role.split(' ')[0]})`,
-                              sub: s.designation || s.role
-                            }))
+                          ...getConsistentAssigneeOptions({
+                            currentUser,
+                            allStaff,
+                            projectName: selectedLead.projectInterested || selectedLead.project,
+                            leadBranch: selectedLead.branch,
+                            existingAssignedStaffId: selectedLead.assignedStaffId,
+                            maxNames: 3,
+                          }).map(opt => ({
+                            id: opt.id,
+                            label: `${opt.label} (${opt.staff.location || opt.staff.role.split(' ')[0]})`,
+                            sub: opt.sub
+                          }))
                         ]}
                       />
                     </div>
@@ -12772,7 +12813,20 @@ export default function LeadsView({
                     showAllOption={false}
                     allowCustomValue={true}
                     value={newLeadForm.projectInterested}
-                    onChange={(val) => setNewLeadForm({ ...newLeadForm, projectInterested: val })}
+                    onChange={(val) => {
+                      const nextStaffId = resolveDefaultAssigneeForContext({
+                        currentUser,
+                        allStaff,
+                        projectName: val,
+                        preferredStaffId: newLeadForm.assignedStaffId,
+                        maxNames: 3,
+                      });
+                      setNewLeadForm({
+                        ...newLeadForm,
+                        projectInterested: val,
+                        assignedStaffId: nextStaffId,
+                      });
+                    }}
                     options={organizedProjectOptions}
                     className="w-full"
                     buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500"
@@ -12843,34 +12897,25 @@ export default function LeadsView({
                       </span>
                     )}
                   </div>
-                  <select
+                  <SearchableSelect
+                    label="Sales Executive"
+                    icon={User}
+                    showAllOption={false}
+                    placeholder="Select sales executive..."
                     value={newLeadForm.assignedStaffId}
-                    onChange={(e) => setNewLeadForm({ ...newLeadForm, assignedStaffId: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500 focus:outline-none cursor-pointer"
-                  >
-                    {currentUser && (
-                      <option value={currentUser.id}>
-                        👤 Assign to Self ({currentUser.name} · {currentUser.role || 'Executive'})
-                      </option>
-                    )}
-                    {(() => {
-                      const allowedAssignees = getAllowedAssignees(currentUser, allStaff, true);
-                      const otherAssignees = allowedAssignees.filter(s => s.id !== currentUser?.id);
-                      if (otherAssignees.length === 0) return null;
-                      const optGroupLabel = isSuperAdminOrDirector(currentUser)
-                        ? "Or Assign to Any Team Member"
-                        : "Or Assign to Branch Team Member";
-                      return (
-                        <optgroup label={optGroupLabel}>
-                          {otherAssignees.map(s => (
-                            <option key={s.id} value={s.id}>
-                              {s.name} ({s.location ? `${s.location} · ` : ''}{s.designation || s.role})
-                            </option>
-                          ))}
-                        </optgroup>
-                      );
-                    })()}
-                  </select>
+                    onChange={(val) => setNewLeadForm({ ...newLeadForm, assignedStaffId: val })}
+                    options={getConsistentAssigneeOptions({
+                      currentUser,
+                      allStaff,
+                      projectName: newLeadForm.projectInterested,
+                      leadBranch: newLeadForm.city,
+                      existingAssignedStaffId: newLeadForm.assignedStaffId,
+                      maxNames: 3,
+                    })}
+                    className="w-full"
+                    buttonClassName="w-full bg-slate-50 border border-slate-300 text-slate-800 font-bold rounded-lg p-2.5 text-sm sm:text-xs focus:border-emerald-500"
+                    dropdownClassName="w-full min-w-0 sm:min-w-[240px]"
+                  />
                 </div>
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Priority Level</label>
@@ -13027,8 +13072,25 @@ export default function LeadsView({
                     showAllOption={false}
                     allowCustomValue={true}
                     value={editLeadForm.projectInterested}
-                    onChange={(val) => setEditLeadForm({ ...editLeadForm, projectInterested: val })}
-                    options={organizedProjectOptions}
+                    onChange={(val) => {
+                      const nextStaffId = resolveDefaultAssigneeForContext({
+                        currentUser,
+                        allStaff,
+                        projectName: val,
+                        leadBranch: editLeadForm.branch,
+                        preferredStaffId: editLeadForm.assignedStaffId,
+                        maxNames: 3,
+                      });
+                      const matchedStaff = allStaff.find(s => s.id === nextStaffId) || null;
+                      setEditLeadForm({
+                        ...editLeadForm,
+                        projectInterested: val,
+                        project: val,
+                        assignedStaffId: nextStaffId,
+                        assignedTo: matchedStaff?.name || editLeadForm.assignedTo,
+                      });
+                    }}
+                    options={getConsistentProjectOptions(currentUser, [editLeadForm.projectInterested])}
                     className="w-full"
                     buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-lg p-2.5 focus:border-emerald-500"
                     dropdownClassName="w-full min-w-[240px]"
@@ -13138,36 +13200,42 @@ export default function LeadsView({
                 )}
                 <div>
                   <label className="block text-slate-500 font-medium mb-1.5">Assignee</label>
-                  <select
+                  <SearchableSelect
+                    label="Sales Executive"
+                    icon={User}
+                    showAllOption={false}
+                    placeholder="Select sales executive..."
                     value={editLeadForm.assignedStaffId || 'unassigned'}
-                    onChange={(e) => {
-                      const staffId = e.target.value;
+                    onChange={(staffId) => {
                       const isUnassigning = staffId === 'unassigned' || !staffId;
-                      const targetStaff = allStaff.find(s => s.id === staffId);
-                      const targetName = isUnassigning ? 'Unassigned' : (targetStaff ? targetStaff.name : 'Unassigned');
-                      const isTelecaller = targetStaff && (
-                        targetStaff.role === 'Telecaller' ||
-                        (targetStaff.designation || '').toLowerCase().includes('telecaller') ||
-                        targetStaff.id === 'emp_9' ||
-                        isNeetuOrNitu(targetName)
-                      );
+                      const targetStaff = allStaff.find(s => s.id === staffId) || null;
+                      const assignmentFields = buildConsistentLeadAssignmentUpdate({
+                        baseLead: editLeadForm,
+                        projectInterested: editLeadForm.projectInterested,
+                        targetStaff,
+                        isUnassigning,
+                        leadBranch: editLeadForm.branch,
+                      });
                       setEditLeadForm({
                         ...editLeadForm,
-                        assignedStaffId: isUnassigning ? '' : staffId,
-                        assignedTo: targetName,
-                        telecallerStaffId: isTelecaller ? staffId : (isUnassigning ? '' : (editLeadForm.telecallerStaffId || staffId)),
-                        telecallerName: isTelecaller ? targetName : (isUnassigning ? '' : (editLeadForm.telecallerName || targetName)),
-                        branch: targetStaff?.location || editLeadForm.branch,
-                        isManuallyAssigned: !isUnassigning,
-                        transferLocked: !isUnassigning
+                        ...assignmentFields,
                       });
                     }}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-2.5 focus:border-emerald-500 focus:outline-none"
-                  >
-                    {allStaff.filter(s => !isAdminStaff(s)).map(s => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.location ? `${s.location} · ` : ''}{s.designation || s.role})</option>
-                    ))}
-                  </select>
+                    options={[
+                      { id: 'unassigned', label: 'Unassigned', sub: 'No Executive Assigned' },
+                      ...getConsistentAssigneeOptions({
+                        currentUser,
+                        allStaff,
+                        projectName: editLeadForm.projectInterested,
+                        leadBranch: editLeadForm.branch,
+                        existingAssignedStaffId: editLeadForm.assignedStaffId,
+                        maxNames: 3,
+                      }),
+                    ]}
+                    className="w-full"
+                    buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-lg p-2.5 focus:border-emerald-500"
+                    dropdownClassName="w-full min-w-[240px]"
+                  />
                 </div>
 
               </div>
@@ -14733,7 +14801,7 @@ export default function LeadsView({
 
                             <div className="pt-1">
                               <span className="px-3 py-1 text-[9.5px] font-black uppercase text-slate-400 tracking-wider block">🏢 Master Projects List</span>
-                              {getStoredMasterProjects()
+                              {getConsistentProjectsList(currentUser)
                                 .filter(p => !bookingProjectSearch || p.toLowerCase().includes(bookingProjectSearch.toLowerCase()))
                                 .map(proj => (
                                   <button

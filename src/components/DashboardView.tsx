@@ -51,6 +51,10 @@ import { isLeadWhatsAppContacted } from '../utils/whatsappUtils';
 import { isLeadUntouchedOrInactive24h, isLeadNewEnquiry, isLeadArrivedLast24Hours, isCasaCityLead, isBookedLead, isBookingCompleted, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted, isRevisitCompleted, getStoredRoutingRules, isRuleMatchingLead, isLeadAssignedToUser, getLeadBranch, parseAgreementValue } from '../leadRouting';
 import { isOverdueFollowup, getSharedCrmMetrics, getSiteVisitsMetric, getBookingsWonMetric, getTotalLeadsMetric, getAchievedBookings } from '../services/crmMetricsService';
 import { getStoredBranchTargets, subscribeToBranchTargets } from '../services/targetService';
+import {
+  isRelevantSalesAssignee,
+  resolveStaffAssignmentBranch,
+} from '../utils/leadAssignmentUtils';
 import { isLeadYesterdayOnwards } from '../utils/dateUtils';
 import { UnassignedLeadsAlertBanner } from './UnassignedLeadsAlertBanner';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../utils/callUtils';
@@ -1422,7 +1426,11 @@ export default function DashboardView({
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {allStaff
-                .filter(s => s.location && s.location.toLowerCase() === activeBranch.toLowerCase())
+                .filter(
+                  s =>
+                    isRelevantSalesAssignee(s) &&
+                    resolveStaffAssignmentBranch(s).toLowerCase() === activeBranch.toLowerCase()
+                )
                 .map(member => {
                   const memberLeadsCount = leads.filter(l => l.assignedStaffId === member.id).length;
                   return (
@@ -1442,7 +1450,11 @@ export default function DashboardView({
                               if (camp.includes(target) || (target === 'township' && (camp.includes('township') || camp.includes('towanship')))) {
                                 onUpdateLead({
                                   ...l,
-                                  assignedStaffId: member.id
+                                  assignedStaffId: member.id,
+                                  assignedTo: member.name,
+                                  branch: resolveStaffAssignmentBranch(member) || activeBranch,
+                                  isManuallyAssigned: true,
+                                  transferLocked: true,
                                 });
                               }
                             });

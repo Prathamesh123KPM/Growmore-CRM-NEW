@@ -1,6 +1,8 @@
 import type { Lead, Staff } from '../types';
 import { formatDate } from './formatUtils';
 import { isAccountantUser } from './accountantBookingUtils';
+import { isStaffDeleted } from './deletedRecords';
+import { isSuperAdminOrDirector } from '../auth/permissionService';
 
 export type BulkLeadTransferMode = 'branch' | 'employee';
 
@@ -26,10 +28,11 @@ export function normalizeTransferBranchName(raw?: string | null): string {
 
 function isStaffEligibleForAssignment(staff: Staff): boolean {
   if (!staff) return false;
+  if (isStaffDeleted(staff)) return false;
   if (staff.status && String(staff.status).toLowerCase().trim() !== 'active') return false;
+  if (isSuperAdminOrDirector(staff) || isAccountantUser(staff)) return false;
   const roleLower = String(staff.role || '').toLowerCase();
   const desigLower = String(staff.designation || '').toLowerCase();
-  if (isAccountantUser(staff)) return false;
   if (roleLower === 'accountant' || roleLower === 'director' || desigLower.includes('md & ceo')) {
     return false;
   }

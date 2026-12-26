@@ -61,6 +61,14 @@ import {
   buildBulkTransferLeadUpdates,
   BulkLeadTransferMode
 } from '../../utils/bulkLeadTransferUtils';
+import {
+  getConsistentProjectOptions,
+  getDefaultProjectForUser,
+  getConsistentAssigneeOptions,
+  getRelevantAssignableStaff,
+  resolveDefaultAssigneeForContext,
+  buildConsistentLeadAssignmentUpdate,
+} from '../../utils/leadAssignmentUtils';
 import { upsertScheduledFollowUpReminder } from '../../utils/followUpNotificationUtils';
 
 export interface SearchableDropdownOption {
@@ -631,7 +639,7 @@ export function NewLeadPage({
   allStaff?: Staff[];
 }) {
   const liveStaff = useLiveStaff(allStaff);
-  const masterProjects = React.useMemo(() => getUserScopedProjects(currentUser), [currentUser]);
+  const projectOptions = React.useMemo(() => getConsistentProjectOptions(currentUser), [currentUser]);
   const masterSources = [
     'Walk-in',
     'Meta Ads',
@@ -654,27 +662,31 @@ export function NewLeadPage({
   const [phone, setPhone] = React.useState('');
   const [phoneError, setPhoneError] = React.useState<string | null>(null);
   const [email, setEmail] = React.useState('');
-  const [project, setProject] = React.useState(masterProjects[0] || 'Boisar Township');
+  const [project, setProject] = React.useState(() => getDefaultProjectForUser(currentUser) || 'Shree Super Homez');
   const [propertyType, setPropertyType] = React.useState('1 BHK');
   const [transactionType, setTransactionType] = React.useState('Buy');
   const [source, setSource] = React.useState('Walk-in');
   const [budget, setBudget] = React.useState('₹ 15 L - 25 L');
-  const allowedStaff = React.useMemo(() => getAllowedAssignees(currentUser, allStaff, true), [currentUser, allStaff]);
-  const defaultStaff = currentUser || allowedStaff[0] || (allStaff && allStaff[0]) || { id: 'emp_1', name: 'Sandeep Sharma' };
-  const [assignedStaffId, setAssignedStaffId] = React.useState(currentUser?.id || defaultStaff.id);
+  const [assignedStaffId, setAssignedStaffId] = React.useState(() =>
+    resolveDefaultAssigneeForContext({
+      currentUser,
+      allStaff: liveStaff,
+      projectName: getDefaultProjectForUser(currentUser) || 'Shree Super Homez',
+      maxNames: 3,
+    })
+  );
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [successMessage, setSuccessMessage] = React.useState('');
 
   const staffOptions = React.useMemo(() => {
-    const list: { id: string; label: string; subtext?: string }[] = [];
-    if (currentUser) {
-      list.push({ id: currentUser.id, label: `👤 Assign to Self (${currentUser.name})`, subtext: `${currentUser.role || 'Staff'} · Self` });
-    }
-    allowedStaff.filter(s => s.id !== currentUser?.id).forEach(s => {
-      list.push({ id: s.id, label: s.name, subtext: `${s.location ? `${s.location} · ` : ''}${s.designation || s.role}` });
+    return getConsistentAssigneeOptions({
+      currentUser,
+      allStaff: liveStaff,
+      projectName: project,
+      existingAssignedStaffId: assignedStaffId,
+      maxNames: 3,
     });
-    return list;
-  }, [currentUser, allowedStaff]);
+  }, [currentUser, liveStaff, project, assignedStaffId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -692,25 +704,25 @@ export function NewLeadPage({
     setPhoneError(null);
     const normalizedPhone = phoneCheck.normalized;
 
-    const selectedStaff = (allStaff || []).find(s => s.id === assignedStaffId) || currentUser || defaultStaff;
+    const selectedStaff = (liveStaff || []).find(s => s.id === assignedStaffId) || currentUser || null;
     const finalStaffId = selectedStaff ? selectedStaff.id : (assignedStaffId || currentUser?.id || '');
     const assignedName = selectedStaff ? selectedStaff.name : (currentUser?.name || 'Unassigned');
 
     // Enforce role-based assignment restrictions
-    const check = isLeadAssigneeAllowed(currentUser, finalStaffId, allStaff);
+    const check = isLeadAssigneeAllowed(currentUser, finalStaffId, liveStaff);
     if (!check.allowed) {
       alert(check.reason || 'You are not authorized to assign leads to this staff member.');
       return;
     }
 
     setIsSubmitting(true);
+    const assignmentFields = buildConsistentLeadAssignmentUpdate({
+      projectInterested: project || getDefaultProjectForUser(currentUser),
+      targetStaff: selectedStaff,
+    });
     const isSelf = Boolean(
-      (currentUser && (finalStaffId === currentUser.id || assignedStaffId === currentUser.id || assignedStaffId === 'self')) ||
+      (currentUser && (assignmentFields.assignedStaffId === currentUser.id || assignedStaffId === 'self')) ||
       (currentUser && selectedStaff && selectedStaff.id === currentUser.id)
-    );
-    const isManual = Boolean(
-      isSelf ||
-      (finalStaffId && finalStaffId !== 'unassigned' && finalStaffId !== '')
     );
 
     const currentLeads = getRealCrmLeads();
@@ -731,22 +743,18 @@ export function NewLeadPage({
       name: fullName.trim(),
       phone: normalizedPhone,
       email: email.trim() || '',
-      city: 'Palghar / Boisar',
+      city: assignmentFields.branch || 'Boisar',
       propertyType: propertyType,
       transactionType: transactionType,
-      projectInterested: project || masterProjects[0] || 'Boisar Township',
       source: source || 'Walk-in',
       budget: budget.trim() || '₹ 15 L - 25 L',
       status: 'New Lead',
       subStatus: 'Warm',
       priority: 'High',
       createdDate: new Date().toISOString().split('T')[0],
-      assignedStaffId: finalStaffId,
-      assignedTo: assignedName,
-      isManuallyAssigned: isManual,
-      transferLocked: isManual,
+      ...assignmentFields,
       isSelfAssigned: isSelf,
-      notes: `Manually registered lead (${propertyType} - ${transactionType}) for ${project} via ${source}`,
+      notes: `Manually registered lead (${propertyType} - ${transactionType}) for ${assignmentFields.projectInterested} via ${source}`,
       visitHistory: [],
       followUpHistory: []
     });
@@ -891,8 +899,19 @@ export function NewLeadPage({
             label="Interested Project"
             icon={Building2}
             value={project}
-            onChange={(val) => setProject(val)}
-            options={masterProjects.map(p => ({ id: p, label: p }))}
+            onChange={(val) => {
+              setProject(val);
+              setAssignedStaffId(prev =>
+                resolveDefaultAssigneeForContext({
+                  currentUser,
+                  allStaff: liveStaff,
+                  projectName: val,
+                  preferredStaffId: prev,
+                  maxNames: 3,
+                })
+              );
+            }}
+            options={projectOptions}
             placeholder="Select project..."
           />
 
@@ -6625,18 +6644,29 @@ export function SmartListLeadsPage({
   const bulkBranchOptions = React.useMemo(() => buildBulkTransferBranchOptions(liveStaff), [liveStaff]);
 
   const bulkAssignableStaff = React.useMemo(() => {
-    const allowed = getAllowedAssignees(currentUser, liveStaff, true) || [];
-    const seen = new Set<string>();
-    return allowed.filter(s => {
-      if (!s || isAdminStaff(s)) return false;
-      if (s.status && String(s.status).toLowerCase().trim() !== 'active') return false;
-      const roleLower = String(s.role || '').toLowerCase();
-      if (roleLower.includes('account')) return false;
-      if (seen.has(s.id)) return false;
-      seen.add(s.id);
-      return true;
+    const selectedSet = new Set(selectedLeads);
+    const chosenLeads = formattedLeads
+      .filter(r => selectedSet.has(r.id) || (r.rawId && selectedSet.has(r.rawId)))
+      .map(r => r.rawLead)
+      .filter(Boolean) as Lead[];
+    const commonProj =
+      chosenLeads.length > 0 &&
+      chosenLeads.every(l => (l.projectInterested || '') === (chosenLeads[0].projectInterested || ''))
+        ? chosenLeads[0].projectInterested
+        : '';
+    const commonBranch =
+      chosenLeads.length > 0 &&
+      chosenLeads.every(l => (l.branch || '') === (chosenLeads[0].branch || ''))
+        ? chosenLeads[0].branch
+        : '';
+    return getRelevantAssignableStaff({
+      currentUser,
+      allStaff: liveStaff,
+      projectName: commonProj,
+      leadBranch: commonBranch,
+      maxNames: 3,
     });
-  }, [currentUser, liveStaff]);
+  }, [currentUser, liveStaff, selectedLeads, formattedLeads]);
 
   const openBulkTransferModal = (mode: BulkLeadTransferMode) => {
     setIsBulkMenuOpen(false);

@@ -4,7 +4,13 @@ import {
   FileText, Users, Building2, RefreshCw, Trash2, Check, ArrowRight
 } from 'lucide-react';
 import { Staff, Lead } from '../types';
-import { getStoredMasterProjects } from '../projectsData';
+import {
+  getConsistentProjectsList,
+  getConsistentAssigneeOptions,
+  getRelevantAssignableStaff,
+  buildConsistentLeadAssignmentUpdate,
+  resolveDefaultAssigneeForContext,
+} from '../utils/leadAssignmentUtils';
 import { normalizePhone10, formatPhoneWithPlus91 } from '../utils/leadDedupeAndMergeUtils';
 import { sanitizeLeadInsertTimestamps } from '../utils/metaTimestampUtils';
 import { formatDate, formatINR } from '../utils/formatUtils';
@@ -69,7 +75,17 @@ export function BulkUploadLeadsModal({
   const [parseError, setParseError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const masterProjects = useMemo(() => getStoredMasterProjects(), []);
+  const masterProjects = useMemo(() => getConsistentProjectsList(currentUser), [currentUser]);
+  const bulkAssigneeOptions = useMemo(
+    () =>
+      getConsistentAssigneeOptions({
+        currentUser,
+        allStaff,
+        projectName: selectedProject !== 'Auto-Detect from CSV' ? selectedProject : '',
+        maxNames: 3,
+      }),
+    [currentUser, allStaff, selectedProject]
+  );
 
   // Quick lookup of existing phones
   const existingPhoneSet = useMemo(() => {
@@ -293,7 +309,12 @@ export function BulkUploadLeadsModal({
       let reEnquiredCount = 0;
 
       const leadsToEmit: Partial<Lead>[] = [];
-      const staffList = allStaff.filter(s => s.status === 'Active');
+      const staffList = getRelevantAssignableStaff({
+        currentUser,
+        allStaff,
+        projectName: selectedProject !== 'Auto-Detect from CSV' ? selectedProject : '',
+        maxNames: 3,
+      });
 
       parsedRows.forEach((row, idx) => {
         // Duplicate Check
@@ -314,27 +335,51 @@ export function BulkUploadLeadsModal({
         if (selectedProject !== 'Auto-Detect from CSV' && selectedProject) {
           finalProject = selectedProject;
         }
+        const resolvedProject = finalProject || masterProjects[0] || 'Mahadev Complex';
 
         // Staff Assignment Resolution
-        let assignedName = row.assignedTo;
-        let assignedId = 'unassigned';
+        let assignedStaffObj: Staff | null = null;
 
         if (assigneeMode === 'round_robin' && staffList.length > 0) {
-          const targetStaff = staffList[idx % staffList.length];
-          assignedName = targetStaff.name;
-          assignedId = targetStaff.id;
+          assignedStaffObj = staffList[idx % staffList.length];
         } else if (assigneeMode !== 'auto' && assigneeMode) {
-          const targetStaff = staffList.find(s => s.id === assigneeMode || s.name === assigneeMode);
-          if (targetStaff) {
-            assignedName = targetStaff.name;
-            assignedId = targetStaff.id;
-          } else {
-            assignedName = assigneeMode;
-          }
-        } else if (!assignedName) {
-          assignedName = currentUser?.name || 'Sandeep Sharma';
-          assignedId = currentUser?.id || 'emp_1';
+          assignedStaffObj =
+            allStaff.find(s => s.id === assigneeMode || s.name === assigneeMode) ||
+            staffList.find(s => s.id === assigneeMode || s.name === assigneeMode) ||
+            null;
+        } else if (row.assignedTo) {
+          const rowNameLower = row.assignedTo.trim().toLowerCase();
+          assignedStaffObj =
+            allStaff.find(s => s.name.trim().toLowerCase() === rowNameLower) || null;
         }
+
+        if (!assignedStaffObj && assigneeMode !== 'auto') {
+          const defaultId = resolveDefaultAssigneeForContext({
+            currentUser,
+            allStaff,
+            projectName: resolvedProject,
+            maxNames: 3,
+          });
+          assignedStaffObj = allStaff.find(s => s.id === defaultId) || null;
+        }
+
+        const assignmentFields = assignedStaffObj
+          ? buildConsistentLeadAssignmentUpdate({
+              projectInterested: resolvedProject,
+              targetStaff: assignedStaffObj,
+              leadBranch: row.city,
+            })
+          : {
+              assignedStaffId: 'unassigned',
+              assignedTo: row.assignedTo || 'Unassigned',
+              projectInterested: resolvedProject,
+              project: resolvedProject,
+              branch: row.city || 'Palghar',
+              telecallerStaffId: '',
+              telecallerName: '',
+              isManuallyAssigned: false,
+              transferLocked: false,
+            };
 
         const now = new Date();
         const todayDate = now.toISOString().split('T')[0];
@@ -357,15 +402,13 @@ export function BulkUploadLeadsModal({
           name: row.name || 'Bulk Upload Lead',
           phone: row.phone || `+91 98000 ${Math.floor(10000 + Math.random() * 90000)}`,
           email: row.email || (row.name ? `${row.name.toLowerCase().replace(/[^a-z0-9]/g, '.')}@lead.crm` : ''),
-          city: row.city || 'Palghar',
+          city: row.city || assignmentFields.branch || 'Palghar',
           budget: row.budget || '₹35 Lakhs',
           propertyType: row.propertyType || '1 BHK',
-          projectInterested: finalProject || 'Mahadev Complex',
           source: selectedSource || row.source || 'Bulk Upload',
           leadSource: selectedSource || row.source || 'Bulk Upload',
           campaign: selectedSource || 'Bulk Lead Ingestion',
-          assignedTo: assignedName,
-          assignedStaffId: assignedId,
+          ...assignmentFields,
           status: 'Prospect',
           priority: 'High',
           createdDate: todayDate,
@@ -653,9 +696,9 @@ export function BulkUploadLeadsModal({
                         className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:border-[#00AFD1]"
                       >
                         <option value="auto">Automatic Routing Rules</option>
-                        <option value="round_robin">Round Robin (Distribute Equally)</option>
-                        {allStaff.filter(s => s.status === 'Active').map(s => (
-                          <option key={s.id} value={s.id}>{s.name} ({s.role})</option>
+                        <option value="round_robin">Round Robin (Relevant Sales Team)</option>
+                        {bulkAssigneeOptions.map(opt => (
+                          <option key={opt.id} value={opt.id}>{opt.label} ({opt.sub})</option>
                         ))}
                       </select>
                     </div>
