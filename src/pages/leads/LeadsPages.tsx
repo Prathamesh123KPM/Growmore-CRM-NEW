@@ -53,7 +53,7 @@ import {
   resolveMissedLeadState,
   completePriorPendingFollowUps
 } from '../../services/crmMetricsService';
-import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../../auth/permissionService';
+import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector, canAuthorizedUserChangeTerminalStage } from '../../auth/permissionService';
 import { debounceSaveLeads } from '../../utils/crmStorage';
 import { useBodyScrollLock } from '../../utils/useBodyScrollLock';
 import {
@@ -69,7 +69,12 @@ import {
   resolveDefaultAssigneeForContext,
   buildConsistentLeadAssignmentUpdate,
 } from '../../utils/leadAssignmentUtils';
-import { upsertScheduledFollowUpReminder } from '../../utils/followUpNotificationUtils';
+import {
+  buildTerminalLeadStageCleanupPatch,
+  isLeadBookedOrTerminalForFollowUp,
+  stopScheduledFollowUpReminders,
+  upsertScheduledFollowUpReminder,
+} from '../../utils/followUpNotificationUtils';
 
 export interface SearchableDropdownOption {
   id: string;
@@ -1804,9 +1809,20 @@ export function DuplicateLeadsPage({
 
   const handleReengagedStageChange = (lead: Lead, nextStageRaw: string) => {
     const nextStage = resolveConfiguredStageName(nextStageRaw, pipelineStages);
+    const terminalPerm = canAuthorizedUserChangeTerminalStage(
+      currentUser,
+      lead,
+      nextStage,
+      liveStaff
+    );
+    if (!terminalPerm.allowed) {
+      alert(terminalPerm.reason || 'This lead stage is locked.');
+      return;
+    }
     const nowStr = formatDate(new Date());
     const cleaned = resolveMissedLeadState(lead, nextStage);
-    const updatedLead: Lead = {
+    const isEnteringTerminal = isLeadBookedOrTerminalForFollowUp({ status: nextStage, stage: nextStage });
+    const updatedLeadBase: Lead = {
       ...cleaned,
       status: nextStage as any,
       stage: nextStage,
@@ -1822,6 +1838,18 @@ export function DuplicateLeadsPage({
         ...(cleaned.changeLogs || [])
       ]
     };
+    const updatedLead: Lead = isEnteringTerminal
+      ? { ...updatedLeadBase, ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, nextStage) }
+      : updatedLeadBase;
+    if (isEnteringTerminal) {
+      stopScheduledFollowUpReminders({
+        leadId: lead.id,
+        displayId: (lead as any).displayId,
+        phone: lead.phone,
+        leadName: lead.name,
+        reason: `Stage updated to ${nextStage}`,
+      });
+    }
 
     if (nextStage.toLowerCase() === 'new lead') {
       commitUpdatedLead(updatedLead, `Updated stage for ${lead.name} to "${nextStage}".`);
@@ -1858,6 +1886,10 @@ export function DuplicateLeadsPage({
   };
 
   const openQuickScheduleModal = (lead: Lead, mode: 'followup' | 'visit') => {
+    if (isLeadBookedOrTerminalForFollowUp(lead)) {
+      alert(`Lead "${lead.name}" is in "${lead.status}" stage and cannot have follow-ups or site visits scheduled.`);
+      return;
+    }
     const today = new Date().toISOString().split('T')[0];
     setQuickScheduleTarget({ lead, mode });
     setQuickScheduleDate(today);
@@ -1870,6 +1902,11 @@ export function DuplicateLeadsPage({
     e.preventDefault();
     if (!quickScheduleTarget) return;
     const { lead, mode } = quickScheduleTarget;
+    if (isLeadBookedOrTerminalForFollowUp(lead)) {
+      alert(`Lead "${lead.name}" is in "${lead.status}" stage and cannot have follow-ups or site visits scheduled.`);
+      setQuickScheduleTarget(null);
+      return;
+    }
     if (mode === 'followup' && !quickScheduleNotes.trim()) {
       alert('Please enter brief follow-up notes before scheduling.');
       return;

@@ -22,6 +22,9 @@ export const DONE_FOLLOWUP_ITEM_STATUSES = new Set([
 
 export const TERMINAL_FOLLOWUP_LEAD_STAGES = new Set([
   'booked',
+  'booking',
+  'booking done',
+  'bookings done',
   'deal closed',
   'won',
   'booking pending approval',
@@ -151,10 +154,84 @@ export function isCallOutcomeConnected(outcome?: string): boolean {
 
 export function isLeadBookedOrTerminalForFollowUp(lead: any): boolean {
   if (!lead) return true;
+  if (typeof lead === 'string') {
+    return TERMINAL_FOLLOWUP_LEAD_STAGES.has(lead.toLowerCase().trim());
+  }
   if (lead.bookedAt || lead.bookingConducted || lead.isBooked) return true;
+  if (String(lead.bookingApprovalStatus || '').toLowerCase().trim() === 'approved') return true;
   const statusLower = String(lead.status || '').toLowerCase().trim();
   const stageLower = String(lead.stage || '').toLowerCase().trim();
   return TERMINAL_FOLLOWUP_LEAD_STAGES.has(statusLower) || TERMINAL_FOLLOWUP_LEAD_STAGES.has(stageLower);
+}
+
+/**
+ * Returns true when a lead is in a locked stage (Unqualified, Lost, or Booking/Booked)
+ * that cannot be auto-modified and requires an authorized user to explicitly reopen/change.
+ */
+export function isLockedTerminalLeadStage(leadOrStatus: any): boolean {
+  if (!leadOrStatus) return false;
+  return isLeadBookedOrTerminalForFollowUp(leadOrStatus);
+}
+
+/**
+ * Cleans up all active/pending follow-up schedules, visit schedules, and reminders
+ * whenever a lead is in Unqualified, Lost, or Booking stages.
+ */
+export function buildTerminalLeadStageCleanupPatch(lead: any, targetStatus?: string) {
+  const nowStr = formatDate(new Date());
+  const nowIso = new Date().toISOString();
+  const finalStatus = targetStatus || lead?.status;
+
+  const updatedFollowUpHistory = (Array.isArray(lead?.followUpHistory) ? lead.followUpHistory : []).map((item: any) => {
+    if (!item) return item;
+    if (isFollowUpItemCompletedOrStopped(item)) return item;
+    return {
+      ...item,
+      status: 'Completed',
+      completed: true,
+      resolved: true,
+      isMissed: false,
+      notificationStatus: 'Stopped',
+      completedAt: item.completedAt || nowStr,
+    };
+  });
+
+  const updatedVisitHistory = (Array.isArray(lead?.visitHistory) ? lead.visitHistory : []).map((v: any) => {
+    if (!v) return v;
+    const vSt = String(v.status || '').toLowerCase().trim();
+    if (vSt === 'scheduled' || vSt === 'pending' || vSt === 'missed' || vSt === '') {
+      return { ...v, status: 'Completed', resolved: true };
+    }
+    return v;
+  });
+
+  const updatedLastFollowUp = lead?.lastFollowUp
+    ? {
+        ...lead.lastFollowUp,
+        status: 'Completed',
+        completed: true,
+        resolved: true,
+        isMissed: false,
+        notificationStatus: 'Stopped',
+        completedAt: lead.lastFollowUp.completedAt || nowStr,
+        nextFollowUpDate: undefined,
+      }
+    : undefined;
+
+  return {
+    ...(finalStatus ? { status: finalStatus, stage: finalStatus } : {}),
+    nextFollowUpDate: undefined,
+    scheduledDate: undefined,
+    followUpDate: undefined,
+    siteVisitScheduledAt: undefined,
+    followUpNotificationStatus: 'Stopped' as const,
+    followUpNotificationStoppedAt: lead?.followUpNotificationStoppedAt || nowIso,
+    siteVisitNotificationStatus: 'Stopped' as const,
+    siteVisitNotificationStoppedAt: lead?.siteVisitNotificationStoppedAt || nowIso,
+    followUpHistory: updatedFollowUpHistory,
+    visitHistory: updatedVisitHistory,
+    ...(updatedLastFollowUp ? { lastFollowUp: updatedLastFollowUp } : {}),
+  };
 }
 
 /**

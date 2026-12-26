@@ -5,6 +5,7 @@ import { isLeadUntouched } from './services/crmMetricsService';
 import { getProjectLocation } from './projectsData';
 import { isStaffDeleted } from './utils/deletedRecords';
 import { canUserAccessBookingRecord, isLeadBookingOrCancelledRecord } from './utils/bookingAccessUtils';
+import { isLeadBookedOrTerminalForFollowUp } from './utils/followUpNotificationUtils';
 
 export interface LeadRoutingRule {
   id: string;
@@ -1171,6 +1172,10 @@ export function process15MinuteUnassignedLeads(
   const assignedLeadIds: string[] = [];
 
   const updatedLeads = leads.map(lead => {
+    // Never auto-assign or reactivate leads already in terminal stages (Unqualified, Lost, Booked)
+    if (isLeadBookedOrTerminalForFollowUp(lead)) {
+      return lead;
+    }
     // 1. Must be currently unassigned
     if (!isLeadActuallyUnassigned(lead, allStaff)) {
       return lead;
@@ -1275,6 +1280,8 @@ export function processSequentialLeadEscalations(leads: Lead[], customRules?: Le
   let hasChanges = false;
 
   const updatedLeads = leads.map(lead => {
+    // Terminal leads (Unqualified, Lost, Booking) must remain untouched by automatic escalations
+    if (isLeadBookedOrTerminalForFollowUp(lead)) return lead;
     // Contact, manual transfers, self-assignments and explicit locks stop automatic reassignment.
     const isWorkedOn = isLeadWorkedOnOrContacted(lead) || Boolean((lead as any).callAttempts > 0) || lead.whatsappContacted === true;
     if (isWorkedOn || lead.isManuallyAssigned || lead.transferLocked || (lead as any).isSelfAssigned) return lead;

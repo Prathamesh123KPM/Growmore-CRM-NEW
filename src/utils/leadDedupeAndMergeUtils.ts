@@ -10,6 +10,7 @@
 
 import { Lead, LeadLog } from '../types';
 import { formatUtcToAsiaKolkata, sanitizeLeadInsertTimestamps } from './metaTimestampUtils';
+import { isLeadBookedOrTerminalForFollowUp } from './followUpNotificationUtils';
 
 /**
 /**
@@ -220,9 +221,8 @@ export function deduplicateIncomingLead(
         lastReEnquiredAt: istTime,
         lastReEnquiredCampaign: campaignName,
         lastReEnquiredProject: projectName,
-        subStatus: existing.status === 'Lost' || existing.status === 'Dead / No Response' || existing.status === 'Unqualified'
-          ? 'Warm (Re-Enquired)'
-          : (existing.subStatus || 'Warm'),
+        // Preserve locked terminal stage/subStatus (Lost, Unqualified, Booked) unless explicitly changed by an authorized user
+        subStatus: existing.subStatus || (isLeadBookedOrTerminalForFollowUp(existing) || existing.status === 'Dead / No Response' ? existing.subStatus : 'Warm'),
         changeLogs: [reEnquiryLog, ...previousLogs].slice(0, 50),
         secondaryEnquiries: [
           ...previousSecondaries,

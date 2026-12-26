@@ -9,7 +9,9 @@ import { isDateExceeded } from '../../utils/dateUtils';
 import { completePriorPendingFollowUps, hasPriorFollowUpActivity } from '../../services/crmMetricsService';
 import {
   buildLeadFollowUpStoppedFields,
+  buildTerminalLeadStageCleanupPatch,
   isCallOutcomeConnected,
+  isLeadBookedOrTerminalForFollowUp,
   stopScheduledFollowUpReminders,
 } from '../../utils/followUpNotificationUtils';
 
@@ -55,8 +57,27 @@ export function saveRealCrmLeadCallLog(leadId: string, callDetails: {
       const isSiteVisit = callDetails.outcome === 'Site Visit Scheduled';
       const nowStr = formatDate(new Date());
       const wasAlreadyFollowUp = !isSiteVisit && hasPriorFollowUpActivity(targetLead);
+      const isLockedTerminal = isLeadBookedOrTerminalForFollowUp(targetLead);
 
-      if (callDetails.nextFollowupDate) {
+      if (isLockedTerminal) {
+        // Locked Unqualified, Lost, or Booking leads never change stage or generate follow-up schedules/reminders on call logs
+        targetLead.followUpHistory = [
+          { ...newLog, resolved: true, completed: true, notificationStatus: 'Stopped' },
+          ...completePriorPendingFollowUps(existingFollowups, { completedAt: nowStr }),
+        ];
+        Object.assign(targetLead, buildTerminalLeadStageCleanupPatch(targetLead, targetLead.status));
+        delete targetLead.nextFollowUpDate;
+        delete (targetLead as any).scheduledDate;
+        delete (targetLead as any).followUpDate;
+        delete targetLead.siteVisitScheduledAt;
+        stopScheduledFollowUpReminders({
+          leadId: targetLead.id,
+          displayId: (targetLead as any).displayId,
+          phone: targetLead.phone,
+          leadName: targetLead.name,
+          reason: `Lead remains in locked terminal stage (${targetLead.status})`,
+        });
+      } else if (callDetails.nextFollowupDate) {
         const cleanedHistory = completePriorPendingFollowUps(existingFollowups, {
           isSiteVisitCategory: isSiteVisit,
           completedAt: nowStr,

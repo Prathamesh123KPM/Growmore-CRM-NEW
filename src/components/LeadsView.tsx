@@ -94,11 +94,13 @@ import { isLeadNewEnquiry, isLeadMissedCall, isLeadUntouched, isLeadMissedFollow
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../utils/navigationHistory';
 import { getBranchChipClasses } from '../utils/branchTokens';
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageColor, getStageBadgeStyle, PipelineStageConfig } from '../services/pipelineStagesService';
-import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector } from '../auth/permissionService';
+import { getAllowedAssignees, isLeadAssigneeAllowed, isSuperAdminOrDirector, canAuthorizedUserChangeTerminalStage } from '../auth/permissionService';
 import {
   buildLeadFollowUpStoppedFields,
   buildSiteVisitOutcomeLeadUpdate,
+  buildTerminalLeadStageCleanupPatch,
   isCallOutcomeConnected,
+  isLeadBookedOrTerminalForFollowUp,
   isSameScheduledInstant,
   stopScheduledFollowUpReminders,
   upsertScheduledFollowUpReminder,
@@ -2071,6 +2073,18 @@ export default function LeadsView({
   };
 
   const handleQuickStatusChange = (leadToUpdate: Lead, newStatus: LeadStatus) => {
+    const terminalPermission = canAuthorizedUserChangeTerminalStage(
+      currentUser,
+      leadToUpdate,
+      newStatus,
+      allStaff
+    );
+    if (!terminalPermission.allowed) {
+      setActiveStatusMenuLeadId(null);
+      alert(terminalPermission.reason || 'This lead stage is locked.');
+      return;
+    }
+
     const newStatusLower = String(newStatus || '').toLowerCase().trim();
     if (
       newStatusLower === 'unqualified' ||
@@ -2177,7 +2191,7 @@ export default function LeadsView({
       newStatusLower === 'sv done';
     const targetStatus: LeadStatus = newStatus;
 
-    const updatedLead: Lead = {
+    const updatedLeadBase: Lead = {
       ...leadToUpdate,
       status: targetStatus,
       stage: targetStatus,
@@ -2216,6 +2230,24 @@ export default function LeadsView({
       ],
       changeLogs: [newLog, ...(leadToUpdate.changeLogs || [])]
     };
+
+    const isEnteringTerminal = isLeadBookedOrTerminalForFollowUp({ status: targetStatus, stage: targetStatus });
+    const updatedLead: Lead = isEnteringTerminal
+      ? {
+          ...updatedLeadBase,
+          ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, targetStatus),
+        }
+      : updatedLeadBase;
+
+    if (isEnteringTerminal) {
+      stopScheduledFollowUpReminders({
+        leadId: leadToUpdate.id,
+        displayId: (leadToUpdate as any).displayId,
+        phone: leadToUpdate.phone,
+        leadName: leadToUpdate.name,
+        reason: `Lead transitioned to terminal stage (${targetStatus})`,
+      });
+    }
 
     const resolvedLead: Lead = resolveMissedLeadState(updatedLead, targetStatus);
 
@@ -2929,8 +2961,9 @@ export default function LeadsView({
     if (stageLower === 'opportunity') {
       return (leadStLower === 'opportunity' || leadSgLower === 'opportunity') && !isBooked;
     }
+    const isTerminalFollowUpExcluded = isBooked || isLeadBookedOrTerminalForFollowUp(lead);
     if (stageId === 'Follow-up' || stageId === 'Follow up' || stageId === 'Followup' || stageId === 'Followup Scheduled') {
-      return (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0)) && !isBooked;
+      return !isTerminalFollowUpExcluded && (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0));
     }
     if (stageId === 'Visit Scheduled' || stageId === 'Site Visit') {
       return (lead.status === 'Visit Scheduled' || lead.status === 'Site Visit') && !isBooked;
@@ -2980,10 +3013,10 @@ export default function LeadsView({
     }
     const lower = stageId.toLowerCase();
     if (lower === 'follow-up' || lower === 'follow up' || lower === 'followup' || lower === 'followup scheduled') {
-      return (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0)) && !isBooked;
+      return !isTerminalFollowUpExcluded && (lead.status === 'Follow-up' || lead.status === 'Follow up' || lead.status === 'Followup' || lead.status === 'Followup Scheduled' || lead.stage === 'Follow-up' || lead.stage === 'Follow up' || !!lead.nextFollowUpDate || (lead.followUpHistory && lead.followUpHistory.length > 0));
     }
     if (lower === 'missed' || lower === 'missed followup' || lower === 'missed followups') {
-      return (lead.status === 'Missed' || lead.status === 'Missed Followup' || (lead.followUpHistory && lead.followUpHistory.some((f: any) => f.status === 'Missed'))) && !isBooked;
+      return !isTerminalFollowUpExcluded && (lead.status === 'Missed' || lead.status === 'Missed Followup' || (lead.followUpHistory && lead.followUpHistory.some((f: any) => f.status === 'Missed')));
     }
     if (lower === 'missed site visit' || lower === 'missed site visits' || lower === 'missed visit') {
       return (lead.status === 'Missed Site Visit' || lead.status === 'Missed Visit' || (lead.visitHistory && lead.visitHistory.some((v: any) => v.status === 'Missed'))) && !isBooked;
@@ -3837,7 +3870,7 @@ export default function LeadsView({
   }, [userVisibleLeads]);
 
   const followUpCount = useMemo(() => {
-    return userVisibleLeads.filter(l => (l.followUpHistory && l.followUpHistory.length > 0) || !!l.nextFollowUpDate).length;
+    return userVisibleLeads.filter(l => !isLeadBookedOrTerminalForFollowUp(l) && ((l.followUpHistory && l.followUpHistory.length > 0) || !!l.nextFollowUpDate)).length;
   }, [userVisibleLeads]);
 
   const tasksCount = useMemo(() => {
@@ -4212,6 +4245,18 @@ export default function LeadsView({
       setEditLeadPhoneError(null);
 
       const originalLead = leads.find(l => l.id === editLeadForm.id);
+      if (originalLead) {
+        const terminalPerm = canAuthorizedUserChangeTerminalStage(
+          currentUser,
+          originalLead,
+          editLeadForm.status,
+          allStaff
+        );
+        if (!terminalPerm.allowed) {
+          alert(terminalPerm.reason || 'You do not have permission to move this lead out of its terminal stage.');
+          return;
+        }
+      }
       const nowStr = formatDate(new Date());
 
       const changesList: string[] = [];
@@ -4259,7 +4304,7 @@ export default function LeadsView({
         leadBranch: editLeadForm.branch,
       });
 
-      const updatedLead: Lead = {
+      const updatedLeadBase: Lead = {
         ...editLeadForm,
         name: rawName,
         phone: phoneCheck.normalized,
@@ -4267,6 +4312,19 @@ export default function LeadsView({
         budget: editLeadForm.budget.trim() || 'No Budget',
         changeLogs: [newLog, ...(originalLead?.changeLogs || [])]
       };
+      const isEditTerminal = isLeadBookedOrTerminalForFollowUp({ status: editLeadForm.status, stage: (editLeadForm as any).stage });
+      const updatedLead: Lead = isEditTerminal
+        ? { ...updatedLeadBase, ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, editLeadForm.status) }
+        : updatedLeadBase;
+      if (isEditTerminal) {
+        stopScheduledFollowUpReminders({
+          leadId: updatedLead.id,
+          displayId: (updatedLead as any).displayId,
+          phone: updatedLead.phone,
+          leadName: updatedLead.name,
+          reason: `Lead saved in terminal stage (${editLeadForm.status})`,
+        });
+      }
 
       const resolvedLead: Lead = resolveMissedLeadState(updatedLead, editLeadForm.status);
       onUpdateLead(resolvedLead);
@@ -4604,8 +4662,8 @@ export default function LeadsView({
     const targetLead = lead || activeDetailLead || selectedLead;
     if (!targetLead) return;
 
-    if (isBookedLead(targetLead)) {
-      alert(`Lead "${targetLead.name}" has already been booked (deal closed). A site visit or follow-up cannot be scheduled on an already booked lead.`);
+    if (isBookedLead(targetLead) || isLeadBookedOrTerminalForFollowUp(targetLead)) {
+      alert(`Lead "${targetLead.name}" is in "${targetLead.status}" stage. Follow-ups and site visits cannot be scheduled for Unqualified, Lost, or Booked leads.`);
       return;
     }
 
@@ -4628,8 +4686,8 @@ export default function LeadsView({
     e.preventDefault();
     if (!followUpLead) return;
 
-    if (isBookedLead(followUpLead)) {
-      alert(`Lead "${followUpLead.name}" is already booked (deal closed). Site visits and follow-ups cannot be scheduled on an already booked lead.`);
+    if (isBookedLead(followUpLead) || isLeadBookedOrTerminalForFollowUp(followUpLead)) {
+      alert(`Lead "${followUpLead.name}" is in "${followUpLead.status}" stage. Follow-ups and site visits cannot be scheduled for Unqualified, Lost, or Booked leads.`);
       return;
     }
 
@@ -4870,6 +4928,17 @@ export default function LeadsView({
       finalReason = customNotes;
     }
 
+    const terminalPerm = canAuthorizedUserChangeTerminalStage(
+      currentUser,
+      unqualifiedTargetLead,
+      unqualifiedTargetStage || 'Unqualified',
+      allStaff
+    );
+    if (!terminalPerm.allowed) {
+      alert(terminalPerm.reason || 'You do not have permission to change this terminal lead stage.');
+      return;
+    }
+
     const nowStr = formatDate(new Date());
     const targetStatus = unqualifiedTargetStage || 'Unqualified';
     const isCancel = isDealCancelStage(targetStatus);
@@ -4879,7 +4948,7 @@ export default function LeadsView({
       ? `${logHeader}\n\n${unqualifiedTargetLead.notes}`
       : logHeader;
 
-    const updatedLead: Lead = {
+    const updatedLeadBase: Lead = {
       ...unqualifiedTargetLead,
       status: targetStatus,
       stage: targetStatus,
@@ -4911,7 +4980,18 @@ export default function LeadsView({
         details: `Lead stage changed to ${targetStatus}. Reason: ${finalReason}`
       }, ...(unqualifiedTargetLead.changeLogs || [])]
     };
+    const updatedLead: Lead = {
+      ...updatedLeadBase,
+      ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, targetStatus),
+    };
     delete updatedLead.nextFollowUpDate;
+    stopScheduledFollowUpReminders({
+      leadId: unqualifiedTargetLead.id,
+      displayId: (unqualifiedTargetLead as any).displayId,
+      phone: unqualifiedTargetLead.phone,
+      leadName: unqualifiedTargetLead.name,
+      reason: `Lead marked as ${targetStatus}: ${finalReason}`,
+    });
 
     // Remove from active bookings
     try {
@@ -5038,6 +5118,16 @@ export default function LeadsView({
 
     const nowStr = formatDate(new Date());
     const targetStatus = stageNotesTargetStage || 'Prospect';
+    const terminalPerm = canAuthorizedUserChangeTerminalStage(
+      currentUser,
+      stageNotesTargetLead,
+      targetStatus,
+      allStaff
+    );
+    if (!terminalPerm.allowed) {
+      alert(terminalPerm.reason || 'You do not have permission to change this terminal lead stage.');
+      return;
+    }
     const oldStatus = stageNotesTargetLead.status || 'New Lead';
     const oldScore = getLeadProgressScore(oldStatus);
     const newScore = getLeadProgressScore(targetStatus);
@@ -5051,13 +5141,17 @@ export default function LeadsView({
 
     // Stop prior pending follow-up if overdue OR when staff contacted the lead before scheduled date and moved stage away from follow-up/visit-scheduled
     const targetStageLower = String(targetStatus || '').toLowerCase().trim();
+    const isEnteringTerminalStage = isLeadBookedOrTerminalForFollowUp({ status: targetStatus, stage: targetStatus });
     const keepsFollowUpStage =
-      targetStageLower.includes('follow') ||
-      targetStageLower === 'visit scheduled' ||
-      targetStageLower === 'site visit' ||
-      targetStageLower === 'site visit scheduled';
+      !isEnteringTerminalStage && (
+        targetStageLower.includes('follow') ||
+        targetStageLower === 'visit scheduled' ||
+        targetStageLower === 'site visit' ||
+        targetStageLower === 'site visit scheduled'
+      );
     const hasOverdueFollowup = stageNotesTargetLead.nextFollowUpDate && isDateExceeded(stageNotesTargetLead.nextFollowUpDate);
     const shouldStopScheduledFollowUp = Boolean(
+      isEnteringTerminalStage ||
       hasOverdueFollowup ||
       (!keepsFollowUpStage && (isCallOutcomeConnected(stageNotesCallOutcome) || stageNotesTargetLead.nextFollowUpDate))
     );
@@ -5080,7 +5174,7 @@ export default function LeadsView({
       });
     }
 
-    const updatedLead: Lead = {
+    const updatedLeadBase: Lead = {
       ...stageNotesTargetLead,
       status: targetStatus,
       stage: targetStatus,
@@ -5120,6 +5214,9 @@ export default function LeadsView({
         ...(stageNotesTargetLead.changeLogs || [])
       ]
     };
+    const updatedLead: Lead = isEnteringTerminalStage
+      ? { ...updatedLeadBase, ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, targetStatus) }
+      : updatedLeadBase;
 
     // Remove from active bookings
     try {

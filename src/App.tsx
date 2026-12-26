@@ -17,7 +17,12 @@ import {
 } from './data';
 import { subscribeToFirebaseLeads, fetchFirebaseLeadsDirectly, syncLeadToFirebase, syncAllLeadsToFirebase, deleteLeadFromFirebase, deleteAllLeadsFromFirebase, subscribeToFirebaseRoutingRules, fetchFirebaseRoutingRulesDirectly, syncAllRoutingRulesToFirebase, deleteAllRoutingRulesFromFirebase, subscribeToFirebaseCampaignAssignments, syncStaffToFirebase, subscribeToFirebaseStaff, deleteStaffFromFirebase, syncAutomaticLeadUpdates } from './firebaseSync';
 import { migrateStaffList, migrateStaffMember, mergeStaffPreservingNewerPassword } from './auth/passwordService';
-import { canAccessRevenueReports, canAccessModule, canAccessView } from './auth/permissionService';
+import { canAccessRevenueReports, canAccessModule, canAccessView, canAuthorizedUserChangeTerminalStage } from './auth/permissionService';
+import {
+  buildTerminalLeadStageCleanupPatch,
+  isLeadBookedOrTerminalForFollowUp,
+  stopScheduledFollowUpReminders,
+} from './utils/followUpNotificationUtils';
 import { syncClientCredentials } from './auth/clientAuth';
 import { getMetaAccessToken, fetchLiveMetaLeadForms, fetchLiveLeadsFromForm, checkMetaTokenHealth } from './services/metaApiService';
 import { autoLeadFetcher } from './services/autoLeadFetcher';
@@ -1139,8 +1144,33 @@ export default function App() {
       return;
     }
 
+    const terminalStageCheck = canAuthorizedUserChangeTerminalStage(
+      currentUser,
+      existingPreCheck,
+      updatedLead.status,
+      staff
+    );
+    if (!terminalStageCheck.allowed) {
+      console.warn('[Access Restricted] Blocked unauthorized terminal stage change:', terminalStageCheck.reason);
+      return;
+    }
+
     // Automatically resolve missed state when a lead is moved to a new stage
-    const resolvedLead = resolveMissedLeadState(updatedLead, updatedLead.status);
+    const resolvedLeadBase = resolveMissedLeadState(updatedLead, updatedLead.status);
+    const isTerminalResult = isLeadBookedOrTerminalForFollowUp(resolvedLeadBase);
+    const resolvedLead: Lead = isTerminalResult
+      ? { ...resolvedLeadBase, ...buildTerminalLeadStageCleanupPatch(resolvedLeadBase, resolvedLeadBase.status) }
+      : resolvedLeadBase;
+
+    if (isTerminalResult) {
+      stopScheduledFollowUpReminders({
+        leadId: resolvedLead.id,
+        displayId: (resolvedLead as any).displayId,
+        phone: resolvedLead.phone,
+        leadName: resolvedLead.name,
+        reason: `Lead saved in terminal stage (${resolvedLead.status})`,
+      });
+    }
 
     let leadToSave: Lead = { ...resolvedLead };
 
@@ -1191,6 +1221,12 @@ export default function App() {
         );
         if (!('nextFollowUpDate' in guardedLead) || !guardedLead.nextFollowUpDate) {
           delete merged.nextFollowUpDate;
+        }
+        if (!('scheduledDate' in guardedLead) || !guardedLead.scheduledDate) {
+          delete merged.scheduledDate;
+        }
+        if (!('followUpDate' in guardedLead) || !guardedLead.followUpDate) {
+          delete merged.followUpDate;
         }
         if (!('siteVisitScheduledAt' in guardedLead) || !guardedLead.siteVisitScheduledAt) {
           delete merged.siteVisitScheduledAt;

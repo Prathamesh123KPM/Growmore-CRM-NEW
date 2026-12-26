@@ -206,10 +206,10 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
       });
     }
 
-    // Also clear siteVisitScheduledAt if lead transitioned to another non-visit stage
+    // Also clear siteVisitScheduledAt if terminal stage or lead transitioned to another non-visit stage
     let resolvedSiteVisitScheduledAt = lead.siteVisitScheduledAt;
     const finalStatusLower = String(finalStatus || '').toLowerCase().trim();
-    if (resolvedSiteVisitScheduledAt && finalStatusLower !== 'visit scheduled' && finalStatusLower !== 'site visit' && finalStatusLower !== 'site visit scheduled') {
+    if (resolvedSiteVisitScheduledAt && (isTerminalStage || (finalStatusLower !== 'visit scheduled' && finalStatusLower !== 'site visit' && finalStatusLower !== 'site visit scheduled'))) {
       resolvedSiteVisitScheduledAt = undefined;
     }
 
@@ -270,6 +270,8 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
       ...(isTerminalStage ? {
         followUpNotificationStatus: 'Stopped',
         followUpNotificationStoppedAt: lead.followUpNotificationStoppedAt || new Date().toISOString(),
+        siteVisitNotificationStatus: 'Stopped',
+        siteVisitNotificationStoppedAt: lead.siteVisitNotificationStoppedAt || new Date().toISOString(),
       } : {}),
       ...(updatedVisitHistory ? { visitHistory: updatedVisitHistory } : {})
     };
@@ -277,6 +279,10 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
       res.nextFollowUpDate = resolvedNextFollowUpDate;
     } else {
       delete res.nextFollowUpDate;
+    }
+    if (isTerminalStage) {
+      delete res.scheduledDate;
+      delete res.followUpDate;
     }
     if (resolvedSiteVisitScheduledAt) {
       res.siteVisitScheduledAt = resolvedSiteVisitScheduledAt;
@@ -391,13 +397,13 @@ export function getDuplicateMetrics(leads: any[]) {
  * 4. OR any active record in lead.visitHistory is scheduled for the future in IST (not completed, conducted, cancelled, or missed).
  */
 export function hasFutureActivity(l: any, now: any = new Date()): boolean {
-  if (!l || isLeadBooked(l)) return false;
+  if (!l || isLeadBooked(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
   const safeNow = (now instanceof Date && !isNaN(now.getTime())) ? now : new Date();
 
   // 1. Check nextFollowUpDate
   if (l.nextFollowUpDate && typeof l.nextFollowUpDate === 'string' && l.nextFollowUpDate.trim() && l.nextFollowUpDate !== 'undefined') {
     const st = String(l.status || '').toLowerCase().trim();
-    if (!['completed', 'conducted', 'visit done', 'cancelled', 'deal closed', 'won', 'booked'].includes(st)) {
+    if (!['completed', 'conducted', 'visit done', 'cancelled', 'deal closed', 'won', 'booked', 'booking', 'booking done', 'bookings done', 'booking pending approval', 'lost', 'unqualified'].includes(st)) {
       if (isFutureDateIST(l.nextFollowUpDate, safeNow)) {
         return true;
       }
@@ -1260,9 +1266,9 @@ export function getTodayFollowupsMetric(leads: any[], options?: MetricScopeOptio
   const scoped = scopeLeadsByRoleAndBranch(leads, options);
   const now = options?.now || new Date();
   const todayFollowups = scoped.filter(l => {
-    if (!l || isLeadBooked(l)) return false;
+    if (!l || isLeadBooked(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
     const st = String(l.status || '').toLowerCase().trim();
-    if (['completed', 'conducted', 'visit done', 'cancelled', 'deal closed', 'won'].includes(st)) return false;
+    if (['completed', 'conducted', 'visit done', 'cancelled', 'deal closed', 'won', 'lost', 'unqualified', 'booked', 'booking', 'booking done', 'bookings done', 'booking pending approval'].includes(st)) return false;
     
     // Check nextFollowUpDate
     if (l.nextFollowUpDate && isScheduledForTargetDate(l.nextFollowUpDate, now)) return true;

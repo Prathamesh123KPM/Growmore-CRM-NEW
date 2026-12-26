@@ -75,8 +75,14 @@ import {
   renderAccessRestrictedHtml,
   getNormalizedStaffRole,
   isLeadAssigneeAllowed,
-  isSuperAdminOrDirector
+  isSuperAdminOrDirector,
+  canAuthorizedUserChangeTerminalStage,
 } from './src/auth/permissionService';
+import {
+  buildTerminalLeadStageCleanupPatch,
+  isLeadBookedOrTerminalForFollowUp,
+  isLockedTerminalLeadStage,
+} from './src/utils/followUpNotificationUtils';
 import { RAW_STAFF_LIST } from './src/data';
 import { scopeTargetsForUser } from './src/services/targetService';
 import {
@@ -1914,6 +1920,24 @@ app.post('/api/leads/update', (req, res) => {
       });
     }
 
+    if (existingLead && isLockedTerminalLeadStage(existingLead)) {
+      const requestedStatus = lead.status ?? lead.stage ?? existingLead.status;
+      if (!reqUser) {
+        lead.status = existingLead.status;
+        lead.stage = (existingLead as any).stage ?? existingLead.status;
+      } else {
+        const perm = canAuthorizedUserChangeTerminalStage(reqUser, existingLead, requestedStatus, RAW_STAFF_LIST);
+        if (!perm.allowed) {
+          return res.status(403).json({
+            error: 'Access Restricted',
+            message: perm.reason || 'This lead stage is locked and can only be changed by an authorized Admin or Branch Head.',
+            code: 403,
+            allowed: false,
+          });
+        }
+      }
+    }
+
     if (shouldEnforceBookingMandatoryValidationOnUpdate(lead, existingLead)) {
       const bookingValidation = validateBookingMandatoryFields({
         carpetArea: lead.carpetAreaSqft ?? lead.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
@@ -1956,9 +1980,23 @@ app.post('/api/leads/update', (req, res) => {
     let updatedLead: any;
     if (idx !== -1) {
       updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead });
+      if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
+        updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
+        delete updatedLead.nextFollowUpDate;
+        delete updatedLead.scheduledDate;
+        delete updatedLead.followUpDate;
+        delete updatedLead.siteVisitScheduledAt;
+      }
       currentServerLeads[idx] = updatedLead;
     } else {
       updatedLead = lead;
+      if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
+        updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
+        delete updatedLead.nextFollowUpDate;
+        delete updatedLead.scheduledDate;
+        delete updatedLead.followUpDate;
+        delete updatedLead.siteVisitScheduledAt;
+      }
       currentServerLeads.unshift(updatedLead);
     }
 
@@ -2032,6 +2070,24 @@ app.put('/api/leads/:id', (req, res) => {
       });
     }
 
+    if (existingLead && isLockedTerminalLeadStage(existingLead)) {
+      const requestedStatus = updateData.status ?? updateData.stage ?? existingLead.status;
+      if (!reqUser) {
+        updateData.status = existingLead.status;
+        updateData.stage = (existingLead as any).stage ?? existingLead.status;
+      } else {
+        const perm = canAuthorizedUserChangeTerminalStage(reqUser, existingLead, requestedStatus, RAW_STAFF_LIST);
+        if (!perm.allowed) {
+          return res.status(403).json({
+            error: 'Access Restricted',
+            message: perm.reason || 'This lead stage is locked and can only be changed by an authorized Admin or Branch Head.',
+            code: 403,
+            allowed: false,
+          });
+        }
+      }
+    }
+
     if (shouldEnforceBookingMandatoryValidationOnUpdate(updateData, existingLead)) {
       const bookingValidation = validateBookingMandatoryFields({
         carpetArea: updateData.carpetAreaSqft ?? updateData.carpetArea ?? existingLead?.carpetAreaSqft ?? existingLead?.carpetArea,
@@ -2074,9 +2130,23 @@ app.put('/api/leads/:id', (req, res) => {
     let updatedLead: any;
     if (idx !== -1) {
       updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...updateData });
+      if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
+        updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
+        delete updatedLead.nextFollowUpDate;
+        delete updatedLead.scheduledDate;
+        delete updatedLead.followUpDate;
+        delete updatedLead.siteVisitScheduledAt;
+      }
       currentServerLeads[idx] = updatedLead;
     } else {
       updatedLead = { id: leadId, ...updateData };
+      if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
+        updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
+        delete updatedLead.nextFollowUpDate;
+        delete updatedLead.scheduledDate;
+        delete updatedLead.followUpDate;
+        delete updatedLead.siteVisitScheduledAt;
+      }
       currentServerLeads.unshift(updatedLead);
     }
 
@@ -2243,9 +2313,29 @@ app.post('/api/leads/sync', (req, res) => {
         if (!incoming || !incoming.id) return;
         const existing = serverMap.get(incoming.id);
         if (existing) {
-          serverMap.set(incoming.id, { ...existing, ...incoming });
+          let mergedRecord: any = { ...existing, ...incoming };
+          if (isLockedTerminalLeadStage(existing) && !isLockedTerminalLeadStage(incoming)) {
+            mergedRecord.status = existing.status;
+            mergedRecord.stage = (existing as any).stage ?? existing.status;
+          }
+          if (isLeadBookedOrTerminalForFollowUp(mergedRecord)) {
+            mergedRecord = { ...mergedRecord, ...buildTerminalLeadStageCleanupPatch(mergedRecord, mergedRecord.status) };
+            delete mergedRecord.nextFollowUpDate;
+            delete mergedRecord.scheduledDate;
+            delete mergedRecord.followUpDate;
+            delete mergedRecord.siteVisitScheduledAt;
+          }
+          serverMap.set(incoming.id, mergedRecord);
         } else {
-          serverMap.set(incoming.id, incoming);
+          let nextIncoming: any = incoming;
+          if (isLeadBookedOrTerminalForFollowUp(nextIncoming)) {
+            nextIncoming = { ...nextIncoming, ...buildTerminalLeadStageCleanupPatch(nextIncoming, nextIncoming.status) };
+            delete nextIncoming.nextFollowUpDate;
+            delete nextIncoming.scheduledDate;
+            delete nextIncoming.followUpDate;
+            delete nextIncoming.siteVisitScheduledAt;
+          }
+          serverMap.set(incoming.id, nextIncoming);
         }
       });
 

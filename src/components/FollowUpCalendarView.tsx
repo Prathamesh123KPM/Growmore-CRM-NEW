@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { formatDateOnly, formatTimeOnly } from '../utils/formatUtils';
 import { FollowUpSchedule, Lead, Staff } from '../types';
+import { isLeadBookedOrTerminalForFollowUp } from '../utils/followUpNotificationUtils';
 import { 
   Calendar, 
   Clock, 
@@ -144,9 +145,24 @@ export default function FollowUpCalendarView({
     return list;
   }, [leads]);
 
+  const schedulableLeads = useMemo(
+    () => leads.filter(l => !isLeadBookedOrTerminalForFollowUp(l)),
+    [leads]
+  );
+
   // Handle scheduled followup callbacks
   const followupActivities = useMemo(() => {
-    return followUps.map(fup => {
+    return followUps
+      .filter(fup => {
+        const matchedLead = leads.find(
+          l => l.id === fup.leadId || (fup.leadPhone && l.phone === fup.leadPhone)
+        );
+        if (matchedLead && isLeadBookedOrTerminalForFollowUp(matchedLead)) {
+          return false;
+        }
+        return !isLeadBookedOrTerminalForFollowUp({ status: (fup as any).leadStatus || (fup as any).stage });
+      })
+      .map(fup => {
       const execName = allStaff.find(s => s.id === fup.executiveId)?.name || 'Unassigned';
       return {
         id: fup.id,
@@ -160,7 +176,7 @@ export default function FollowUpCalendarView({
         rawFup: fup
       };
     });
-  }, [followUps, allStaff]);
+  }, [followUps, leads, allStaff]);
 
   // Determine active dataset to show in table
   const activeDataset = useMemo(() => {
@@ -179,6 +195,10 @@ export default function FollowUpCalendarView({
     const selectedLeadObj = leads.find(l => l.id === scheduleForm.leadId);
     if (!selectedLeadObj) {
       alert('Please select a valid Lead.');
+      return;
+    }
+    if (isLeadBookedOrTerminalForFollowUp(selectedLeadObj)) {
+      alert(`Lead "${selectedLeadObj.name}" is in "${selectedLeadObj.status}" stage and cannot have new follow-ups scheduled.`);
       return;
     }
 
@@ -580,7 +600,7 @@ export default function FollowUpCalendarView({
                   onChange={(e) => setScheduleForm({ ...scheduleForm, leadId: e.target.value })}
                   className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2.5 focus:outline-none"
                 >
-                  {leads.map(l => (
+                  {schedulableLeads.map(l => (
                     <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
                   ))}
                 </select>

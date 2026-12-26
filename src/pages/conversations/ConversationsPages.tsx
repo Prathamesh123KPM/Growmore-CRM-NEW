@@ -18,8 +18,12 @@ import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTool
 import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
 import {
   buildSiteVisitOutcomeLeadUpdate,
+  buildTerminalLeadStageCleanupPatch,
+  isLeadBookedOrTerminalForFollowUp,
+  isLockedTerminalLeadStage,
   stopScheduledFollowUpReminders,
 } from '../../utils/followUpNotificationUtils';
+import { canAuthorizedUserChangeTerminalStage } from '../../auth/permissionService';
 import {
   applyCanonicalBookingDetailAliases,
   applyCanonicalTokenAmountFields,
@@ -2963,6 +2967,8 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
   const realFollowups: any[] = [];
   const processedLeadIds = new Set<string>();
   const processedPhones = new Set<string>();
+  const excludedLeadIds = new Set<string>();
+  const excludedPhones = new Set<string>();
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
@@ -2973,8 +2979,16 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
     rawLeads.forEach((rawL: any) => {
       const l = { ...rawL };
 
-      // Exclude booked leads completely from followups
-      if (isBookedLead(l)) {
+      // Exclude booked, booking, unqualified, and lost leads completely from followups
+      if (isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l)) {
+        const cleanRawId = String(l.id || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+        if (cleanRawId) excludedLeadIds.add(cleanRawId);
+        if (l.displayId) {
+          const cleanDispId = String(l.displayId).replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+          if (cleanDispId) excludedLeadIds.add(cleanDispId);
+        }
+        const exclPhone = String(l.phone || '').replace(/\D/g, '').slice(-10);
+        if (exclPhone) excludedPhones.add(exclPhone);
         return;
       }
 
@@ -3030,6 +3044,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         }
 
         realFollowups.push({
+          rawLeadId: l.id,
           leadId: displayId,
           leadName: l.name,
           name: l.name,
@@ -3095,6 +3110,7 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         }
 
         realFollowups.push({
+          rawLeadId: l.id,
           leadId: displayId,
           leadName: l.name,
           name: l.name,
@@ -3160,10 +3176,18 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
         return f;
       });
 
-      // Append any follow-up records in overridesMap that weren't already in combined
+      // Append any follow-up records in overridesMap that weren't already in combined (skip terminal leads)
       Object.keys(overridesMap).forEach(key => {
         const rec = overridesMap[key];
         const cleanKey = key.replace('#', '').replace(/\s+/g, '').trim();
+        const recCleanId = String(rec?.leadId || cleanKey || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+        const recPhone = String(rec?.phone || '').replace(/\D/g, '').slice(-10);
+        if (excludedLeadIds.has(recCleanId) || (recPhone && excludedPhones.has(recPhone))) {
+          return;
+        }
+        if (isLeadBookedOrTerminalForFollowUp({ status: rec?.status || rec?.followupStatus, stage: rec?.stage })) {
+          return;
+        }
         if (rec && rec.leadId && !mappedIds.has(key) && !mappedIds.has(cleanKey)) {
           combined.unshift(rec);
           mappedIds.add(key);
@@ -3172,6 +3196,14 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
       });
     }
   } catch (e) { }
+
+  // Never keep residual Unqualified, Lost, or Booked items in the follow-up list
+  combined = combined.filter(item => {
+    const cId = String(item?.rawLeadId || item?.leadId || item?.id || '').replace('#', '').replace(/\s+/g, '').trim().toLowerCase();
+    const pDigits = String(item?.phone || '').replace(/\D/g, '').slice(-10);
+    if ((cId && excludedLeadIds.has(cId)) || (pDigits && excludedPhones.has(pDigits))) return false;
+    return !isLeadBookedOrTerminalForFollowUp({ status: item?.status || item?.followupStatus, stage: item?.stage });
+  });
 
   // 4. Robust customer deduplication: group by unique customer and return strictly 1 follow-up record per customer
   const followupsByCustomer = new Map<string, any>();
@@ -3409,11 +3441,26 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
       resolvedNextFollowUpDate = targetLead?.nextFollowUpDate;
     }
 
+    if (targetLead && isLockedTerminalLeadStage(targetLead)) {
+      if (newStatus === 'Pending' || newStatus === 'Rescheduled') {
+        alert(`Lead "${targetLead.name}" is in "${targetLead.status}" stage. Follow-ups cannot be scheduled unless an authorized Admin or Branch Head changes the lead stage first.`);
+        return;
+      }
+      if (!canAuthorizedUserChangeTerminalStage(currentUser, targetLead, resolvedLeadStatus)) {
+        resolvedLeadStatus = targetLead.status || 'Lost';
+      }
+    }
+
     if (targetLead && onUpdateLead) {
       const existingHistory = Array.isArray(targetLead.followUpHistory) ? targetLead.followUpHistory : [];
       const existingLogs = Array.isArray(targetLead.changeLogs) ? targetLead.changeLogs : [];
-      const isRescheduling = newStatus === 'Pending' || newStatus === 'Rescheduled';
+      const isEnteringOrStayingTerminal = isLeadBookedOrTerminalForFollowUp({ status: resolvedLeadStatus, stage: resolvedLeadStatus });
+      if (isEnteringOrStayingTerminal) {
+        resolvedNextFollowUpDate = undefined;
+      }
+      const isRescheduling = !isEnteringOrStayingTerminal && (newStatus === 'Pending' || newStatus === 'Rescheduled');
       const isCompletingOrClosing =
+        isEnteringOrStayingTerminal ||
         newStatus === 'Conducted' ||
         newStatus === 'Completed' ||
         newStatus === 'Booked' ||
@@ -3442,7 +3489,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         ...(isRescheduling ? { rescheduledFromExisting: true } : {}),
       };
 
-      const shouldStopNotification = !resolvedNextFollowUpDate && isCompletingOrClosing;
+      const shouldStopNotification = isEnteringOrStayingTerminal || (!resolvedNextFollowUpDate && isCompletingOrClosing);
       stopScheduledFollowUpReminders({
         leadId: targetLead.id || record.leadId,
         displayId: (targetLead as any).displayId || record.leadId,
@@ -3451,11 +3498,21 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         followUpType: String(record.type || '').toLowerCase() === 'site visit' ? 'Site Visit' : 'Call',
         reason: isRescheduling ? 'Follow-up rescheduled' : `Follow-up marked ${newStatus}`,
       });
+      if (isEnteringOrStayingTerminal) {
+        stopScheduledFollowUpReminders({
+          leadId: targetLead.id || record.leadId,
+          displayId: (targetLead as any).displayId || record.leadId,
+          phone: targetLead.phone || record.phone,
+          leadName: targetLead.name || record.leadName,
+          reason: `Lead in terminal stage (${resolvedLeadStatus})`,
+        });
+      }
 
       const rawDateVal = extraProps?.rawDate || (resolvedNextFollowUpDate ? targetLead.rawDate : '');
       const initialUpdatedLead: Lead = {
         ...targetLead,
         status: resolvedLeadStatus,
+        stage: resolvedLeadStatus,
         followUpNotificationStatus: resolvedNextFollowUpDate ? 'Pending' : (shouldStopNotification ? 'Stopped' : targetLead.followUpNotificationStatus),
         ...(shouldStopNotification ? { followUpNotificationStoppedAt: new Date().toISOString() } : { followUpNotificationStoppedAt: undefined }),
         ...(resolvedNextFollowUpDate ? { nextFollowUpDate: resolvedNextFollowUpDate } : {}),
@@ -3486,7 +3543,10 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead }: { currentUse
         delete initialUpdatedLead.nextFollowUpDate;
       }
 
-      const updatedLead = resolveMissedLeadState(initialUpdatedLead, resolvedLeadStatus);
+      const sanitizedTerminal = isEnteringOrStayingTerminal
+        ? { ...initialUpdatedLead, ...buildTerminalLeadStageCleanupPatch(initialUpdatedLead, resolvedLeadStatus) }
+        : initialUpdatedLead;
+      const updatedLead = resolveMissedLeadState(sanitizedTerminal, resolvedLeadStatus);
       onUpdateLead(updatedLead);
     } else if (newStatus === 'Conducted' || newStatus === 'Completed' || newStatus === 'Booked' || newStatus === 'Lost' || newStatus === 'Unqualified') {
       stopScheduledFollowUpReminders({

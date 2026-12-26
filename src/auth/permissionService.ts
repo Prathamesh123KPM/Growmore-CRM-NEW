@@ -2,6 +2,7 @@ import { Staff, UserRole } from '../types';
 import { getEmployeeLocation } from '../projectsData';
 import { RAW_STAFF_LIST, getStoredStaffList } from '../data';
 import { STAFF_BRANCH_MAP } from '../leadRouting';
+import { isLeadBookedOrTerminalForFollowUp } from '../utils/followUpNotificationUtils';
 
 export const PERMISSION_MODULES = [
   'Leads',
@@ -926,4 +927,72 @@ export function isLeadAssigneeAllowed(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Once a lead enters Unqualified, Lost, or Booking/Booked stage, it must remain in that stage
+ * unless explicitly changed by an authorized user (Super Admin, Director, or own-branch Branch Head / Sales Manager).
+ */
+export function canAuthorizedUserChangeTerminalStage(
+  user?: Staff | any | null,
+  existingLead?: any,
+  nextStatus?: string,
+  allStaff?: Staff[]
+): { allowed: boolean; reason?: string } {
+  if (!existingLead || !isLeadBookedOrTerminalForFollowUp(existingLead)) {
+    return { allowed: true };
+  }
+
+  const existingStatusLower = String(existingLead.status || existingLead.stage || '').trim().toLowerCase();
+  const nextStatusLower = String(nextStatus || existingStatusLower).trim().toLowerCase();
+
+  // No stage change requested (keeping same stage)
+  if (!nextStatusLower || nextStatusLower === existingStatusLower) {
+    return { allowed: true };
+  }
+
+  // Booking-to-booking alias transitions (e.g., Booking Done <-> Booked) stay within Booking stage
+  const isBookingAlias = (s: string) =>
+    ['booked', 'booking', 'booking done', 'bookings done', 'deal closed', 'won', 'booking pending approval'].includes(s);
+  if (isBookingAlias(existingStatusLower) && isBookingAlias(nextStatusLower)) {
+    return { allowed: true };
+  }
+
+  if (!user) {
+    return {
+      allowed: false,
+      reason: `Lead "${existingLead.name || existingLead.id}" is locked in stage "${existingLead.status}" and can only be changed by an authorized user.`,
+    };
+  }
+
+  if (isSuperAdminOrDirector(user)) {
+    return { allowed: true };
+  }
+
+  const role = getNormalizedStaffRole(user);
+  if (isActualBranchHeadUser(user) || role === 'Sales Manager') {
+    const userBranch = (STAFF_BRANCH_MAP[user.id] || getEmployeeLocation(user) || '').toLowerCase();
+    const staffPool = (allStaff && allStaff.length > 0) ? allStaff : (getStoredStaffList() || RAW_STAFF_LIST);
+    const assignedMember = existingLead.assignedStaffId
+      ? staffPool.find(s => s.id === existingLead.assignedStaffId)
+      : null;
+    const leadBranch = String(
+      (assignedMember && (STAFF_BRANCH_MAP[assignedMember.id] || assignedMember.location || (assignedMember as any).branch)) ||
+      existingLead.branch ||
+      ''
+    ).toLowerCase();
+
+    if (!leadBranch || !userBranch || userBranch === 'all locations' || userBranch === leadBranch || leadBranch.includes(userBranch)) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: `Access Restricted: Branch Heads can only modify "${existingLead.status}" stage for leads in their own branch (${userBranch}).`,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: `Stage Locked: "${existingLead.status}" leads remain in this stage unless explicitly changed by an authorized Admin or Branch Head.`,
+  };
 }

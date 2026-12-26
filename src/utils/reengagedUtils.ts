@@ -285,8 +285,21 @@ export function filterReengagedActiveList(conflicts: ReengagedConflictItem[]): R
  * Updates existing CRM lead when a re-engaged duplicate arrives (Pointer 8)
  */
 export function handleReengagedLeadIngestion(existingLead: Lead, incomingData: Partial<Lead>): Lead {
-  const isLostOrUnqualified = (existingLead.status || '').toLowerCase() === 'lost' || (existingLead.status || '').toLowerCase() === 'unqualified';
-  const newStatus = isLostOrUnqualified ? 'Prospect' : existingLead.status;
+  const statusLower = String(existingLead.status || '').toLowerCase().trim();
+  const isLockedTerminal =
+    statusLower === 'lost' ||
+    statusLower === 'unqualified' ||
+    statusLower === 'booked' ||
+    statusLower === 'booking' ||
+    statusLower === 'booking done' ||
+    statusLower === 'bookings done' ||
+    statusLower === 'deal closed' ||
+    statusLower === 'won' ||
+    statusLower === 'booking pending approval';
+
+  // Once a lead enters Unqualified, Lost, or Booking stage, it must stay in that stage
+  // unless explicitly changed by an authorized user.
+  const preservedStatus = existingLead.status;
   const nowStr = formatDate(new Date());
 
   const reengagedNote = `\n[Re-engaged Lead: ${nowStr}] Customer submitted new inquiry via ${incomingData.source || incomingData.campaign || 'Campaign'}. Interested in ${incomingData.projectInterested || incomingData.project || existingLead.projectInterested}.`;
@@ -296,12 +309,12 @@ export function handleReengagedLeadIngestion(existingLead: Lead, incomingData: P
     action: `🔄 Lead Re-engaged`,
     timestamp: nowStr,
     user: 'System Ingestion Engine',
-    details: `Customer re-inquired from ${incomingData.source || incomingData.campaign || 'Ad Campaign'}${isLostOrUnqualified ? ' (Reactivated from ' + existingLead.status + ' to Prospect)' : ''}`
+    details: `Customer re-inquired from ${incomingData.source || incomingData.campaign || 'Ad Campaign'}${isLockedTerminal ? ` (Stage preserved as ${existingLead.status})` : ''}`
   };
 
   return {
     ...existingLead,
-    status: newStatus,
+    status: preservedStatus,
     notes: (existingLead.notes || '') + reengagedNote,
     changeLogs: [newLog, ...(existingLead.changeLogs || [])]
   };
