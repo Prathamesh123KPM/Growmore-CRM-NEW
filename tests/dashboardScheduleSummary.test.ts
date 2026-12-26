@@ -6,6 +6,7 @@ import {
   resolvePendingFollowUpDate,
   resolveScheduledSiteVisitDate,
 } from '../src/utils/dashboardScheduleSummaryUtils';
+import { resolveChangeViewUrlTarget } from '../src/utils/navigationHistory';
 
 // Fixed reference clock in IST (2026-12-21T10:00:00+05:30)
 const REF_NOW = new Date('2026-12-21T10:00:00+05:30');
@@ -245,4 +246,17 @@ test('computeDashboardScheduleSummary applies date filters accurately and builds
     dateFilter: 'This Week',
   });
   assert.equal(fupUrl, '?view=conversations%2Ffollowups&filter=pending&dateRange=This+Week');
+
+  const resolvedSv = resolveChangeViewUrlTarget(svUrl);
+  assert.equal(resolvedSv.actualView, 'conversations/site-visits');
+  assert.equal(new URLSearchParams(resolvedSv.queryString).get('filter'), 'upcoming');
+  assert.equal(new URLSearchParams(resolvedSv.queryString).get('branch'), 'Boisar');
+
+  const resolvedFup = resolveChangeViewUrlTarget(fupUrl);
+  assert.equal(resolvedFup.actualView, 'conversations/followups');
+  assert.equal(new URLSearchParams(resolvedFup.queryString).get('filter'), 'pending');
+
+  const resolvedStage = resolveChangeViewUrlTarget('leads?stage=Lost');
+  assert.equal(resolvedStage.actualView, 'leads');
+  assert.equal(new URLSearchParams(resolvedStage.queryString).get('stage'), 'Lost');
 });

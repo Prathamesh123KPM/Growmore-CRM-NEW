@@ -13,7 +13,7 @@ import { mergeLeadUpdates } from './utils/leadUpdates';
 import { subscribeToCloudLeads, refreshCloudLeads } from './services/cloudLeadStore';
 import type { LeadSyncStatus } from './services/cloudLeadState';
 import { Menu, ChevronRight, Bell, Sparkles, Building2, User, PanelLeftClose, PanelLeftOpen, Sun, Moon, Lock, Shield, ShieldCheck, CheckCircle2, ArrowLeft, Upload, Bug, ChevronDown, LogOut, SlidersHorizontal, HelpCircle, Search, RefreshCw, Database, Activity } from 'lucide-react';
-import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView } from './utils/navigationHistory';
+import { recordNavigation, getPreviousNavigationUrl, goBackInCRM, getViewDisplayName, isDashboardView, resolveChangeViewUrlTarget } from './utils/navigationHistory';
 
 // Models, typings, and seeded databases
 import { Lead, Staff, Property, Booking, ActivityLog, FollowUpSchedule, UserRole, Branch, LeadStatus, LeadPriority } from './types';
@@ -817,7 +817,13 @@ export default function App() {
       recordNavigation(rawSearch);
 
       const params = new URLSearchParams(window.location.search);
-      const view = params.get('view');
+      let view = params.get('view');
+      if (view && view.startsWith('view=')) {
+        try {
+          const inner = new URLSearchParams(view);
+          if (inner.get('view')) view = inner.get('view');
+        } catch {}
+      }
       const branch = params.get('branch');
       const staffId = params.get('staffId');
       const leadId = params.get('leadId');
@@ -886,37 +892,10 @@ export default function App() {
       window.dispatchEvent(new Event('popstate'));
     } else if (view.includes('=') || view.includes('?') || view.includes('&')) {
       setSelectedBranchName(null);
-      let cleanPath = view;
-      let queryPart = '';
-      if (cleanPath.startsWith('?')) {
-        cleanPath = cleanPath.slice(1);
-      }
-      if (cleanPath.includes('?')) {
-        const parts = cleanPath.split('?');
-        cleanPath = parts[0];
-        queryPart = parts.slice(1).join('&');
-      }
-      const searchParams = new URLSearchParams(queryPart);
-      if (!searchParams.has('view')) {
-        if (cleanPath.includes('&')) {
-          const subParts = cleanPath.split('&');
-          cleanPath = subParts[0];
-          subParts.slice(1).forEach(p => {
-            const [k, v] = p.split('=');
-            if (k) searchParams.set(k, v || '');
-          });
-        }
-        searchParams.set('view', cleanPath);
-      }
-      const actualView = searchParams.get('view') || cleanPath;
-      const inlineLeadId = searchParams.get('leadId');
-      if (inlineLeadId) {
-        setAppActiveLeadId(inlineLeadId);
-      } else {
-        setAppActiveLeadId(undefined);
-      }
-      window.history.pushState({}, '', `?${searchParams.toString()}`);
-      setCurrentView(actualView);
+      const resolved = resolveChangeViewUrlTarget(view);
+      setAppActiveLeadId(resolved.leadId);
+      window.history.pushState({}, '', resolved.queryString);
+      setCurrentView(resolved.actualView);
       window.dispatchEvent(new Event('popstate'));
       return;
     } else {

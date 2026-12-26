@@ -9,6 +9,63 @@ const LAST_NON_DASHBOARD_KEY = 'growmore_crm_last_non_dashboard_v1';
 const MAX_HISTORY = 30;
 
 /**
+ * Parses string targets passed into App changeView(...) such as:
+ * - '?view=conversations%2Ffollowups&filter=pending'
+ * - 'leads?stage=Lost'
+ * - 'conversations/followups&filter=missed'
+ * without double-wrapping the `view=` query parameter.
+ */
+export function resolveChangeViewUrlTarget(view: string): {
+  actualView: string;
+  queryString: string;
+  leadId?: string;
+} {
+  const raw = String(view || '').trim();
+  let cleanPath = raw.startsWith('?') ? raw.slice(1) : raw;
+  let queryPart = '';
+
+  if (raw.startsWith('?') || cleanPath.startsWith('view=') || /(^|&)view=/.test(cleanPath)) {
+    queryPart = cleanPath;
+    cleanPath = '';
+  } else if (cleanPath.includes('?')) {
+    const idx = cleanPath.indexOf('?');
+    queryPart = cleanPath.slice(idx + 1);
+    cleanPath = cleanPath.slice(0, idx);
+  } else if (cleanPath.includes('=') && cleanPath.includes('&')) {
+    const subParts = cleanPath.split('&');
+    cleanPath = subParts[0];
+    queryPart = subParts.slice(1).join('&');
+  } else if (cleanPath.includes('=')) {
+    queryPart = cleanPath;
+    cleanPath = '';
+  }
+
+  const searchParams = new URLSearchParams(queryPart);
+  if (!searchParams.has('view')) {
+    searchParams.set('view', cleanPath || 'dashboard');
+  }
+
+  let actualView = searchParams.get('view') || cleanPath || 'dashboard';
+  if (actualView.startsWith('view=')) {
+    try {
+      const innerParams = new URLSearchParams(actualView);
+      const innerView = innerParams.get('view');
+      if (innerView) {
+        actualView = innerView;
+        searchParams.set('view', innerView);
+      }
+    } catch {}
+  }
+
+  const leadId = searchParams.get('leadId') || undefined;
+  return {
+    actualView,
+    queryString: `?${searchParams.toString()}`,
+    leadId,
+  };
+}
+
+/**
  * Return human-friendly page name from URL query or view name
  */
 export function getViewDisplayName(queryOrView: string | null | undefined): string {
