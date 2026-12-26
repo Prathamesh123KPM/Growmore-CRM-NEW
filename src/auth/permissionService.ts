@@ -577,6 +577,19 @@ export function canAccessEndpoint(user: Staff | any, method: string, path: strin
   }
 
   // 6. Booking endpoints (GET /api/bookings, GET /api/bookings/:id, POST/PUT/PATCH /api/bookings)
+  if (cleanPath.startsWith('/api/booking-notifications')) {
+    const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
+    if (!user || role === 'Accountant' || !canAccessModule(user, 'Bookings')) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Access Restricted: Role '${role}' does not have permission to access booking approval notifications.`,
+        module: 'Bookings',
+      };
+    }
+    return { allowed: true, status: 200, reason: 'Allowed', module: 'Bookings' };
+  }
+
   if (cleanPath.startsWith('/api/bookings')) {
     const role = user ? getNormalizedStaffRole(user) : 'Anonymous';
     if (!user || (!canAccessModule(user, 'Bookings') && !isSuperAdminOrDirector(user) && role !== 'Accountant')) {

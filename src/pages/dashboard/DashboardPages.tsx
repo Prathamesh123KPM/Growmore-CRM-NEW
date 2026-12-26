@@ -1,6 +1,14 @@
 import { useCloudLeads } from '../../services/useCloudLeads';
 import { getCloudLeads } from '../../services/cloudLeadState';
-import React, { useState, useMemo } from 'react';
+import {
+  BookingApprovalNotification,
+  getStoredBookingNotifications,
+  markBookingNotificationReadRemote,
+  scopeBookingNotificationsForUser,
+  subscribeToBookingNotifications,
+  syncBookingNotificationForLead,
+} from '../../services/bookingApprovalNotificationService';
+import React, { useState, useMemo, useEffect } from 'react';
 import PageHeader from '../../components/pages/PageHeader';
 import {
   BarChart3, LayoutDashboard, Gauge, TrendingUp, Briefcase,
@@ -204,12 +212,67 @@ export function DashboardPage({
     return found?.avatar || fallback;
   };
 
-  // Dynamic Pending Booking Approvals for Admin & Director (aligned with sharedMetrics.bookingsWon.pendingApprovalsCount)
+  const [bookingNotifications, setBookingNotifications] = useState<BookingApprovalNotification[]>(() =>
+    getStoredBookingNotifications()
+  );
+
+  useEffect(() => {
+    return subscribeToBookingNotifications(setBookingNotifications);
+  }, []);
+
+  // Dynamic Pending Booking Approvals for Admin & Director (synchronized with persisted booking notifications)
   const pendingBookingApprovals = useMemo(() => {
     const isOwnerOrSuperAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (currentUser.name || '').toLowerCase().includes('sandeep') || (currentUser.name || '').toLowerCase().includes('hemlata');
     if (!isOwnerOrSuperAdmin) return [];
-    return effectiveLeads.filter(l => isBookingPendingApproval(l));
-  }, [effectiveLeads, currentUser]);
+    const scopedNotifs = scopeBookingNotificationsForUser(bookingNotifications, currentUser, liveStaff);
+    const notifByLeadId = new Map(scopedNotifs.map(n => [n.leadId, n]));
+    const byLeadId = new Map<string, Lead>();
+
+    for (const l of effectiveLeads) {
+      if (!l || !isBookingPendingApproval(l)) continue;
+      const persisted = notifByLeadId.get(l.id);
+      if (persisted && persisted.status !== 'Pending Approval') continue;
+      byLeadId.set(l.id, l);
+    }
+
+    for (const n of scopedNotifs) {
+      if (n.dismissed || n.status !== 'Pending Approval' || byLeadId.has(n.leadId)) continue;
+      const existing = effectiveLeads.find(l => l && l.id === n.leadId);
+      byLeadId.set(
+        n.leadId,
+        existing
+          ? {
+              ...existing,
+              bookingApprovalStatus: 'Pending Approval',
+              bookingSubmittedAt: existing.bookingSubmittedAt || n.submittedAt,
+              bookingApprovalRequestedAt: existing.bookingApprovalRequestedAt || n.submittedAt,
+              bookingApprovalRequestedBy: existing.bookingApprovalRequestedBy || n.requestedBy,
+            }
+          : ({
+              id: n.leadId,
+              displayId: n.displayId,
+              name: n.customerName,
+              bookingCustomerName: n.customerName,
+              projectInterested: n.projectName,
+              bookingProjectName: n.projectName,
+              budget: n.agreementValue,
+              bookingValue: n.agreementValue,
+              bookingAgreementValue: n.agreementValueNumeric || n.agreementValue,
+              branch: n.branch,
+              assignedTo: n.requestedBy,
+              assignedStaffId: n.requestedById || 'unassigned',
+              bookingApprovalRequestedBy: n.requestedBy,
+              bookingSubmittedAt: n.submittedAt,
+              bookingApprovalRequestedAt: n.submittedAt,
+              bookingApprovalStatus: 'Pending Approval',
+              status: 'Booked',
+              priority: 'High',
+            } as unknown as Lead)
+      );
+    }
+
+    return Array.from(byLeadId.values());
+  }, [effectiveLeads, currentUser, bookingNotifications, liveStaff]);
 
 
   const handleDashboardApproveBooking = (lead: Lead) => {
@@ -237,6 +300,8 @@ export function DashboardPage({
         }
       ]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     if (onUpdateLead) {
       onUpdateLead(updatedLead);
     }
@@ -264,6 +329,8 @@ export function DashboardPage({
         }
       ]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     if (onUpdateLead) {
       onUpdateLead(updatedLead);
     }

@@ -73,8 +73,35 @@ export function cleanLeadForFirestore(lead: Lead): Record<string, any> {
 
   const st = typeof lead.status === 'string' ? lead.status.toLowerCase().trim() : '';
   const appSt = typeof lead.bookingApprovalStatus === 'string' ? lead.bookingApprovalStatus.toLowerCase().trim() : '';
-  const bookedStatuses = ['booked', 'booking', 'booking done', 'bookings done', 'tentative booking', 'deal closed', 'won', 'booking approved', 'booking cancelled'];
-  if (!bookedStatuses.includes(st) && !appSt) {
+  const bkSt = typeof lead.bookingStatus === 'string' ? lead.bookingStatus.toLowerCase().trim() : '';
+  const bkStage = typeof (lead as any).bookingConfirmationStage === 'string' ? (lead as any).bookingConfirmationStage.toLowerCase().trim() : '';
+  const bookedStatuses = [
+    'booked',
+    'booking',
+    'booking done',
+    'bookings done',
+    'booking pending approval',
+    'pending approval',
+    'tentative booking',
+    'tentative confirm',
+    'token paid',
+    'confirmed',
+    'growmore offer',
+    'developer offer',
+    'deal closed',
+    'won',
+    'booking approved',
+    'booking cancelled',
+  ];
+  const hasBookingContext =
+    bookedStatuses.includes(st) ||
+    Boolean(appSt) ||
+    Boolean(bkSt) ||
+    Boolean(bkStage) ||
+    Boolean((lead as any).bookingSubmittedAt) ||
+    Boolean((lead as any).bookingApprovalRequestedAt) ||
+    Boolean((lead as any).bookingApprovedAt);
+  if (!hasBookingContext) {
     delete jsonClean.bookedAt;
     delete jsonClean.bookingSubmittedAt;
     delete jsonClean.bookingApprovedAt;

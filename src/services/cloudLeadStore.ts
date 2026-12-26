@@ -31,6 +31,17 @@ export function isExcludedPreCutoffLead(lead: Lead): boolean {
 
 export function applyCleanSlateBaseline(lead: Lead): Lead {
   if ((lead as any)._cleanSlateVersion === CLEAN_SLATE_VERSION) return lead;
+  const bookingTsRaw =
+    lead.bookingSubmittedAt ||
+    lead.bookingApprovalRequestedAt ||
+    lead.bookingApprovedAt ||
+    lead.bookedAt;
+  if (bookingTsRaw) {
+    const bookingTs = Date.parse(String(bookingTsRaw));
+    if (!isNaN(bookingTs) && bookingTs >= CLEAN_SLATE_LEAD_CUTOFF_MS) {
+      return { ...lead, _cleanSlateVersion: CLEAN_SLATE_VERSION } as Lead;
+    }
+  }
   const cleaned: any = { ...lead };
   cleaned.status = 'New Lead';
   cleaned.stage = 'New Lead';

@@ -276,6 +276,41 @@ export function filterSSEEventForRecipient(
     return eventData;
   }
 
+  if (
+    eventData.type === 'BOOKING_NOTIFICATION_CREATED' ||
+    eventData.type === 'BOOKING_NOTIFICATION_UPDATED' ||
+    eventData.type === 'BOOKING_NOTIFICATIONS_SYNCED'
+  ) {
+    if (isBookingAccountantUser(clientUser)) return null;
+    const rawItems = Array.isArray(eventData.notifications)
+      ? eventData.notifications
+      : eventData.notification
+      ? [eventData.notification]
+      : [];
+    const scopedItems = rawItems.filter((n: any) =>
+      n &&
+      (isBookingAdminUser(clientUser) ||
+        isNotificationRecipientAuthorized(
+          clientUser,
+          {
+            id: n.leadId,
+            branch: n.branch,
+            assignedStaffId: n.requestedById,
+            assignedTo: n.requestedBy,
+            projectInterested: n.projectName,
+            bookingApprovalStatus: n.status,
+          },
+          staffList,
+          { allowUnassignedForAdmin: true, allowBookingApprovalForAdmin: true }
+        ))
+    );
+    if (scopedItems.length === 0) return null;
+    if (eventData.notification && !Array.isArray(eventData.notifications)) {
+      return { ...eventData, notification: scopedItems[0] };
+    }
+    return { ...eventData, notifications: scopedItems };
+  }
+
   if (eventData.type === 'LEADS_SYNCED') {
     if (isBookingAdminUser(clientUser)) {
       return eventData;

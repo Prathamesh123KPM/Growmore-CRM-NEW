@@ -104,6 +104,18 @@ import {
 } from './src/utils/taskAllocationUtils';
 import { scopeTargetsForUser } from './src/services/targetService';
 import {
+  BookingApprovalNotification,
+  buildBookingApprovalNotificationFromLead,
+  dismissBookingNotifications,
+  markBookingNotificationsRead,
+  mergeBookingApprovalNotifications,
+  reconcileBookingApprovalNotifications,
+  sanitizeBookingNotification,
+  scopeBookingNotificationsForUser,
+} from './src/utils/bookingApprovalNotificationUtils';
+import { preserveBookingApprovalProgression } from './src/services/cloudLeadState';
+import { preservePermanentBookingTimestamps } from './src/utils/bookingDatesUtils';
+import {
   validateAndNormalizeIndianPhone,
   isValidIndianPhone
 } from './src/utils/phoneValidation';
@@ -723,6 +735,7 @@ const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
 const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
 const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
 const TASKS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tasks.json');
+const BOOKING_NOTIFICATIONS_FILE = path.join(LEADS_DATA_DIR, 'booking_notifications.json');
 
 interface PersistedTasksState {
   tasks: TaskItem[];
@@ -788,6 +801,67 @@ function writeLeadSourcesToFile(sources: string[]): string[] {
     console.error('Error writing lead_sources.json:', err);
   }
   return next;
+}
+
+function readBookingNotificationsFromFile(): BookingApprovalNotification[] {
+  try {
+    ensureLeadStorage();
+    if (fs.existsSync(BOOKING_NOTIFICATIONS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(BOOKING_NOTIFICATIONS_FILE, 'utf8'));
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map(sanitizeBookingNotification)
+          .filter((n): n is BookingApprovalNotification => n !== null);
+      }
+    }
+  } catch (err) {
+    console.warn('Error reading booking_notifications.json:', err);
+  }
+  return [];
+}
+
+function writeBookingNotificationsToFile(
+  notifications: BookingApprovalNotification[]
+): BookingApprovalNotification[] {
+  const merged = mergeBookingApprovalNotifications([], notifications);
+  try {
+    ensureLeadStorage();
+    fs.writeFileSync(BOOKING_NOTIFICATIONS_FILE, JSON.stringify(merged, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error writing booking_notifications.json:', err);
+  }
+  return merged;
+}
+
+function syncAndBroadcastBookingNotificationForLead(lead: any): BookingApprovalNotification | null {
+  if (!lead || !lead.id) return null;
+  const existingList = readBookingNotificationsFromFile();
+  const prev = existingList.find(n => n.leadId === lead.id) || null;
+  const built = buildBookingApprovalNotificationFromLead(lead, prev);
+  if (!built) return null;
+  const saved = writeBookingNotificationsToFile(
+    mergeBookingApprovalNotifications(existingList, [built])
+  );
+  const syncedItem = saved.find(n => n.leadId === lead.id) || built;
+  broadcastSSE({
+    type: prev ? 'BOOKING_NOTIFICATION_UPDATED' : 'BOOKING_NOTIFICATION_CREATED',
+    notification: syncedItem,
+    timestamp: new Date().toISOString(),
+  });
+  return syncedItem;
+}
+
+function reconcileAndSaveBookingNotificationsFromLeads(leads: any[]): BookingApprovalNotification[] {
+  const existing = readBookingNotificationsFromFile();
+  const { notifications, changed } = reconcileBookingApprovalNotifications(existing, leads || []);
+  if (!changed) return existing;
+  const saved = writeBookingNotificationsToFile(notifications);
+  broadcastSSE({
+    type: 'BOOKING_NOTIFICATIONS_SYNCED',
+    notifications: saved,
+    timestamp: new Date().toISOString(),
+  });
+  return saved;
 }
 
 interface PersistedTargetsState {
@@ -1936,22 +2010,29 @@ app.post('/api/bookings', (req, res) => {
       });
     }
 
+    const stabilizedCandidate = preservePermanentBookingTimestamps(
+      existingLead,
+      existingLead ? preserveBookingApprovalProgression(existingLead, mergedCandidate) : mergedCandidate
+    );
+
     if (idx !== -1) {
-      currentServerLeads[idx] = mergedCandidate;
+      currentServerLeads[idx] = stabilizedCandidate;
     } else {
-      currentServerLeads.unshift(mergedCandidate);
+      currentServerLeads.unshift(stabilizedCandidate);
     }
 
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
 
+    const bookingNotification = syncAndBroadcastBookingNotificationForLead(stabilizedCandidate);
+
     broadcastSSE({
       type: 'LEAD_UPDATED',
-      lead: mergedCandidate,
+      lead: stabilizedCandidate,
       timestamp: new Date().toISOString(),
     });
 
-    return res.status(200).json({ success: true, booking: mergedCandidate });
+    return res.status(200).json({ success: true, booking: stabilizedCandidate, bookingNotification });
   } catch (err: any) {
     console.error('Error in POST /api/bookings:', err);
     return res.status(500).json({ error: 'Failed to submit booking', message: err.message });
@@ -2085,7 +2166,13 @@ app.post('/api/leads/update', (req, res) => {
 
     let updatedLead: any;
     if (idx !== -1) {
-      updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead });
+      updatedLead = preserveBookingTokenAmountOnMerge(
+        currentServerLeads[idx],
+        preservePermanentBookingTimestamps(
+          currentServerLeads[idx],
+          preserveBookingApprovalProgression(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead })
+        )
+      );
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2108,6 +2195,8 @@ app.post('/api/leads/update', (req, res) => {
 
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
+
+    syncAndBroadcastBookingNotificationForLead(updatedLead);
 
     broadcastSSE({
       type: 'LEAD_UPDATED',
@@ -2247,7 +2336,13 @@ app.put('/api/leads/:id', (req, res) => {
 
     let updatedLead: any;
     if (idx !== -1) {
-      updatedLead = preserveBookingTokenAmountOnMerge(currentServerLeads[idx], { ...currentServerLeads[idx], ...updateData });
+      updatedLead = preserveBookingTokenAmountOnMerge(
+        currentServerLeads[idx],
+        preservePermanentBookingTimestamps(
+          currentServerLeads[idx],
+          preserveBookingApprovalProgression(currentServerLeads[idx], { ...currentServerLeads[idx], ...updateData })
+        )
+      );
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2270,6 +2365,8 @@ app.put('/api/leads/:id', (req, res) => {
 
     cachedServerLeads = currentServerLeads;
     writeLeadsToFile(currentServerLeads);
+
+    syncAndBroadcastBookingNotificationForLead(updatedLead);
 
     broadcastSSE({
       type: 'LEAD_UPDATED',
@@ -2431,7 +2528,13 @@ app.post('/api/leads/sync', (req, res) => {
         if (!incoming || !incoming.id) return;
         const existing = serverMap.get(incoming.id);
         if (existing) {
-          let mergedRecord: any = { ...existing, ...incoming };
+          let mergedRecord: any = preserveBookingTokenAmountOnMerge(
+            existing,
+            preservePermanentBookingTimestamps(
+              existing,
+              preserveBookingApprovalProgression(existing, { ...existing, ...incoming })
+            )
+          );
           if (isLockedTerminalLeadStage(existing) && !isLockedTerminalLeadStage(incoming)) {
             mergedRecord.status = existing.status;
             mergedRecord.stage = (existing as any).stage ?? existing.status;
@@ -2460,6 +2563,7 @@ app.post('/api/leads/sync', (req, res) => {
       const merged = Array.from(serverMap.values());
       cachedServerLeads = merged;
       writeLeadsToFile(merged);
+      reconcileAndSaveBookingNotificationsFromLeads(merged);
 
       broadcastSSE({
         type: 'LEADS_SYNCED',
@@ -2555,6 +2659,79 @@ app.delete('/api/tasks/:id', (req, res) => {
     return res.json({ success: true, tasks: saved.tasks, deletedIds: saved.deletedIds });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to delete task', message: err.message });
+  }
+});
+
+// ── PERSISTENT BOOKING APPROVAL NOTIFICATIONS API ──
+app.get('/api/booking-notifications', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Cookie, x-user-id, x-user-role');
+  const reqUser = extractUserFromRequest(req);
+  const currentLeads = cachedServerLeads.length > 0 ? cachedServerLeads : readLeadsFromFile();
+  const reconciled = reconcileAndSaveBookingNotificationsFromLeads(currentLeads);
+  const scoped = reqUser ? scopeBookingNotificationsForUser(reconciled, reqUser, RAW_STAFF_LIST) : reconciled;
+  return res.json({ notifications: scoped });
+});
+
+app.post('/api/booking-notifications/sync', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const { notifications } = req.body || {};
+    if (!Array.isArray(notifications)) {
+      return res.status(400).json({ error: 'notifications array is required' });
+    }
+    const existing = readBookingNotificationsFromFile();
+    const merged = writeBookingNotificationsToFile(
+      mergeBookingApprovalNotifications(existing, notifications)
+    );
+    broadcastSSE({
+      type: 'BOOKING_NOTIFICATIONS_SYNCED',
+      notifications: merged,
+      timestamp: new Date().toISOString(),
+    });
+    const scoped = reqUser ? scopeBookingNotificationsForUser(merged, reqUser, RAW_STAFF_LIST) : merged;
+    return res.json({ success: true, notifications: scoped });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to sync booking notifications', message: err.message });
+  }
+});
+
+app.post('/api/booking-notifications/read', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const { ids } = req.body || {};
+    const targetIds: string[] | 'all' = ids === 'all' ? 'all' : Array.isArray(ids) ? ids.map(String) : [];
+    const existing = readBookingNotificationsFromFile();
+    const updated = writeBookingNotificationsToFile(markBookingNotificationsRead(existing, targetIds));
+    broadcastSSE({
+      type: 'BOOKING_NOTIFICATIONS_SYNCED',
+      notifications: updated,
+      timestamp: new Date().toISOString(),
+    });
+    const scoped = reqUser ? scopeBookingNotificationsForUser(updated, reqUser, RAW_STAFF_LIST) : updated;
+    return res.json({ success: true, notifications: scoped });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to mark booking notifications as read', message: err.message });
+  }
+});
+
+app.post('/api/booking-notifications/dismiss', (req, res) => {
+  try {
+    const reqUser = extractUserFromRequest(req);
+    const { ids } = req.body || {};
+    const targetIds: string[] | 'handled' =
+      ids === 'handled' ? 'handled' : Array.isArray(ids) ? ids.map(String) : [];
+    const existing = readBookingNotificationsFromFile();
+    const updated = writeBookingNotificationsToFile(dismissBookingNotifications(existing, targetIds));
+    broadcastSSE({
+      type: 'BOOKING_NOTIFICATIONS_SYNCED',
+      notifications: updated,
+      timestamp: new Date().toISOString(),
+    });
+    const scoped = reqUser ? scopeBookingNotificationsForUser(updated, reqUser, RAW_STAFF_LIST) : updated;
+    return res.json({ success: true, notifications: scoped });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to dismiss booking notifications', message: err.message });
   }
 });
 

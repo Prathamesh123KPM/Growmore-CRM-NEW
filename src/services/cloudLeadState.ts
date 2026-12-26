@@ -28,9 +28,13 @@ export function preserveBookingApprovalProgression(existing: Lead | undefined, i
   const incomingApp = String(incoming.bookingApprovalStatus || '').toLowerCase().trim();
   const existingApprovedMs = parseTimestampMs(existing.bookingApprovedAt);
   const existingCancelledMs = parseTimestampMs((existing as any).cancelledAt);
+  const existingSubmittedMs = parseTimestampMs(
+    existing.bookingSubmittedAt || existing.bookingApprovalRequestedAt || existing.bookedAt || (existing as any).updatedAt
+  );
   const incomingSubmittedMs = parseTimestampMs(
     incoming.bookingSubmittedAt || incoming.bookingApprovalRequestedAt
   );
+  const incomingUpdatedMs = parseTimestampMs((incoming as any).updatedAt || (incoming as any).updated_at);
 
   const isExistingFinal =
     existingApp === 'approved' ||
@@ -47,12 +51,16 @@ export function preserveBookingApprovalProgression(existing: Lead | undefined, i
 
   const existingFinalMs = Math.max(existingApprovedMs, existingCancelledMs);
 
-  // If the booking was already approved/cancelled/rejected and the incoming record is still
-  // pending (and does NOT carry a strictly newer re-submission timestamp), keep the finalized status.
+  // 1. If the booking was already approved/cancelled/rejected and the incoming record is still
+  // pending/unset (and does NOT carry a strictly newer re-submission timestamp), keep the finalized status.
   if (isExistingFinal && isIncomingPendingOrUnset && (existingFinalMs === 0 || incomingSubmittedMs <= existingFinalMs)) {
     return {
       ...incoming,
       status: existing.status,
+      ...(existing.bookingSubmittedAt ? { bookingSubmittedAt: existing.bookingSubmittedAt } : {}),
+      ...(existing.bookingApprovalRequestedAt ? { bookingApprovalRequestedAt: existing.bookingApprovalRequestedAt } : {}),
+      ...(existing.bookingApprovalRequestedBy ? { bookingApprovalRequestedBy: existing.bookingApprovalRequestedBy } : {}),
+      ...(existing.bookedAt ? { bookedAt: existing.bookedAt } : {}),
       ...(existing.bookingApprovalStatus ? { bookingApprovalStatus: existing.bookingApprovalStatus } : {}),
       ...(existing.bookingApprovedAt ? { bookingApprovedAt: existing.bookingApprovedAt } : {}),
       ...(existing.bookingApprovedBy ? { bookingApprovedBy: existing.bookingApprovedBy } : {}),
@@ -61,6 +69,40 @@ export function preserveBookingApprovalProgression(existing: Lead | undefined, i
       ...((existing as any).cancelledAt ? { cancelledAt: (existing as any).cancelledAt } : {}),
       ...((existing as any).cancelledBy ? { cancelledBy: (existing as any).cancelledBy } : {}),
       ...((existing as any).cancellationReason ? { cancellationReason: (existing as any).cancellationReason } : {}),
+    };
+  }
+
+  // 2. If a booking was freshly submitted as Pending Approval locally, do not allow a stale
+  // non-booking cloud/SSE snapshot (without any bookingApprovalStatus and without a newer updatedAt)
+  // to silently wipe out Pending Approval notification fields.
+  const isExistingPending = existingApp === 'pending approval' || existingApp === 'pending';
+  const incomingIsBookingStatus = ['booked', 'booking', 'booking done', 'bookings done', 'booking approved', 'booking cancelled'].includes(
+    String(incoming.status || '').toLowerCase().trim()
+  );
+  if (
+    isExistingPending &&
+    !incomingApp &&
+    !incomingIsBookingStatus &&
+    (existingSubmittedMs === 0 || incomingUpdatedMs === 0 || incomingUpdatedMs <= existingSubmittedMs)
+  ) {
+    return {
+      ...incoming,
+      status: existing.status,
+      stage: (existing as any).stage || incoming.stage,
+      bookedAt: existing.bookedAt,
+      bookingSubmittedAt: existing.bookingSubmittedAt,
+      bookingApprovalRequestedAt: existing.bookingApprovalRequestedAt,
+      bookingApprovalRequestedBy: existing.bookingApprovalRequestedBy,
+      bookingApprovalStatus: existing.bookingApprovalStatus,
+      bookingConfirmationStage: existing.bookingConfirmationStage,
+      bookingStage: (existing as any).bookingStage,
+      bookingStatus: existing.bookingStatus,
+      bookingCustomerName: existing.bookingCustomerName,
+      bookingCustomerPhone: existing.bookingCustomerPhone,
+      bookingProjectName: (existing as any).bookingProjectName,
+      bookingValue: existing.bookingValue,
+      bookingAgreementValue: existing.bookingAgreementValue,
+      agreementValue: (existing as any).agreementValue,
     };
   }
 
@@ -84,8 +126,9 @@ export function pickNewerLeadRecord(existing: Lead | undefined, incoming: Lead):
   return preserveBookingApprovalProgression(existing, incoming);
 }
 
-/** An initial snapshot replaces caches completely, including a legitimate empty database. */
+/** An initial snapshot replaces caches completely while still guarding in-flight newer/booking records. */
 export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentChange[], initial = false): Lead[] {
+  const previousMap = new Map<string, Lead>((previous || []).map(lead => [lead.id, lead]));
   const records = new Map<string, Lead>(initial ? [] : previous.map(lead => [lead.id, lead]));
   const removedIds = new Set<string>();
   for (const change of changes) {
@@ -101,8 +144,11 @@ export function applyCloudLeadChanges(previous: Lead[], changes: LeadDocumentCha
       if (isLeadDeleted(change.lead, removedIds)) {
         records.delete(change.id);
       } else {
+        const baselineExisting = initial ? previousMap.get(change.id) : records.get(change.id);
         const nextLead = initial
-          ? { ...change.lead, id: change.id }
+          ? (baselineExisting
+              ? pickNewerLeadRecord(baselineExisting, { ...change.lead, id: change.id })
+              : { ...change.lead, id: change.id })
           : pickNewerLeadRecord(records.get(change.id), { ...change.lead, id: change.id });
         records.set(change.id, nextLead);
       }

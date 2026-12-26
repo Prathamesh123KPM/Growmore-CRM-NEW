@@ -1,5 +1,9 @@
 import { getCloudLeads } from '../../services/cloudLeadState';
 import { syncLeadToFirebase } from '../../firebaseSync';
+import {
+  markBookingNotificationReadRemote,
+  syncBookingNotificationForLead,
+} from '../../services/bookingApprovalNotificationService';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   BookOpen, Users, FileText, DollarSign, Plus, Filter, Search, Calendar,
@@ -1247,6 +1251,8 @@ export function AdminBookingsPage({
         details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested || lead.bookingProjectName || 'Property'}) accepted & confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);
     if (selectedLeadForReview && selectedLeadForReview.id === lead.id) {
       setSelectedLeadForReview(updatedLead);
@@ -1297,6 +1303,8 @@ export function AdminBookingsPage({
         details: `Booking request for ${lead.bookingCustomerName || lead.name} was rejected by Sandeep Sharma Admin.`
       }, ...(lead.changeLogs || [])]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);
     alert(`❌ Booking Rejected.\nBooking request for ${lead.bookingCustomerName || lead.name} has been rejected.`);
   };
@@ -1348,6 +1356,8 @@ export function AdminBookingsPage({
       }, ...(cancellingLead.changeLogs || [])]
     };
 
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([cancellingLead.id]);
     onUpdateLead(updatedLead);
     if (selectedLeadForReview && selectedLeadForReview.id === cancellingLead.id) {
       setSelectedLeadForReview(updatedLead);

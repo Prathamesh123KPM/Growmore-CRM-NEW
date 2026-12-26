@@ -53,6 +53,16 @@ import { getMissedCalls, getMissedFollowups, getUntouchedLeads, getNewEnquiries2
 import { getStoredPipelineStages, subscribeToPipelineStages, migrateAllLeads } from './services/pipelineStagesService';
 import { formatINR, formatDate, sanitizeLeadName } from './utils/formatUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, preservePermanentBookingTimestamps } from './utils/bookingDatesUtils';
+import {
+  BookingApprovalNotification,
+  dismissBookingNotificationRemote,
+  getStoredBookingNotifications,
+  markBookingNotificationReadRemote,
+  reconcileAndSyncBookingNotificationsFromLeads,
+  scopeBookingNotificationsForUser,
+  subscribeToBookingNotifications,
+  syncBookingNotificationForLead,
+} from './services/bookingApprovalNotificationService';
 import { preserveBookingTokenAmountOnMerge } from './utils/bookingValidationUtils';
 import { validateBookingFormEditAccess } from './utils/bookingAccessUtils';
 import { purgeQaTestDataFromStorage, isQaTestLead, isQaTestBooking } from './utils/qaTestDataCleanup';
@@ -389,12 +399,84 @@ export default function App() {
 
   // Booking approvals strictly go to Sandeep Sharma Admin & Hemlata Sharma Director to approve the booking
   const isOwnerAdmin = !currentUser || currentUser.id === 'emp_1' || currentUser.id === 'emp_2' || currentUser.role === 'Super Admin' || currentUser.role === 'Director' || (currentUser.name || '').toLowerCase().includes('sandeep') || (currentUser.name || '').toLowerCase().includes('hemlata');
+  const [bookingNotifications, setBookingNotifications] = useState<BookingApprovalNotification[]>(() =>
+    getStoredBookingNotifications()
+  );
+
+  const scopedBookingNotifications = React.useMemo(() => {
+    return scopeBookingNotificationsForUser(bookingNotifications, currentUser, staff);
+  }, [bookingNotifications, currentUser, staff]);
+
+  const activeBookingNotifications = React.useMemo(() => {
+    return scopedBookingNotifications.filter(n => !n.dismissed);
+  }, [scopedBookingNotifications]);
+
+  const handledBookingNotifications = React.useMemo(() => {
+    if (!isOwnerAdmin) return [];
+    return activeBookingNotifications.filter(n => n.status !== 'Pending Approval');
+  }, [activeBookingNotifications, isOwnerAdmin]);
+
   const pendingBookingApprovals = React.useMemo(() => {
     if (!isOwnerAdmin) return [];
-    return (leads || []).filter(
-      l => l && !isLeadDeleted(l) && !(l as any)._mergedIntoLeadId && isBookingPendingApproval(l)
-    );
-  }, [leads, isOwnerAdmin]);
+    const byLeadId = new Map<string, Lead>();
+    const notifByLeadId = new Map(scopedBookingNotifications.map(n => [n.leadId, n]));
+
+    for (const l of leads || []) {
+      if (!l || isLeadDeleted(l) || (l as any)._mergedIntoLeadId) continue;
+      if (!isBookingPendingApproval(l)) continue;
+      const persistedNotif = notifByLeadId.get(l.id);
+      if (persistedNotif && persistedNotif.status !== 'Pending Approval') {
+        continue;
+      }
+      byLeadId.set(l.id, l);
+    }
+
+    // Keep database-persisted Pending Approval notifications visible even if a cloud/initial lead sync lags
+    for (const notif of activeBookingNotifications) {
+      if (notif.status !== 'Pending Approval') continue;
+      if (byLeadId.has(notif.leadId)) continue;
+      const existingLead = (leads || []).find(l => l && l.id === notif.leadId && !isLeadDeleted(l));
+      byLeadId.set(
+        notif.leadId,
+        existingLead
+          ? {
+              ...existingLead,
+              status: existingLead.status || ('Booked' as LeadStatus),
+              bookingApprovalStatus: 'Pending Approval',
+              bookingSubmittedAt: existingLead.bookingSubmittedAt || notif.submittedAt,
+              bookingApprovalRequestedAt: existingLead.bookingApprovalRequestedAt || notif.submittedAt,
+              bookingApprovalRequestedBy: existingLead.bookingApprovalRequestedBy || notif.requestedBy,
+            }
+          : ({
+              id: notif.leadId,
+              displayId: notif.displayId,
+              name: notif.customerName,
+              bookingCustomerName: notif.customerName,
+              phone: '',
+              email: '',
+              budget: notif.agreementValue,
+              bookingValue: notif.agreementValue,
+              bookingAgreementValue: notif.agreementValueNumeric || notif.agreementValue,
+              projectInterested: notif.projectName,
+              bookingProjectName: notif.projectName,
+              branch: notif.branch,
+              assignedTo: notif.requestedBy,
+              assignedStaffId: notif.requestedById || 'unassigned',
+              bookingApprovalRequestedBy: notif.requestedBy,
+              bookingSubmittedAt: notif.submittedAt,
+              bookingApprovalRequestedAt: notif.submittedAt,
+              bookingApprovalStatus: 'Pending Approval',
+              bookingConfirmationStage: notif.bookingConfirmationStage,
+              status: 'Booked' as LeadStatus,
+              priority: 'High' as LeadPriority,
+              createdAt: notif.createdAt,
+              updatedAt: notif.updatedAt,
+            } as unknown as Lead)
+      );
+    }
+
+    return Array.from(byLeadId.values());
+  }, [leads, isOwnerAdmin, scopedBookingNotifications, activeBookingNotifications]);
 
   const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
   useEffect(() => {
@@ -406,7 +488,13 @@ export default function App() {
     return crmTasks.filter(t => !t.archived && t.status !== 'Completed' && isTaskAssignedToUser(t, currentUser));
   }, [crmTasks, currentUser]);
 
-  const totalNotificationAlertsCount = pendingBookingApprovals.length + assignedOpenTasks.length;
+  const unreadHandledBookingCount = React.useMemo(
+    () => handledBookingNotifications.filter(n => !n.read).length,
+    [handledBookingNotifications]
+  );
+
+  const totalNotificationAlertsCount =
+    pendingBookingApprovals.length + unreadHandledBookingCount + assignedOpenTasks.length;
 
   // Scoped leads strictly aligned to user role and branch hierarchy
   const userScopedLeads = React.useMemo(() => {
@@ -464,6 +552,19 @@ export default function App() {
   });
 
   const isImpersonating = !!impersonatorId && impersonatorId !== currentUserId;
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setBookingNotifications([]);
+      return;
+    }
+    return subscribeToBookingNotifications(setBookingNotifications);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !leads || leads.length === 0) return;
+    reconcileAndSyncBookingNotificationsFromLeads(leads);
+  }, [isAuthenticated, leads]);
 
   const handleUserChange = (newUserId: string) => {
     if (newUserId === currentUserId) return;
@@ -1267,6 +1368,9 @@ export default function App() {
     });
 
     syncLeadToFirebase(guardedLead);
+    if (guardedLead.bookingApprovalStatus || isBookedLead(guardedLead) || String(guardedLead.status || '').toLowerCase() === 'booking cancelled') {
+      syncBookingNotificationForLead(guardedLead);
+    }
   };
 
   const handleBatchUpdateLeads = (updatedLeadsList: Lead[]) => {
@@ -1648,19 +1752,33 @@ export default function App() {
                           {isSandeepAdmin ? 'Approvals, Tasks & Alerts' : 'Tasks & Notifications'}
                         </span>
                       </div>
-                      {totalNotificationAlertsCount > 0 ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
-                          {totalNotificationAlertsCount} Pending
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
-                          0 Pending
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {activeBookingNotifications.some(n => !n.read) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              markBookingNotificationReadRemote('all');
+                            }}
+                            className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+                          >
+                            Mark Read
+                          </button>
+                        )}
+                        {totalNotificationAlertsCount > 0 ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
+                            {totalNotificationAlertsCount} Pending
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white">
+                            0 Pending
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="max-h-80 overflow-y-auto p-2 space-y-2 divide-y divide-slate-100 dark:divide-slate-800">
-                      {totalNotificationAlertsCount === 0 ? (
+                      {pendingBookingApprovals.length === 0 && handledBookingNotifications.length === 0 && assignedOpenTasks.length === 0 ? (
                         <div className="p-6 text-center text-slate-400">
                           <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
                           <p className="text-xs font-bold text-slate-700 dark:text-slate-200">All caught up!</p>
@@ -1696,13 +1814,23 @@ export default function App() {
                             )}
                           </div>
                         ))}
-                        {pendingBookingApprovals.map(lead => (
-                          <div key={lead.id} className="pt-2 first:pt-0 p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2">
+                        {pendingBookingApprovals.map(lead => {
+                          const linkedNotif = activeBookingNotifications.find(n => n.leadId === lead.id);
+                          const isUnread = linkedNotif ? !linkedNotif.read : true;
+                          return (
+                          <div key={lead.id} className={`pt-2 first:pt-0 p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2 ${isUnread ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''}`}>
                             <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <span className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.5 rounded">
-                                  🚨 Pending Admin Approval
-                                </span>
+                              <div className="w-full">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.5 rounded">
+                                    🚨 Pending Admin Approval
+                                  </span>
+                                  {isUnread && (
+                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-rose-600">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> Unread
+                                    </span>
+                                  )}
+                                </div>
                                 <h4 className="text-xs font-bold text-slate-900 dark:text-white mt-1">
                                   {lead.bookingCustomerName || lead.name}
                                 </h4>
@@ -1721,6 +1849,18 @@ export default function App() {
                             </div>
 
                             <div className="flex items-center gap-1.5 justify-end pt-1">
+                              {isUnread && linkedNotif && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    markBookingNotificationReadRemote([linkedNotif.id]);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 font-bold text-[10px] cursor-pointer transition-colors"
+                                >
+                                  Mark Read
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1745,7 +1885,10 @@ export default function App() {
                                       details: `Booking approved by ${currentUser?.name || 'Sandeep Sharma'} at ${formatDate(approvalNowIso)}.`,
                                     }, ...(lead.changeLogs || [])],
                                   });
-                                  if (pendingBookingApprovals.length <= 1) {
+                                  if (linkedNotif) {
+                                    markBookingNotificationReadRemote([linkedNotif.id]);
+                                  }
+                                  if (pendingBookingApprovals.length <= 1 && handledBookingNotifications.length === 0) {
                                     setIsNotificationOpen(false);
                                   }
                                 }}
@@ -1757,6 +1900,9 @@ export default function App() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (linkedNotif) {
+                                    markBookingNotificationReadRemote([linkedNotif.id]);
+                                  }
                                   setIsNotificationOpen(false);
                                   if (canAccessView(currentUser, 'bookings/admin-approvals').allowed || isOwnerAdmin) {
                                     changeView('bookings/admin-approvals', lead.id);
@@ -1770,8 +1916,74 @@ export default function App() {
                               </button>
                             </div>
                           </div>
-                        ))
-                        }
+                          );
+                        })}
+                        {handledBookingNotifications.length > 0 && (
+                          <div className="pt-2 space-y-1.5">
+                            <div className="flex items-center justify-between px-1">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                Processed Booking Alerts ({handledBookingNotifications.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dismissBookingNotificationRemote('handled');
+                                }}
+                                className="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                              >
+                                Dismiss All
+                              </button>
+                            </div>
+                            {handledBookingNotifications.slice(0, 8).map(notif => (
+                              <div key={notif.id} className="p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                                      notif.status === 'Approved'
+                                        ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : notif.status === 'Cancelled'
+                                        ? 'text-amber-700 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-300'
+                                        : 'text-rose-700 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-300'
+                                    }`}
+                                  >
+                                    {notif.status === 'Approved' ? '✅ Booking Approved' : notif.status === 'Cancelled' ? '🚫 Booking Cancelled' : '❌ Booking Rejected'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      dismissBookingNotificationRemote([notif.id]);
+                                    }}
+                                    className="text-[10px] font-bold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                  >
+                                    Dismiss
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{notif.customerName}</p>
+                                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                                      {notif.projectName} &bull; {notif.agreementValue}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      markBookingNotificationReadRemote([notif.id]);
+                                      setIsNotificationOpen(false);
+                                      changeView('bookings/admin-approvals', notif.leadId);
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[10px] shrink-0 cursor-pointer"
+                                  >
+                                    View
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         </>
                       )}
                     </div>

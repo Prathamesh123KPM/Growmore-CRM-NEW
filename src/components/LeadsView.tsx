@@ -23,6 +23,10 @@ import {
   resolveBookingApprovedAt
 } from '../utils/bookingDatesUtils';
 import {
+  markBookingNotificationReadRemote,
+  syncBookingNotificationForLead,
+} from '../services/bookingApprovalNotificationService';
+import {
   Search,
   Plus,
   Filter,
@@ -5794,6 +5798,7 @@ export default function LeadsView({
         mandatoryCheck.otherCharges
       );
 
+      syncBookingNotificationForLead(updatedLead);
       onUpdateLead(updatedLead);
 
       try {
@@ -5877,6 +5882,8 @@ export default function LeadsView({
         details: `Booking for ${lead.bookingCustomerName || lead.name} (${lead.projectInterested}) accepted and confirmed by ${currentUser.name} Admin on ${nowStr}.`
       }, ...(lead.changeLogs || [])]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);
     if (activeDetailLead && activeDetailLead.id === lead.id) setActiveDetailLead(updatedLead);
     if (selectedLead && selectedLead.id === lead.id) setSelectedLead(updatedLead);
@@ -5897,6 +5904,8 @@ export default function LeadsView({
         details: `Booking request for ${lead.bookingCustomerName || lead.name} was rejected by Sandeep Sharma Admin.`
       }, ...(lead.changeLogs || [])]
     };
+    syncBookingNotificationForLead(updatedLead);
+    markBookingNotificationReadRemote([lead.id]);
     onUpdateLead(updatedLead);
     if (activeDetailLead && activeDetailLead.id === lead.id) setActiveDetailLead(updatedLead);
     if (selectedLead && selectedLead.id === lead.id) setSelectedLead(updatedLead);
@@ -6108,6 +6117,7 @@ export default function LeadsView({
       };
 
       // 3. Update State & Parent Handlers
+      syncBookingNotificationForLead(updatedLead);
       onUpdateLead(updatedLead);
       if (activeDetailLead && activeDetailLead.id === targetLead.id) {
         setActiveDetailLead(updatedLead);
@@ -12245,7 +12255,8 @@ export default function LeadsView({
                               ...assignmentFields,
                               changeLogs: [transferLog, ...(selectedLead.changeLogs || [])]
                             };
-                            onUpdateLead(updatedLead);
+                            syncBookingNotificationForLead(updatedLead);
+      onUpdateLead(updatedLead);
                             setSelectedLead(updatedLead);
                           }
                         }}
