@@ -283,7 +283,8 @@ export const ENTERPRISE_SIDEBAR_GROUPS: MenuGroup[] = [
       { id: 'staff_profile_direct', label: 'Employee URL Pages', icon: UserCheck, route: 'staff-profile&staffId=emp_1', badge: { text: '19 Pages', variant: 'indigo' }, roles: ['Super Admin'] },
       { id: 'roles_permissions', label: 'Roles & Permissions', icon: Shield, route: 'settings/roles', roles: ['Super Admin'] },
       { id: 'form_mapping_config', label: 'Form ID Mapping', icon: TableIcon, route: 'settings/form-mapping', badge: { text: 'Ingest', variant: 'cyan' }, roles: ['Super Admin', 'Director', 'Sales Manager'] },
-      { id: 'download_leads', label: 'Download Leads', icon: Download, route: 'settings/download-leads', badge: { text: 'Admin', variant: 'emerald' }, roles: ['Super Admin'] }
+      { id: 'download_leads', label: 'Download Leads', icon: Download, route: 'settings/download-leads', badge: { text: 'Admin', variant: 'emerald' }, roles: ['Super Admin'] },
+      { id: 'lead_download_settings', label: 'Lead Download Settings', icon: Sliders, route: 'settings/lead-download-settings', roles: ['Super Admin'] }
     ]
   }
 ];

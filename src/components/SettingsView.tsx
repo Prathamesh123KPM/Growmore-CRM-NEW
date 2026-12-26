@@ -52,6 +52,23 @@ import { getLeadBranch } from '../leadRouting';
 import { getSharedCrmMetrics } from '../services/crmMetricsService';
 import { exportDataToCSV } from '../utils/exportUtils';
 import { SearchableSelect } from './common/SearchableSelect';
+import {
+  LeadDownloadConfig,
+  LeadDownloadScope,
+  LeadExecutiveExportMode,
+  DEFAULT_LEAD_DOWNLOAD_CONFIG,
+  getStoredLeadDownloadConfig,
+  saveStoredLeadDownloadConfig,
+  subscribeToLeadDownloadConfig,
+  getLeadCampaignValue,
+  getLeadProjectValue,
+  getLeadSourceValue,
+  buildSalesExecutiveOptions,
+  partitionLeadsForDownload,
+  groupLeadsBySalesExecutive,
+  getLeadsForDownloadScope,
+  buildLeadExportCSVPayload,
+} from '../utils/leadDownloadUtils';
 const LeadAssignmentPage = reactLazy(() =>
   import('../pages/leads/LeadsPages').then(m => ({ default: m.LeadAssignmentPage }))
 );
@@ -60,7 +77,7 @@ const LeadAssignmentPage = reactLazy(() =>
 type SettingsTab =
   | 'overview' | 'company' | 'users' | 'teams' | 'roles' | 'permissions'
   | 'custom-fields' | 'lead-sources' | 'tags' | 'pipeline-stages' | 'unqualified-reasons' | 'lost-reasons'
-  | 'templates' | 'api' | 'audit-logs' | 'auto-assignment' | 'form-mapping' | 'download-leads';
+  | 'templates' | 'api' | 'audit-logs' | 'auto-assignment' | 'form-mapping' | 'download-leads' | 'lead-download-settings';
 
 const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; group: string }[] = [
   { key: 'overview', label: 'Settings Hub', icon: <LayoutGrid className="w-4 h-4" />, group: 'Overview' },
@@ -70,6 +87,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; icon: React.ReactNode; g
   { key: 'roles', label: 'Roles', icon: <Shield className="w-4 h-4" />, group: 'Organisation' },
   { key: 'permissions', label: 'Permissions', icon: <Lock className="w-4 h-4" />, group: 'Organisation' },
   { key: 'form-mapping', label: 'Form ID Mapping', icon: <TableIcon className="w-4 h-4 text-[#00AFD1]" />, group: 'CRM Config' },
+  { key: 'lead-download-settings', label: 'Lead Download Settings', icon: <Sliders className="w-4 h-4 text-indigo-600" />, group: 'CRM Config' },
   { key: 'download-leads', label: 'Download Leads', icon: <Download className="w-4 h-4 text-emerald-600" />, group: 'CRM Config' },
   { key: 'auto-assignment', label: 'Lead Routing', icon: <Zap className="w-4 h-4 text-amber-500" />, group: 'CRM Config' },
   { key: 'custom-fields', label: 'Custom Fields', icon: <Database className="w-4 h-4" />, group: 'CRM Config' },
@@ -3614,10 +3632,17 @@ function SettingsOverviewHub({
     },
     {
       id: 'export',
-      title: 'Export',
-      description: 'Download your leads, calls, activities & more.',
+      title: 'Download Leads',
+      description: 'Download unique, duplicate, or combined CRM leads as CSV.',
       icon: <ArrowUpRight className="w-8 h-8 text-[#00AFD1]" />,
       action: () => onNavigate('download-leads')
+    },
+    {
+      id: 'lead-download-settings',
+      title: 'Lead Download Settings',
+      description: 'Configure filters for Sales Executive, Campaign, Project, Source & CSV separation.',
+      icon: <Sliders className="w-8 h-8 text-indigo-600" />,
+      action: () => onNavigate('lead-download-settings')
     },
     {
       id: 'notifications',
@@ -3942,19 +3967,31 @@ function SettingsOverviewHub({
   );
 }
 
-function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
-  const [selectedCampaign, setSelectedCampaign] = useState<string>('All');
-  const [selectedProject, setSelectedProject] = useState<string>('All');
-  const [selectedSource, setSelectedSource] = useState<string>('All');
+function LeadDownloadSettingsTab({
+  leads,
+  allStaff = [],
+  onOpenDownloadPage,
+}: {
+  leads: Lead[];
+  allStaff?: Staff[];
+  onOpenDownloadPage?: () => void;
+}) {
+  const staffPool = React.useMemo(
+    () => (allStaff && allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(s => s && !isStaffDeleted(s)),
+    [allStaff]
+  );
 
-  const getLeadCampaign = (l: Lead) => (l.campaign || l.campaignName || '').trim();
-  const getLeadProject = (l: Lead) => (l.projectInterested || l.project || '').trim();
-  const getLeadSource = (l: Lead) => (l.source || '').trim();
+  const [config, setConfig] = useState<LeadDownloadConfig>(() => getStoredLeadDownloadConfig());
+  const [savedNotice, setSavedNotice] = useState('');
+
+  React.useEffect(() => {
+    return subscribeToLeadDownloadConfig((next) => setConfig(next));
+  }, []);
 
   const campaignOptions = React.useMemo(() => {
     const set = new Set<string>();
     leads.forEach(l => {
-      const c = getLeadCampaign(l);
+      const c = getLeadCampaignValue(l);
       if (c) set.add(c);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
@@ -3963,7 +4000,7 @@ function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
   const projectOptions = React.useMemo(() => {
     const set = new Set<string>();
     leads.forEach(l => {
-      const p = getLeadProject(l);
+      const p = getLeadProjectValue(l);
       if (p) set.add(p);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
@@ -3972,122 +4009,116 @@ function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
   const sourceOptions = React.useMemo(() => {
     const set = new Set<string>();
     leads.forEach(l => {
-      const s = getLeadSource(l);
+      const s = getLeadSourceValue(l);
       if (s) set.add(s);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [leads]);
 
-  const filteredLeads = React.useMemo(() => {
-    return leads.filter(l => {
-      if (selectedCampaign !== 'All' && getLeadCampaign(l) !== selectedCampaign) return false;
-      if (selectedProject !== 'All' && getLeadProject(l) !== selectedProject) return false;
-      if (selectedSource !== 'All' && getLeadSource(l) !== selectedSource) return false;
-      return true;
+  const executiveOptions = React.useMemo(
+    () => buildSalesExecutiveOptions(leads, staffPool),
+    [leads, staffPool]
+  );
+
+  const previewPartition = React.useMemo(
+    () => partitionLeadsForDownload(leads, config, staffPool),
+    [leads, config, staffPool]
+  );
+
+  const updateAndSaveConfig = (patch: Partial<LeadDownloadConfig>, message?: string) => {
+    setConfig(prev => {
+      const next = saveStoredLeadDownloadConfig({ ...prev, ...patch });
+      if (message) {
+        setSavedNotice(message);
+        setTimeout(() => setSavedNotice(''), 2500);
+      }
+      return next;
     });
-  }, [leads, selectedCampaign, selectedProject, selectedSource]);
-
-  const hasActiveFilters = selectedCampaign !== 'All' || selectedProject !== 'All' || selectedSource !== 'All';
-
-  const handleResetFilters = () => {
-    setSelectedCampaign('All');
-    setSelectedProject('All');
-    setSelectedSource('All');
   };
 
-  const handleDownloadCSV = () => {
-    if (filteredLeads.length === 0) return;
-
-    const headers = [
-      'Lead ID',
-      'Lead Name',
-      'Phone Number',
-      'Email',
-      'City / Location',
-      'Project',
-      'Campaign',
-      'Source',
-      'Requirement / Type',
-      'Budget',
-      'Stage / Status',
-      'Sub-Status',
-      'Priority',
-      'Assigned Executive',
-      'Branch',
-      'Created Date',
-      'Notes'
-    ];
-
-    const rows = filteredLeads.map(l => [
-      l.id,
-      l.name || '',
-      l.phone || '',
-      l.email || '',
-      l.city || '',
-      getLeadProject(l),
-      getLeadCampaign(l),
-      getLeadSource(l),
-      l.propertyType || '',
-      l.budget ? formatINR(l.budget) : '',
-      l.status || '',
-      l.subStatus || '',
-      l.priority || '',
-      l.assignedTo || 'Unassigned',
-      l.branch || '',
-      l.createdDate ? formatDate(l.createdDate) : '',
-      (l.notes || '').replace(/[\r\n]+/g, ' ')
-    ]);
-
-    const filterParts: string[] = [];
-    if (selectedCampaign !== 'All') filterParts.push(`Campaign: ${selectedCampaign}`);
-    if (selectedProject !== 'All') filterParts.push(`Project: ${selectedProject}`);
-    if (selectedSource !== 'All') filterParts.push(`Source: ${selectedSource}`);
-
-    const filenameParts = ['leads_export'];
-    if (selectedProject !== 'All') filenameParts.push(selectedProject);
-    if (selectedCampaign !== 'All') filenameParts.push(selectedCampaign);
-    if (selectedSource !== 'All') filenameParts.push(selectedSource);
-    const filename = filenameParts.join('_');
-
-    exportDataToCSV(
-      filename,
-      headers,
-      rows,
-      filterParts.length > 0 ? filterParts.join(' | ') : 'All Leads'
-    );
+  const handleResetAllFilters = () => {
+    const reset = saveStoredLeadDownloadConfig({ ...DEFAULT_LEAD_DOWNLOAD_CONFIG });
+    setConfig(reset);
+    setSavedNotice('All lead download filters and configuration options reset to defaults.');
+    setTimeout(() => setSavedNotice(''), 2500);
   };
+
+  const executiveBreakdown = React.useMemo(
+    () => groupLeadsBySalesExecutive(getLeadsForDownloadScope(previewPartition, config.defaultScope), staffPool),
+    [previewPartition, config.defaultScope, staffPool]
+  );
+
+  const hasCustomFilters =
+    config.selectedCampaign !== 'All' ||
+    config.selectedProject !== 'All' ||
+    config.selectedSource !== 'All' ||
+    config.selectedExecutive !== 'All' ||
+    config.executiveMode !== 'combined' ||
+    config.defaultScope !== 'both' ||
+    !config.includeRecordTypeColumn;
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-bold text-emerald-900">Admin Lead Export Center</p>
-          <p className="text-[11px] text-emerald-700 mt-0.5">
-            Filter all CRM leads by Campaign, Project, and Source, or leave filters on All to download the complete lead database as CSV.
+          <p className="text-xs font-bold text-indigo-950">Lead Download Filters &amp; Export Configuration</p>
+          <p className="text-[11px] text-indigo-700 mt-0.5">
+            All filters (Sales Executive, Campaign, Project, Source) and separation settings are managed here. Changes sync live to the Lead Download page.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-emerald-800">
-            {filteredLeads.length.toLocaleString('en-IN')} / {leads.length.toLocaleString('en-IN')} Leads
-          </span>
-          <button
-            onClick={handleDownloadCSV}
-            disabled={filteredLeads.length === 0}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {hasActiveFilters ? `Download Filtered (${filteredLeads.length})` : `Download All Leads (${filteredLeads.length})`}
-          </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasCustomFilters && (
+            <button
+              type="button"
+              onClick={handleResetAllFilters}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
+          {onOpenDownloadPage && (
+            <button
+              type="button"
+              onClick={onOpenDownloadPage}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Go to Download Leads →</span>
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50/80 border border-slate-200 rounded-xl p-4">
+      {savedNotice && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{savedNotice}</span>
+        </div>
+      )}
+
+      {/* Filters & Executive Configuration Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/80 border border-slate-200 rounded-xl p-4">
+        <div className="space-y-1">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sales Executive</label>
+          <select
+            aria-label="Filter by Sales Executive"
+            value={config.selectedExecutive}
+            onChange={(e) => updateAndSaveConfig({ selectedExecutive: e.target.value }, 'Sales Executive filter saved.')}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+          >
+            <option value="All">All Sales Executives</option>
+            {executiveOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
+          </select>
+        </div>
+
         <div className="space-y-1">
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Campaign</label>
           <SearchableSelect
             label="Campaign"
-            value={selectedCampaign}
-            onChange={setSelectedCampaign}
+            value={config.selectedCampaign}
+            onChange={(val) => updateAndSaveConfig({ selectedCampaign: val }, 'Campaign filter saved.')}
             options={campaignOptions}
             allOptionLabel="All Campaigns"
             placeholder="Search campaign..."
@@ -4100,8 +4131,8 @@ function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Project</label>
           <SearchableSelect
             label="Project"
-            value={selectedProject}
-            onChange={setSelectedProject}
+            value={config.selectedProject}
+            onChange={(val) => updateAndSaveConfig({ selectedProject: val }, 'Project filter saved.')}
             options={projectOptions}
             allOptionLabel="All Projects"
             placeholder="Search project..."
@@ -4114,8 +4145,8 @@ function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Source</label>
           <SearchableSelect
             label="Source"
-            value={selectedSource}
-            onChange={setSelectedSource}
+            value={config.selectedSource}
+            onChange={(val) => updateAndSaveConfig({ selectedSource: val }, 'Source filter saved.')}
             options={sourceOptions}
             allOptionLabel="All Sources"
             placeholder="Search source..."
@@ -4123,77 +4154,362 @@ function DownloadLeadsTab({ leads }: { leads: Lead[] }) {
             buttonClassName="w-full justify-between bg-white"
           />
         </div>
+      </div>
 
-        {hasActiveFilters && (
-          <div className="md:col-span-3 flex items-center justify-between pt-2 border-t border-slate-200">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-              <span className="font-semibold">Active Filters:</span>
-              {selectedCampaign !== 'All' && (
-                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Campaign: {selectedCampaign}</span>
-              )}
-              {selectedProject !== 'All' && (
-                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Project: {selectedProject}</span>
-              )}
-              {selectedSource !== 'All' && (
-                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-medium">Source: {selectedSource}</span>
-              )}
-            </div>
-            <button
-              onClick={handleResetFilters}
-              className="text-xs font-bold text-[#00AFD1] hover:underline cursor-pointer"
-            >
-              Reset Filters
-            </button>
+      {/* Export Mode & Default Lead Classification Settings */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+          <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+            Sales Executive Separation Mode
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {([
+              { id: 'combined', title: 'Single Combined File', desc: 'Export all matching leads into one CSV file.' },
+              { id: 'separate_by_executive', title: 'Separate by Sales Executive', desc: 'Split downloads into separate files/lists per Sales Executive.' },
+            ] as { id: LeadExecutiveExportMode; title: string; desc: string }[]).map(mode => {
+              const active = config.executiveMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => updateAndSaveConfig({ executiveMode: mode.id }, 'Executive export mode saved.')}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
+                      : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="text-xs font-bold text-slate-900">{mode.title}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">{mode.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+          <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+            Default Lead Set &amp; CSV Columns
+          </h4>
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { id: 'unique', label: 'Unique Leads' },
+              { id: 'duplicate', label: 'Duplicate Leads' },
+              { id: 'both', label: 'Both (Unique + Dup)' },
+            ] as { id: LeadDownloadScope; label: string }[]).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => updateAndSaveConfig({ defaultScope: opt.id }, 'Default download option saved.')}
+                className={`px-2.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  config.defaultScope === opt.id
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2.5 pt-1 text-xs font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.includeRecordTypeColumn}
+              onChange={(e) =>
+                updateAndSaveConfig({ includeRecordTypeColumn: e.target.checked }, 'CSV column preference saved.')
+              }
+              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>Include Record Type (Unique / Duplicate) and Master Lead ID columns in exported CSV</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Live Preview Summary in Settings */}
+      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-slate-800">Filtered Dataset Breakdown</span>
+          <div className="flex flex-wrap items-center gap-2 font-mono font-bold">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+              Unique: {previewPartition.uniqueLeads.length}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+              Duplicate: {previewPartition.duplicateLeads.length}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200">
+              Both Combined: {previewPartition.bothLeads.length}
+            </span>
+          </div>
+        </div>
+        {executiveBreakdown.length > 0 && (
+          <div className="p-3 flex flex-wrap gap-2">
+            {executiveBreakdown.map(bucket => (
+              <span
+                key={bucket.executiveKey}
+                className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700"
+              >
+                {bucket.executiveLabel}: <strong className="text-slate-900">{bucket.leads.length}</strong>
+              </span>
+            ))}
           </div>
         )}
       </div>
+    </div>
+  );
+}
 
-      <div className="border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-700">
-            Preview ({Math.min(filteredLeads.length, 15)} of {filteredLeads.length.toLocaleString('en-IN')} matching leads)
+function DownloadLeadsTab({
+  leads,
+  allStaff = [],
+  onOpenSettingsConfig,
+}: {
+  leads: Lead[];
+  allStaff?: Staff[];
+  onOpenSettingsConfig?: () => void;
+}) {
+  const staffPool = React.useMemo(
+    () => (allStaff && allStaff.length > 0 ? allStaff : getStoredStaffList()).filter(s => s && !isStaffDeleted(s)),
+    [allStaff]
+  );
+
+  const [config, setConfig] = useState<LeadDownloadConfig>(() => getStoredLeadDownloadConfig());
+  const [downloadStatusMsg, setDownloadStatusMsg] = useState('');
+
+  React.useEffect(() => {
+    return subscribeToLeadDownloadConfig((next) => setConfig(next));
+  }, []);
+
+  const partitioned = React.useMemo(
+    () => partitionLeadsForDownload(leads, config, staffPool),
+    [leads, config, staffPool]
+  );
+
+  const triggerDownload = (scope: LeadDownloadScope, singleExecutiveKey?: string) => {
+    const scopeLeads = getLeadsForDownloadScope(partitioned, scope);
+    if (scopeLeads.length === 0) return;
+
+    if (singleExecutiveKey) {
+      const buckets = groupLeadsBySalesExecutive(scopeLeads, staffPool);
+      const targetBucket = buckets.find(b => b.executiveKey === singleExecutiveKey);
+      if (!targetBucket || targetBucket.leads.length === 0) return;
+      const payload = buildLeadExportCSVPayload({
+        records: targetBucket.leads,
+        metaByLeadId: partitioned.metaByLeadId,
+        config,
+        staffList: staffPool,
+        scope,
+        executiveLabelOverride: targetBucket.executiveLabel,
+      });
+      exportDataToCSV(payload.filename, payload.headers, payload.rows, payload.filterSummary);
+      setDownloadStatusMsg(
+        `Downloaded ${payload.rows.length} ${scope} lead(s) for ${targetBucket.executiveLabel}.`
+      );
+      setTimeout(() => setDownloadStatusMsg(''), 3500);
+      return;
+    }
+
+    if (config.executiveMode === 'separate_by_executive') {
+      const buckets = groupLeadsBySalesExecutive(scopeLeads, staffPool);
+      let totalExported = 0;
+      buckets.forEach(bucket => {
+        if (bucket.leads.length === 0) return;
+        const payload = buildLeadExportCSVPayload({
+          records: bucket.leads,
+          metaByLeadId: partitioned.metaByLeadId,
+          config,
+          staffList: staffPool,
+          scope,
+          executiveLabelOverride: bucket.executiveLabel,
+        });
+        exportDataToCSV(payload.filename, payload.headers, payload.rows, payload.filterSummary);
+        totalExported += payload.rows.length;
+      });
+      setDownloadStatusMsg(
+        `Downloaded ${totalExported} lead(s) separated into ${buckets.length} Sales Executive CSV file(s).`
+      );
+      setTimeout(() => setDownloadStatusMsg(''), 3500);
+      return;
+    }
+
+    const payload = buildLeadExportCSVPayload({
+      records: scopeLeads,
+      metaByLeadId: partitioned.metaByLeadId,
+      config,
+      staffList: staffPool,
+      scope,
+    });
+    exportDataToCSV(payload.filename, payload.headers, payload.rows, payload.filterSummary);
+    setDownloadStatusMsg(
+      `Downloaded ${payload.rows.length} lead(s) (${scope === 'both' ? 'Unique + Duplicate' : scope}).`
+    );
+    setTimeout(() => setDownloadStatusMsg(''), 3500);
+  };
+
+  const selectedExecLabel = React.useMemo(() => {
+    if (config.selectedExecutive === 'All') return 'All Sales Executives';
+    if (config.selectedExecutive === 'Unassigned') return 'Unassigned Leads';
+    const found = staffPool.find(s => s.id === config.selectedExecutive);
+    return found?.name || config.selectedExecutive;
+  }, [config.selectedExecutive, staffPool]);
+
+  const defaultScopeBuckets = React.useMemo(
+    () =>
+      config.executiveMode === 'separate_by_executive'
+        ? groupLeadsBySalesExecutive(getLeadsForDownloadScope(partitioned, config.defaultScope), staffPool)
+        : [],
+    [config.executiveMode, config.defaultScope, partitioned, staffPool]
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Compact Read-only Active Settings Strip */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+          <span className="font-bold text-slate-800 mr-1">Active Export Filters:</span>
+          <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold">
+            Executive: {selectedExecLabel}
           </span>
-          <span className="text-[11px] text-slate-500">CSV includes all {filteredLeads.length.toLocaleString('en-IN')} matching leads</span>
+          <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold">
+            Mode: {config.executiveMode === 'separate_by_executive' ? 'Separate per Executive' : 'Single Combined CSV'}
+          </span>
+          {config.selectedProject !== 'All' && (
+            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold">
+              Project: {config.selectedProject}
+            </span>
+          )}
+          {config.selectedCampaign !== 'All' && (
+            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold">
+              Campaign: {config.selectedCampaign}
+            </span>
+          )}
+          {config.selectedSource !== 'All' && (
+            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold">
+              Source: {config.selectedSource}
+            </span>
+          )}
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-white text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-2.5 px-3">Lead</th>
-                <th className="py-2.5 px-3">Phone</th>
-                <th className="py-2.5 px-3">Project</th>
-                <th className="py-2.5 px-3">Campaign</th>
-                <th className="py-2.5 px-3">Source</th>
-                <th className="py-2.5 px-3">Stage</th>
-                <th className="py-2.5 px-3">Assigned To</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredLeads.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
-                    No leads match the selected Campaign, Project, and Source filters.
-                  </td>
-                </tr>
-              ) : (
-                filteredLeads.slice(0, 15).map(lead => (
-                  <tr key={lead.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 font-semibold text-slate-800 whitespace-nowrap">{lead.name || '—'}</td>
-                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{lead.phone || '—'}</td>
-                    <td className="py-2.5 px-3 text-slate-700">{getLeadProject(lead) || '—'}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{getLeadCampaign(lead) || '—'}</td>
-                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{getLeadSource(lead) || '—'}</td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[11px]">{lead.status || '—'}</span>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{lead.assignedTo || 'Unassigned'}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+        {onOpenSettingsConfig && (
+          <button
+            type="button"
+            onClick={onOpenSettingsConfig}
+            className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold shrink-0 cursor-pointer transition-colors"
+          >
+            Configure Filters in Settings
+          </button>
+        )}
+      </div>
+
+      {downloadStatusMsg && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{downloadStatusMsg}</span>
+        </div>
+      )}
+
+      {/* Three Clean Required Download Actions */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-5 rounded-2xl border border-emerald-200 bg-emerald-50/40 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-emerald-950">Unique Leads</h3>
+              <span className="px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-xs font-mono font-bold text-emerald-800">
+                {partitioned.uniqueLeads.length.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <p className="text-xs text-emerald-800/80 mt-1">
+              One primary record per unique phone number without duplicate copies.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => triggerDownload('unique')}
+            disabled={partitioned.uniqueLeads.length === 0}
+            className="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download Unique Leads ({partitioned.uniqueLeads.length})</span>
+          </button>
+        </div>
+
+        <div className="p-5 rounded-2xl border border-amber-200 bg-amber-50/40 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-amber-950">Duplicate Leads</h3>
+              <span className="px-2.5 py-0.5 rounded-full bg-white border border-amber-200 text-xs font-mono font-bold text-amber-800">
+                {partitioned.duplicateLeads.length.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <p className="text-xs text-amber-900/80 mt-1">
+              Repeated / secondary enquiries sharing an already registered phone number.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => triggerDownload('duplicate')}
+            disabled={partitioned.duplicateLeads.length === 0}
+            className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download Duplicate Leads ({partitioned.duplicateLeads.length})</span>
+          </button>
+        </div>
+
+        <div className="p-5 rounded-2xl border border-indigo-200 bg-indigo-50/40 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-indigo-950">Both (Unique + Duplicate)</h3>
+              <span className="px-2.5 py-0.5 rounded-full bg-white border border-indigo-200 text-xs font-mono font-bold text-indigo-800">
+                {partitioned.bothLeads.length.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <p className="text-xs text-indigo-900/80 mt-1">
+              Complete filtered set combining all unique and duplicate leads together.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => triggerDownload('both')}
+            disabled={partitioned.bothLeads.length === 0}
+            className="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download Both ({partitioned.bothLeads.length})</span>
+          </button>
         </div>
       </div>
+
+      {/* Per-Executive Quick Download Rows when "Separate by Sales Executive" is configured in Settings */}
+      {config.executiveMode === 'separate_by_executive' && defaultScopeBuckets.length > 0 && (
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-800">
+              Individual Sales Executive Downloads ({config.defaultScope === 'both' ? 'Unique + Duplicate' : config.defaultScope})
+            </span>
+            <span className="text-[11px] text-slate-500">
+              {defaultScopeBuckets.length} Sales Executive file(s)
+            </span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {defaultScopeBuckets.map(bucket => (
+              <div key={bucket.executiveKey} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <span className="font-bold text-slate-800">{bucket.executiveLabel}</span>
+                  <span className="ml-2 text-slate-500 font-mono">({bucket.leads.length} leads)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => triggerDownload(config.defaultScope, bucket.executiveKey)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Download CSV</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -4219,6 +4535,7 @@ const parseSettingsTabFromRoute = (viewStr?: string): SettingsTab => {
   if (v.startsWith('settings/')) {
     const sub = v.replace('settings/', '').trim().toLowerCase();
     if (sub === 'form-mapping' || sub === 'form_mapping' || sub === 'form-project-mapping' || sub === 'mappings') return 'form-mapping';
+    if (sub === 'lead-download-settings' || sub === 'lead_download_settings' || sub === 'download-config' || sub === 'download-settings') return 'lead-download-settings';
     if (sub === 'download-leads' || sub === 'download_leads') return 'download-leads';
     if (sub === 'auto-assignment' || sub === 'auto_assignment' || sub === 'assignment' || sub === 'routing' || sub === 'lead-assignment') return 'auto-assignment';
     if (sub === 'goals' || sub === 'goals_targets' || sub === 'goals-targets' || sub === 'overview' || sub === 'hub') return 'overview';
@@ -4289,7 +4606,22 @@ export default function SettingsView({
       case 'permissions': return <PermissionsTab />;
       case 'pipeline-stages': return <PipelineStagesTab leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'form-mapping': return <FormProjectMappingTable leads={leads} onUpdateLeads={onUpdateLeads} />;
-      case 'download-leads': return <DownloadLeadsTab leads={leads} />;
+      case 'lead-download-settings':
+        return (
+          <LeadDownloadSettingsTab
+            leads={leads}
+            allStaff={allStaff}
+            onOpenDownloadPage={() => handleTabSelect('download-leads')}
+          />
+        );
+      case 'download-leads':
+        return (
+          <DownloadLeadsTab
+            leads={leads}
+            allStaff={allStaff}
+            onOpenSettingsConfig={() => handleTabSelect('lead-download-settings')}
+          />
+        );
       case 'unqualified-reasons': return <UnqualifiedReasonsTab />;
       case 'lost-reasons': return <LostReasonsTab />;
       case 'lead-sources': return <LeadSourcesTab />;
@@ -4364,7 +4696,9 @@ export default function SettingsView({
                 {SETTINGS_TABS.find(t => t.key === activeTab)?.label}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Manage {SETTINGS_TABS.find(t => t.key === activeTab)?.label.toLowerCase()} settings for Growmore CRM
+                {activeTab === 'download-leads'
+                  ? 'Download unique, duplicate, or combined leads using the filters and preferences configured in Settings'
+                  : `Manage ${SETTINGS_TABS.find(t => t.key === activeTab)?.label.toLowerCase()} settings for Growmore CRM`}
               </p>
             </div>
             {renderTab()}
