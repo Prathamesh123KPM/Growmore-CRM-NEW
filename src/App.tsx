@@ -2305,6 +2305,10 @@ export default function App() {
                         raw.isSelfAssigned ||
                         (raw.assignedStaffId && raw.assignedStaffId !== 'unassigned' && raw.assignedStaffId !== '')
                       );
+                      const isTestMarker =
+                        Boolean(raw.isTestLead) ||
+                        String(sanitized.email || '').trim().toLowerCase() === 'crmtest@example.com' ||
+                        String(sanitized.name || '').trim().toLowerCase().includes('crm test lead');
                       let created: Lead = {
                         ...sanitized,
                         id: raw.id && !/^fb_\d{6,}/.test(raw.id) && !/^L-\d{6,}/.test(raw.id) ? raw.id : seqStr,
@@ -2315,6 +2319,7 @@ export default function App() {
                         source: (sanitized.source || (sanitized as any).leadSource || 'Walk-in').trim(),
                         leadSource: (sanitized.source || (sanitized as any).leadSource || 'Walk-in').trim(),
                         createdDate: raw.createdDate || new Date().toISOString().split('T')[0],
+                        ...(isTestMarker ? { isTestLead: true } : {}),
                         isManuallyAssigned: isManual ? true : raw.isManuallyAssigned,
                         transferLocked: isManual ? true : raw.transferLocked,
                         isSelfAssigned: raw.isSelfAssigned
@@ -2324,6 +2329,7 @@ export default function App() {
                       }
                       setLeads(prev => {
                         const updated = [created, ...prev];
+                        upsertCloudLeads(created);
                         debounceSaveLeads(updated);
                         return updated;
                       });
@@ -2414,9 +2420,17 @@ export default function App() {
                         transferLocked: true,
                         isSelfAssigned: raw.isSelfAssigned
                       } : (applyAutomaticLeadRouting(sanitizedLead) as Lead);
-                      setLeads(prev => [finalLead, ...prev]);
-                      syncLeadToFirebase(finalLead);
-                      dispatchMetaLeadCapi(finalLead);
+                      const sanitizedEmail = String((finalLead as any).email || '').trim().toLowerCase();
+                      const isTestMarker = sanitizedEmail === 'crmtest@example.com' || String(finalLead.name || '').toLowerCase().includes('crm test lead');
+                      const leadToPersist: Lead = isTestMarker ? ({ ...finalLead, isTestLead: true } as Lead) : finalLead;
+                      setLeads(prev => {
+                        const updated = [leadToPersist, ...prev];
+                        upsertCloudLeads(leadToPersist);
+                        debounceSaveLeads(updated);
+                        return updated;
+                      });
+                      syncLeadToFirebase(leadToPersist);
+                      dispatchMetaLeadCapi(leadToPersist);
                     }}
                     currentUser={currentUser}
                     allStaff={staff}

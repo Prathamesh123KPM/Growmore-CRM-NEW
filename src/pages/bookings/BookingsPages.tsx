@@ -1805,10 +1805,15 @@ export function AdminBookingsPage({
                         </td>
 
                         <td className="p-3">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <strong className="text-slate-900 block font-bold text-xs hover:text-purple-700 transition-colors">
                               {lead.bookingCustomerName || lead.name}
                             </strong>
+                            {((lead as any).isTestLead || String(lead.email || '').toLowerCase() === 'crmtest@example.com' || String(lead.name || '').toLowerCase().includes('crm test lead')) && (
+                              <span className="text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white border border-purple-500">
+                                🧪 TEST LEAD
+                              </span>
+                            )}
                             <span className="text-[10px] text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded font-bold">
                               👁️ Open
                             </span>

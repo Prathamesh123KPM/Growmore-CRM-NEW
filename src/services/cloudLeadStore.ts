@@ -216,6 +216,9 @@ let deletedLeadsChannel: any = null;
 let unsubFirestoreLeads: (() => void) | null = null;
 let unsubDeletedLeadsFirestore: (() => void) | null = null;
 let unsubBatchLeadsSse: (() => void) | null = null;
+let unsubCreatedLeadSse: (() => void) | null = null;
+let unsubUpdatedLeadSse: (() => void) | null = null;
+let unsubDeletedLeadSse: (() => void) | null = null;
 let cleanupNetwork: (() => void) | undefined;
 let isStoreStarted = false;
 let hasAuthoritativeSupabaseSync = false;
@@ -748,18 +751,39 @@ function start() {
   }
 
   if (typeof window !== 'undefined') {
-    unsubBatchLeadsSse = subscribeSharedServerEvent('LEADS_BATCH_UPDATED', (payload) => {
-      const batch = Array.isArray(payload?.leads) ? payload.leads : [];
-      if (batch.length === 0) return;
+    const applySseLeads = (rawItems: any[]) => {
+      if (!Array.isArray(rawItems) || rawItems.length === 0) return;
       const previous = getCloudLeadState();
-      const changes = batch
+      const changes = rawItems
         .map((raw: any) => rowToLead({ ...raw, data: raw?.data || raw }))
-        .filter((l: Lead) => Boolean(l?.id) && !isLeadDeleted(l))
+        .filter((l: Lead) => Boolean(l?.id) && !isLeadDeleted(l) && !isExcludedPreCutoffLead(l))
         .map((l: Lead) => ({ type: 'modified' as const, id: l.id, lead: l }));
       if (changes.length === 0) return;
       const nextLeads = applyCloudLeadChanges(previous.leads, changes);
       emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
       persistLeadsToLocalCache(nextLeads);
+    };
+
+    unsubBatchLeadsSse = subscribeSharedServerEvent('LEADS_BATCH_UPDATED', (payload) => {
+      applySseLeads(Array.isArray(payload?.leads) ? payload.leads : []);
+    });
+
+    unsubCreatedLeadSse = subscribeSharedServerEvent('LEAD_CREATED', (payload) => {
+      if (payload?.lead) applySseLeads([payload.lead]);
+    });
+
+    unsubUpdatedLeadSse = subscribeSharedServerEvent('LEAD_UPDATED', (payload) => {
+      if (payload?.lead) applySseLeads([payload.lead]);
+    });
+
+    unsubDeletedLeadSse = subscribeSharedServerEvent('LEAD_DELETED', (payload) => {
+      const deletedId = payload?.leadId ? String(payload.leadId).trim() : '';
+      if (!deletedId) return;
+      recordDeletedLeadTombstone(deletedId);
+      const previous = getCloudLeadState();
+      const nextLeads = applyCloudLeadChanges(previous.leads, [{ type: 'removed', id: deletedId }]);
+      emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
+      flushLeadsSaveNow(nextLeads);
     });
 
     const offline = () => emit({ ...getCloudLeadState(), status: 'offline' });
@@ -802,6 +826,12 @@ export function subscribeToCloudLeads(listener: (state: CloudLeadState) => void)
       unsubDeletedLeadsFirestore = null;
       unsubBatchLeadsSse?.();
       unsubBatchLeadsSse = null;
+      unsubCreatedLeadSse?.();
+      unsubCreatedLeadSse = null;
+      unsubUpdatedLeadSse?.();
+      unsubUpdatedLeadSse = null;
+      unsubDeletedLeadSse?.();
+      unsubDeletedLeadSse = null;
       cleanupNetwork?.();
       cleanupNetwork = undefined;
       // Preserve current leads in memory even if listeners temporarily detach (e.g. React StrictMode)

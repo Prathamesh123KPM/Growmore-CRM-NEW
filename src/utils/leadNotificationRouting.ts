@@ -276,7 +276,14 @@ export function filterSSEEventForRecipient(
     return eventData;
   }
 
-  if (eventData.type === 'CRM_TAGS_UPDATED') {
+  if (
+    eventData.type === 'CRM_TAGS_UPDATED' ||
+    eventData.type === 'LEAD_SOURCES_UPDATED' ||
+    eventData.type === 'UNQUALIFIED_REASONS_UPDATED' ||
+    eventData.type === 'LOST_REASONS_UPDATED' ||
+    eventData.type === 'CUSTOM_FIELDS_UPDATED' ||
+    eventData.type === 'PIPELINE_STAGES_UPDATED'
+  ) {
     return eventData;
   }
 
@@ -334,10 +341,12 @@ export function filterSSEEventForRecipient(
 
   if (eventData.type === 'LEADS_BATCH_UPDATED' || eventData.type === 'SLA_LEADS_ASSIGNED') {
     const rawList = Array.isArray(eventData.leads) ? eventData.leads : [];
-    const scoped = filterLeadsForNotificationRecipient(rawList, clientUser, staffList, {
-      allowUnassignedForAdmin: true,
-      allowBookingApprovalForAdmin: true,
-    });
+    const scoped = isBookingAdminUser(clientUser)
+      ? rawList
+      : filterLeadsForNotificationRecipient(rawList, clientUser, staffList, {
+          allowUnassignedForAdmin: true,
+          allowBookingApprovalForAdmin: true,
+        });
     if (scoped.length === 0) return null;
     return {
       ...eventData,
@@ -347,10 +356,23 @@ export function filterSSEEventForRecipient(
   }
 
   if (eventData.lead) {
-    const allowed = isNotificationRecipientAuthorized(clientUser, eventData.lead, staffList, {
-      allowUnassignedForAdmin: true,
-      allowBookingApprovalForAdmin: true,
-    });
+    const isAdminDataSync =
+      isBookingAdminUser(clientUser) &&
+      (eventData.type === 'LEAD_CREATED' || eventData.type === 'LEAD_UPDATED');
+    const isAccountantBookingSync =
+      isBookingAccountantUser(clientUser) &&
+      eventData.type === 'LEAD_UPDATED' &&
+      (String(eventData.lead?.bookingApprovalStatus || '').trim() !== '' ||
+        ['booked', 'booking', 'booking done', 'bookings done', 'booking approved', 'booking cancelled', 'deal closed', 'won'].includes(
+          cleanLower(eventData.lead?.status)
+        ));
+    const allowed =
+      isAdminDataSync ||
+      isAccountantBookingSync ||
+      isNotificationRecipientAuthorized(clientUser, eventData.lead, staffList, {
+        allowUnassignedForAdmin: true,
+        allowBookingApprovalForAdmin: true,
+      });
     if (!allowed) return null;
     return {
       ...eventData,

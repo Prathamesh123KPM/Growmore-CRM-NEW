@@ -18,6 +18,7 @@ export const DEFAULT_LEAD_SOURCES: string[] = [
   'MagicBricks',
   '99acres',
   'Walk-in',
+  'Manual Entry',
   'Referral',
   'Website',
   'WhatsApp Broadcast',

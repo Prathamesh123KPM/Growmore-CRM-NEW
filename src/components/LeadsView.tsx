@@ -161,6 +161,11 @@ import {
   buildConsistentLeadAssignmentUpdate,
 } from '../utils/leadAssignmentUtils';
 import { isStaffDeleted } from '../utils/deletedRecords';
+import {
+  CrmTagItem,
+  getStoredTagsList as getSyncedTagsList,
+  subscribeToCrmTags,
+} from '../services/crmTagsService';
 
 function SearchableStaffPicker({
   value,
@@ -870,6 +875,8 @@ export default function LeadsView({
 
   const [configuredLeadSources, setConfiguredLeadSources] = useState<string[]>(() => getStoredLeadSources());
   useEffect(() => subscribeToLeadSources(setConfiguredLeadSources), []);
+  const [configuredCrmTags, setConfiguredCrmTags] = useState<CrmTagItem[]>(() => getSyncedTagsList());
+  useEffect(() => subscribeToCrmTags(setConfiguredCrmTags), []);
 
   const allLeadSourcesOptions = useMemo(
     () => getAllLeadSourceOptions(leads, configuredLeadSources),
@@ -7455,18 +7462,90 @@ export default function LeadsView({
                   )}
                 </div>
 
-                <div className="pt-2">
-                  <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">Tags</span>
-                  <div className="flex flex-wrap gap-1 mt-1">
+                <div className="pt-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">Tags</span>
+                    {((activeDetailLead as any).isTestLead || String(activeDetailLead.email || '').toLowerCase() === 'crmtest@example.com' || String(activeDetailLead.name || '').toLowerCase().includes('crm test lead')) && (
+                      <span className="px-2 py-0.5 bg-purple-600 text-white rounded text-[9px] font-black uppercase tracking-wider">
+                        TEST LEAD
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-1">
                     <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded text-[10px] font-bold">
-                      {formatLeadSourceDisplay(activeDetailLead.source)} Campaign
+                      {formatLeadSourceDisplay(activeDetailLead.source)}
                     </span>
                     {activeDetailLead.campaign && (
                       <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded text-[10px] font-bold truncate max-w-[150px]" title={activeDetailLead.campaign}>
                         {activeDetailLead.campaign}
                       </span>
                     )}
+                    {Array.isArray(activeDetailLead.tags) && activeDetailLead.tags.map((tagName) => {
+                      const tagMeta = configuredCrmTags.find(ct => ct.name.toLowerCase() === String(tagName).toLowerCase());
+                      return (
+                        <button
+                          key={tagName}
+                          type="button"
+                          onClick={() => {
+                            const nextTags = (activeDetailLead.tags || []).filter(t => t.toLowerCase() !== String(tagName).toLowerCase());
+                            const updated: Lead = {
+                              ...activeDetailLead,
+                              tags: nextTags,
+                              changeLogs: [{
+                                id: `log_tag_rem_${Date.now()}`,
+                                timestamp: formatDate(new Date()),
+                                user: currentUser.name,
+                                role: currentUser.role,
+                                action: 'Tag Removed',
+                                details: `Removed tag "${tagName}" by ${currentUser.name}`
+                              }, ...(activeDetailLead.changeLogs || [])]
+                            };
+                            onUpdateLead(updated);
+                            setActiveDetailLead(updated);
+                          }}
+                          title={`Click to remove tag "${tagName}"`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border border-slate-200 bg-white text-slate-800 hover:bg-rose-50 hover:border-rose-300 cursor-pointer transition-colors"
+                        >
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: tagMeta?.color || '#6366f1' }} />
+                          <span>{tagMeta?.name || tagName}</span>
+                          <span className="text-slate-400 hover:text-rose-600 ml-0.5">×</span>
+                        </button>
+                      );
+                    })}
                   </div>
+                  <select
+                    aria-label="Add CRM Tag"
+                    value=""
+                    onChange={(e) => {
+                      const chosen = e.target.value.trim();
+                      if (!chosen) return;
+                      const currentTags = Array.isArray(activeDetailLead.tags) ? activeDetailLead.tags : [];
+                      if (currentTags.some(t => t.toLowerCase() === chosen.toLowerCase())) return;
+                      const nextTags = [...currentTags, chosen];
+                      const updated: Lead = {
+                        ...activeDetailLead,
+                        tags: nextTags,
+                        changeLogs: [{
+                          id: `log_tag_add_${Date.now()}`,
+                          timestamp: formatDate(new Date()),
+                          user: currentUser.name,
+                          role: currentUser.role,
+                          action: 'Tag Added',
+                          details: `Tagged lead with "${chosen}" by ${currentUser.name}`
+                        }, ...(activeDetailLead.changeLogs || [])]
+                      };
+                      onUpdateLead(updated);
+                      setActiveDetailLead(updated);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="">+ Add tag to lead...</option>
+                    {configuredCrmTags
+                      .filter(ct => !(activeDetailLead.tags || []).some(t => t.toLowerCase() === ct.name.toLowerCase()))
+                      .map(ct => (
+                        <option key={ct.id || ct.name} value={ct.name}>{ct.name}</option>
+                      ))}
+                  </select>
                 </div>
 
               </div>
@@ -11021,6 +11100,7 @@ export default function LeadsView({
                               const is99Acres = is99Lead(lead);
                               const isMeta = !is99Acres && isMetaLead(lead);
                               const isCustomAdded = !is99Acres && !isMeta;
+                              const isTestLead = Boolean((lead as any).isTestLead) || String(lead.email || '').toLowerCase() === 'crmtest@example.com' || String(lead.name || '').toLowerCase().includes('crm test lead');
                               const isHot = lead.subStatus === 'Hot' || (lead as any).score > 80 || lead.priority === 'High';
 
                               return (
@@ -11035,8 +11115,13 @@ export default function LeadsView({
                                     </span>
                                   </div>
 
-                                  {(is99Acres || isMeta || isCustomAdded || isHot || isAnyDuplicate) && (
+                                  {(isTestLead || is99Acres || isMeta || isCustomAdded || isHot || isAnyDuplicate) && (
                                     <div className="flex items-center gap-1 flex-wrap">
+                                      {isTestLead && (
+                                        <span className="px-2 py-0.5 bg-purple-600 text-white rounded font-black text-[9.5px] border border-purple-500 inline-flex items-center gap-1 shadow-2xs shrink-0" title="Dedicated CRM End-to-End Test Lead">
+                                          🧪 TEST LEAD
+                                        </span>
+                                      )}
                                       {is99Acres && (
                                         <span className="px-2 py-0.5 bg-blue-600 text-white rounded font-black text-[9.5px] border border-blue-500 inline-flex items-center gap-1 shadow-2xs shrink-0" title="Acquired via 99acres Portal Direct Integration">
                                           🏢 99ACRES LEAD

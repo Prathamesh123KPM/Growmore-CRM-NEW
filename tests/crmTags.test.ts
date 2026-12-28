@@ -76,7 +76,7 @@ test('mergeCrmTagLists preserves newer edited spelling/capitalization over older
   // Lead tags (both array and string formats) update cleanly to the renamed capitalization
   const mockLeads: Array<Partial<Lead> & { tags?: any }> = [
     { id: 'l1', name: 'Asha', tags: ['hot-lead', 'site-visit'] },
-    { id: 'l2', name: 'Vikram', tags: 'hot-lead, negotiation' },
+    { id: 'l2', name: 'Vikram', tags: 'hot-lead, negotiation' as any },
     { id: 'l3', name: 'Riya', tags: ['booked'] },
   ];
 

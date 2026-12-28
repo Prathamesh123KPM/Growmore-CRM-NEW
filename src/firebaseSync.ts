@@ -193,7 +193,18 @@ export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
     console.warn('[Firebase Firestore] syncAllLeads notice:', fErr);
   }
 
-  // 2. Dual-write to Supabase in chunks of 100
+  // 2. Dual-write to Express backend batch endpoint (works on all origins & triggers SSE broadcast)
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+    try {
+      await fetch('/api/leads/batch-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leads: activeLeads.map(cleanLeadForFirestore) }),
+      });
+    } catch {}
+  }
+
+  // 3. Dual-write to Supabase in chunks of 100
   if (!isSupabaseQuotaBlocked()) {
     try {
       const chunkSize = 100;
@@ -346,8 +357,8 @@ export async function deleteLeadFromFirebase(leadId: string, aliases: string[] =
     }
   }
 
-  // 3. Also purge from local Express storage if running locally
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  // 3. Also purge from authoritative Express storage on all same-origin deployments
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
     try {
       await fetch(`/api/leads/${encodeURIComponent(leadId)}`, { method: 'DELETE' });
     } catch {}

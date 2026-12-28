@@ -149,6 +149,8 @@ export interface Lead {
   budget: string;
   assignedStaffId: string;
   assignedTo?: string;
+  tags?: string[];
+  isTestLead?: boolean;
   isManuallyAssigned?: boolean;
   transferLocked?: boolean;
   isSelfAssigned?: boolean;
