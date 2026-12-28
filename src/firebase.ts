@@ -3,8 +3,6 @@ import { getAnalytics, isSupported } from 'firebase/analytics';
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentSingleTabManager,
   memoryLocalCache,
   collection,
   doc,
@@ -43,25 +41,53 @@ export const analytics = typeof window !== 'undefined'
   ? isSupported().then(supported => supported ? getAnalytics(app) : null).catch(() => null)
   : null;
 
-// Initialize Cloud Firestore Database with Browser IndexedDB Persistence
-// Single-tab IndexedDB cache prevents Firestore from dumping pending mutations into localStorage (QuotaExceededError / b815 crash)
+let firestoreQuotaBlockedUntil = 0;
+
+function isFirestoreQuotaBlocked(): boolean {
+  return Date.now() < firestoreQuotaBlockedUntil;
+}
+
+function handleFirestoreWriteError(err: any): void {
+  const msg = String(err?.code || err?.message || err || '').toLowerCase();
+  if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+    // Cool down cloud write attempts for 5 minutes to prevent endless pending batch accumulation
+    firestoreQuotaBlockedUntil = Date.now() + 5 * 60 * 1000;
+  }
+}
+
+function cleanupCorruptFirestoreIndexedDb(): void {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
+  try {
+    const anyIdb = indexedDB as any;
+    if (typeof anyIdb.databases === 'function') {
+      Promise.resolve(anyIdb.databases())
+        .then((dbs: Array<{ name?: string }>) => {
+          if (!Array.isArray(dbs)) return;
+          for (const d of dbs) {
+            if (d?.name && d.name.startsWith('firestore/')) {
+              try {
+                indexedDB.deleteDatabase(d.name);
+              } catch {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  } catch {}
+}
+
+// Use in-memory Firestore cache (crmStorage IndexedDB + Express server storage handle durable persistence)
+// so stuck offline Firestore mutation queues (e.g. quota-exhausted batchId loops / b815) never freeze tabs.
 export const db = (() => {
   if (typeof window !== 'undefined') {
     pruneLegacyStorageKeys();
+    cleanupCorruptFirestoreIndexedDb();
     try {
       return initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: true })
-        })
+        localCache: memoryLocalCache()
       });
     } catch (_) {
-      try {
-        return initializeFirestore(app, {
-          localCache: memoryLocalCache()
-        });
-      } catch (__) {
-        return getFirestore(app);
-      }
+      return getFirestore(app);
     }
   }
   return getFirestore(app);
@@ -129,6 +155,7 @@ export const writeBatch = (firestore: any = db) => {
   const batch = rawWriteBatch(firestore);
   const originalSet = batch.set.bind(batch);
   const originalUpdate = batch.update.bind(batch);
+  const originalCommit = batch.commit.bind(batch);
 
   batch.set = (documentRef: any, data: any, options?: any) => {
     try {
@@ -153,6 +180,16 @@ export const writeBatch = (firestore: any = db) => {
     }
   };
 
+  batch.commit = async () => {
+    if (isFirestoreQuotaBlocked()) return;
+    try {
+      return await originalCommit();
+    } catch (err) {
+      handleFirestoreWriteError(err);
+      throw err;
+    }
+  };
+
   return batch;
 };
 
@@ -160,10 +197,12 @@ export const writeBatch = (firestore: any = db) => {
  * Safe wrapper for setDoc
  */
 export const setDoc = async (documentRef: any, data: any, options?: any) => {
+  if (isFirestoreQuotaBlocked()) return;
   try {
     const cleanData = sanitizeForFirestore(data);
     return options ? await rawSetDoc(documentRef, cleanData, options) : await rawSetDoc(documentRef, cleanData);
   } catch (err) {
+    handleFirestoreWriteError(err);
     console.warn('[Firebase safeSetDoc] Prevented setDoc error:', err);
   }
 };
@@ -172,10 +211,14 @@ export const setDoc = async (documentRef: any, data: any, options?: any) => {
  * Safe wrapper for addDoc
  */
 export const addDoc = async (reference: any, data: any) => {
+  if (isFirestoreQuotaBlocked()) {
+    throw new Error('Firestore quota cooldown active');
+  }
   try {
     const cleanData = sanitizeForFirestore(data);
     return await rawAddDoc(reference, cleanData);
   } catch (err) {
+    handleFirestoreWriteError(err);
     console.warn('[Firebase safeAddDoc] Prevented addDoc error:', err);
     throw err;
   }
@@ -185,6 +228,7 @@ export const addDoc = async (reference: any, data: any) => {
  * Safe wrapper for updateDoc
  */
 export const updateDoc = async (documentRef: any, dataOrField: any, ...moreFieldsAndValues: any[]) => {
+  if (isFirestoreQuotaBlocked()) return;
   try {
     if (typeof dataOrField === 'object' && dataOrField !== null) {
       const cleanData = sanitizeForFirestore(dataOrField);
@@ -192,6 +236,7 @@ export const updateDoc = async (documentRef: any, dataOrField: any, ...moreField
     }
     return await (rawUpdateDoc as any)(documentRef, dataOrField, ...moreFieldsAndValues);
   } catch (err) {
+    handleFirestoreWriteError(err);
     console.warn('[Firebase safeUpdateDoc] Prevented updateDoc error:', err);
   }
 };
