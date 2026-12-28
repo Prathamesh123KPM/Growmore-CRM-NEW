@@ -451,13 +451,40 @@ export function resolveBookingEmployeeName(lead: Partial<Lead>, staffList: Staff
 
 export function resolveAccountantBookingBranch(lead: Partial<Lead>, staffList: Staff[] = []): string {
   const execName = resolveBookingEmployeeName(lead, staffList).toLowerCase();
+  const sId = String(lead.assignedStaffId || lead.salesExecutiveStaffId || '').trim();
   const matchedStaff = staffList.find(
     s =>
-      (lead.assignedStaffId && s.id === lead.assignedStaffId) ||
+      (sId && s.id === sId) ||
       (execName !== 'unassigned' && s.name.trim().toLowerCase() === execName)
   );
   if (matchedStaff && (matchedStaff.branch || matchedStaff.location)) {
     return normalizeBranchText(matchedStaff.branch || matchedStaff.location);
+  }
+  if (sId === 'emp_1797857005345' || sId === 'emp_3' || sId === 'emp_7' || sId === 'emp_13' || sId === 'emp_18') {
+    return 'Boisar';
+  }
+  if (sId === 'emp_4' || sId === 'emp_10' || sId === 'emp_16' || sId === 'emp_17' || sId === 'emp_19') {
+    return 'Virar';
+  }
+  if (sId === 'emp_5' || sId === 'emp_8' || sId === 'emp_9' || sId === 'emp_12' || sId === 'emp_14' || sId === 'emp_15' || sId === 'emp_21') {
+    return 'Palghar';
+  }
+  if (sId === 'emp_6' || sId === 'emp_11') {
+    return 'Saphale';
+  }
+  if (execName !== 'unassigned') {
+    if (execName.includes('pooja') || execName.includes('yogesh') || execName.includes('gaurav') || execName.includes('puspa') || execName.includes('pushpa')) {
+      return 'Boisar';
+    }
+    if (execName.includes('arvind') || execName.includes('nilesh') || execName.includes('sonal') || execName.includes('vaibhavi') || execName.includes('devanshi')) {
+      return 'Virar';
+    }
+    if (execName.includes('shubham') || execName.includes('nitu') || execName.includes('neetu') || execName.includes('tanvi') || execName.includes('pinki') || execName.includes('shashank') || execName.includes('naveen') || execName.includes('khushi')) {
+      return 'Palghar';
+    }
+    if ((execName.includes('nandani') && !execName.includes('jha')) || execName.includes('sneha')) {
+      return 'Saphale';
+    }
   }
   const leadLoc = lead.branch || lead.bookingProjectName || lead.projectInterested || lead.city;
   return normalizeBranchText(leadLoc);
@@ -555,6 +582,9 @@ export function matchesAccountantBranchFilter(
   const targetBranch = normalizeBranchText(branchFilter).toLowerCase();
   const leadBranch = resolveAccountantBookingBranch(lead, staffList).toLowerCase();
   if (leadBranch === targetBranch) return true;
+  if (leadBranch !== 'unassigned' && leadBranch !== 'head office') {
+    return false;
+  }
   const projText = `${lead.projectInterested || ''} ${lead.bookingProjectName || ''} ${lead.branch || ''} ${lead.city || ''}`.toLowerCase();
   return projText.includes(targetBranch);
 }

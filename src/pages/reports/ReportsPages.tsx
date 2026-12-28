@@ -160,18 +160,44 @@ export function getReportScopedStaffList(currentUser?: any, selectedBranch: stri
   });
 }
 
-export function ClickableStaffName({ name, designation, count, countLabel = 'Leads' }: { name: string; designation?: string; count?: number; countLabel?: string }) {
+export function ClickableStaffName({ name, designation, count, countLabel = 'Leads', onCountClick }: { name: string; designation?: string; count?: number; countLabel?: string; onCountClick?: () => void }) {
   const staffObj = getStoredStaffList().find(s => s.name.toLowerCase() === name.toLowerCase()) || { id: 'emp_1' };
+  const navigateToProfile = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', `?view=staff-profile&staffId=${staffObj.id}`);
+      window.dispatchEvent(new Event('popstate'));
+    }
+  };
+
+  if (typeof count === 'number' && onCountClick) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-left">
+        <button
+          type="button"
+          onClick={navigateToProfile}
+          className="text-xs font-black text-slate-900 hover:text-[#00AFD1] hover:underline cursor-pointer inline-flex items-center gap-1 transition-colors group text-left"
+          title={`Click to view ${name}'s Employee Performance Profile Page`}
+        >
+          <span className="group-hover:text-[#00AFD1] transition-colors">{name}</span>
+          {designation && <span className="text-[10px] text-slate-500 font-medium">({designation})</span>}
+          <ExternalLink className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 text-[#00AFD1] transition-opacity shrink-0" />
+        </button>
+        <button
+          type="button"
+          onClick={onCountClick}
+          className="text-xs text-slate-600 hover:text-[#6b52d1] hover:underline font-mono font-bold cursor-pointer px-1.5 py-0.5 rounded-md hover:bg-indigo-50 transition-colors"
+          title={`Click to open ${name}'s ${count} booking lead(s) in list`}
+        >
+          (Total {countLabel}: {count})
+        </button>
+      </span>
+    );
+  }
 
   return (
     <button
       type="button"
-      onClick={() => {
-        if (typeof window !== 'undefined') {
-          window.history.pushState({}, '', `?view=staff-profile&staffId=${staffObj.id}`);
-          window.dispatchEvent(new Event('popstate'));
-        }
-      }}
+      onClick={navigateToProfile}
       className="text-xs font-black text-slate-900 hover:text-[#00AFD1] hover:underline cursor-pointer inline-flex items-center gap-1.5 transition-colors group text-left"
       title={`Click to view ${name}'s Employee Performance Profile Page`}
     >
@@ -8486,6 +8512,16 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
   const [cloudSyncedLeads, setCloudSyncedLeads] = React.useState<Lead[]>(() => getRealCrmLeads());
   const [acceptedLedger, setAcceptedLedger] = React.useState(() => getStoredAcceptedBookingsLedger());
   const [configuredBookingSources, setConfiguredBookingSources] = React.useState<string[]>(() => getStoredLeadSources());
+  const [bookingListModal, setBookingListModal] = React.useState<{ title: string; subtitle: string; leads: Lead[] } | null>(null);
+
+  React.useEffect(() => {
+    if (!bookingListModal || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [bookingListModal]);
 
   React.useEffect(() => {
     const unsubCloud = subscribeToCloudLeads(state => {
@@ -8564,9 +8600,13 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           matchesEmployeeSelection(lead, st.id, allStaffPool) ||
           matchesEmployeeSelection(lead, st.name, allStaffPool)
         );
-        const confirmedCount = matched.filter(m => m.status === 'Confirmed').length;
-        const tentativeCount = matched.filter(m => m.status === 'Tentative').length;
-        const cancelledCount = matched.filter(m => m.status === 'Cancelled').length;
+        const confirmedMatches = matched.filter(m => m.status === 'Confirmed').map(m => m.lead);
+        const tentativeMatches = matched.filter(m => m.status === 'Tentative').map(m => m.lead);
+        const cancelledMatches = matched.filter(m => m.status === 'Cancelled').map(m => m.lead);
+        const confirmedCount = confirmedMatches.length;
+        const tentativeCount = tentativeMatches.length;
+        const cancelledCount = cancelledMatches.length;
+        const activeMatches = [...confirmedMatches, ...tentativeMatches];
         const staffActiveTotal = confirmedCount + tentativeCount;
         const staffTotal = staffActiveTotal + cancelledCount;
 
@@ -8583,9 +8623,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         });
 
         const statusesRaw = [
-          ...(confirmedCount > 0 ? [{ name: 'Confirmed', count: confirmedCount, color: 'bg-[#5eead4]', text: 'text-teal-700', hex: '#5eead4' }] : []),
-          ...(tentativeCount > 0 ? [{ name: 'Tentative', count: tentativeCount, color: 'bg-[#a7f3d0]', text: 'text-emerald-700', hex: '#a7f3d0' }] : []),
-          ...(cancelledCount > 0 ? [{ name: 'Cancelled', count: cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af' }] : []),
+          ...(confirmedCount > 0 ? [{ name: 'Confirmed', count: confirmedCount, color: 'bg-[#5eead4]', text: 'text-teal-700', hex: '#5eead4', leads: confirmedMatches }] : []),
+          ...(tentativeCount > 0 ? [{ name: 'Tentative', count: tentativeCount, color: 'bg-[#a7f3d0]', text: 'text-emerald-700', hex: '#a7f3d0', leads: tentativeMatches }] : []),
+          ...(cancelledCount > 0 ? [{ name: 'Cancelled', count: cancelledCount, color: 'bg-[#fda4af]', text: 'text-rose-700', hex: '#fda4af', leads: cancelledMatches }] : []),
         ];
 
         const statuses = statusesRaw.map(s => ({
@@ -8602,6 +8642,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           staffTotal,
           staffActiveTotal,
           cancelledCount,
+          activeLeads: activeMatches,
+          cancelledLeads: cancelledMatches,
+          allLeads: matched.map(m => m.lead),
           agreementTotal,
           revenueTotal,
           receivedTotal,
@@ -8756,7 +8799,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
   // Dynamic Campaign Dimension Aggregation from Real System Booked Leads
   const campaignAggregates = React.useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, Lead[]> = {};
     systemBookedLeads.forEach(l => {
       let cName = l.campaign;
       if (!cName || cName.trim() === '' || cName.toLowerCase() === 'default') {
@@ -8767,42 +8810,46 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           cName = cName.replace(/facebook/gi, 'Meta');
         }
       }
-      map[cName] = (map[cName] || 0) + 1;
+      if (!map[cName]) map[cName] = [];
+      map[cName].push(l);
     });
 
     const colors = ['bg-indigo-500', 'bg-emerald-500', 'bg-amber-500', 'bg-purple-500', 'bg-cyan-500', 'bg-rose-500'];
     const total = systemBookedLeads.length;
 
-    return Object.entries(map).map(([source, count], idx) => ({
+    return Object.entries(map).map(([source, list], idx) => ({
       source,
-      count,
-      pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
+      count: list.length,
+      leads: list,
+      pct: total > 0 ? Number(((list.length / total) * 100).toFixed(1)) : 0,
       color: colors[idx % colors.length]
     })).sort((a, b) => b.count - a.count);
   }, [systemBookedLeads]);
 
   // Dynamic Source Dimension Aggregation from Real System Booked Leads
   const sourceAggregates = React.useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, Lead[]> = {};
     systemBookedLeads.forEach(l => {
       const sName = normalizeReportSource(l.source);
-      map[sName] = (map[sName] || 0) + 1;
+      if (!map[sName]) map[sName] = [];
+      map[sName].push(l);
     });
 
     const colors = ['bg-indigo-500', 'bg-blue-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500'];
     const total = systemBookedLeads.length;
 
-    return Object.entries(map).map(([source, count], idx) => ({
+    return Object.entries(map).map(([source, list], idx) => ({
       source,
-      count,
-      pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
+      count: list.length,
+      leads: list,
+      pct: total > 0 ? Number(((list.length / total) * 100).toFixed(1)) : 0,
       color: colors[idx % colors.length]
     })).sort((a, b) => b.count - a.count);
   }, [systemBookedLeads]);
 
   // Dynamic Sub-Source / Sub-Campaign Aggregation from Real System Booked Leads
   const subSourceAggregates = React.useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, Lead[]> = {};
     systemBookedLeads.forEach(l => {
       let subName = (l as any).subSource;
       if (!subName) {
@@ -8813,16 +8860,18 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
           subName = l.source ? `${l.source} Form` : 'Organic Inbound';
         }
       }
-      map[subName] = (map[subName] || 0) + 1;
+      if (!map[subName]) map[subName] = [];
+      map[subName].push(l);
     });
 
     const colors = ['bg-cyan-500', 'bg-indigo-500', 'bg-emerald-500', 'bg-amber-500', 'bg-purple-500'];
     const total = systemBookedLeads.length;
 
-    return Object.entries(map).map(([source, count], idx) => ({
+    return Object.entries(map).map(([source, list], idx) => ({
       source,
-      count,
-      pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
+      count: list.length,
+      leads: list,
+      pct: total > 0 ? Number(((list.length / total) * 100).toFixed(1)) : 0,
       color: colors[idx % colors.length]
     })).sort((a, b) => b.count - a.count);
   }, [systemBookedLeads]);
@@ -9173,14 +9222,64 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               {selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}
             </span>
           </div>
-          <p className="text-xl font-black text-slate-900 font-mono">{analysisMetrics.activeBookingsCount}</p>
+          <button
+            type="button"
+            onClick={() =>
+              setBookingListModal({
+                title: `Successful Bookings (${analysisMetrics.activeBookingsCount})`,
+                subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter} · Confirmed + Tentative`,
+                leads: filteredAnalysisEntries.filter(e => e.status !== 'Cancelled').map(e => e.lead),
+              })
+            }
+            className="text-xl font-black text-slate-900 hover:text-[#6b52d1] hover:underline font-mono cursor-pointer text-left block"
+            title="Click to open all successful booking leads in list"
+          >
+            {analysisMetrics.activeBookingsCount}
+          </button>
           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold text-slate-500">
-            <span className="text-teal-700 font-bold">{analysisMetrics.confirmedCount} Conf</span>
+            <button
+              type="button"
+              onClick={() =>
+                setBookingListModal({
+                  title: `Confirmed Bookings (${analysisMetrics.confirmedCount})`,
+                  subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}`,
+                  leads: filteredAnalysisEntries.filter(e => e.status === 'Confirmed').map(e => e.lead),
+                })
+              }
+              className="text-teal-700 hover:underline font-bold cursor-pointer"
+              title="Click to view Confirmed booking leads"
+            >
+              {analysisMetrics.confirmedCount} Conf
+            </button>
             <span>·</span>
-            <span className="text-emerald-700 font-bold">{analysisMetrics.tentativeCount} Tent</span>
-            <span className="ml-auto px-1.5 py-0.2 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">
+            <button
+              type="button"
+              onClick={() =>
+                setBookingListModal({
+                  title: `Tentative Bookings (${analysisMetrics.tentativeCount})`,
+                  subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}`,
+                  leads: filteredAnalysisEntries.filter(e => e.status === 'Tentative').map(e => e.lead),
+                })
+              }
+              className="text-emerald-700 hover:underline font-bold cursor-pointer"
+              title="Click to view Tentative booking leads"
+            >
+              {analysisMetrics.tentativeCount} Tent
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setBookingListModal({
+                  title: `Cancelled Bookings (${analysisMetrics.cancelledCount})`,
+                  subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}`,
+                  leads: cancelledBookingsList,
+                })
+              }
+              className="ml-auto px-1.5 py-0.2 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] cursor-pointer"
+              title="Click to view Cancelled booking leads"
+            >
               {analysisMetrics.cancelledCount} Canc
-            </span>
+            </button>
           </div>
         </div>
 
@@ -9275,13 +9374,35 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
           {/* Total Tag */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="px-3.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono">
+            <button
+              type="button"
+              onClick={() =>
+                setBookingListModal({
+                  title: `Successful Bookings (${grandTotalBookings})`,
+                  subtitle: `${activeTab} Dimension · Filtered active bookings`,
+                  leads: filteredAnalysisEntries.filter(e => e.status !== 'Cancelled').map(e => e.lead),
+                })
+              }
+              className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:border-indigo-300 border border-slate-200 text-slate-800 hover:text-[#6b52d1] text-xs font-bold font-mono cursor-pointer transition-colors"
+              title="Click to open all successful booking leads in list"
+            >
               Successful Bookings ({activeTab} Dimension) - {grandTotalBookings}
-            </div>
+            </button>
             {analysisMetrics.cancelledCount > 0 && (
-              <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold font-mono">
+              <button
+                type="button"
+                onClick={() =>
+                  setBookingListModal({
+                    title: `Cancelled Bookings (${analysisMetrics.cancelledCount})`,
+                    subtitle: 'Excluded from revenue and successful booking totals',
+                    leads: cancelledBookingsList,
+                  })
+                }
+                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold font-mono cursor-pointer transition-colors"
+                title="Click to open cancelled booking leads in list"
+              >
                 Cancelled (Excluded) - {analysisMetrics.cancelledCount}
-              </div>
+              </button>
             )}
           </div>
         </div>
@@ -9302,31 +9423,72 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               ) : (
                 activeBookingStaff.map((staff) => (
                   <div key={staff.id || staff.name} className="pt-4 first:pt-0 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-                      <ClickableStaffName name={staff.name} designation={staff.designation} count={staff.staffActiveTotal} />
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-900 gap-2">
+                      <ClickableStaffName
+                        name={staff.name}
+                        designation={staff.designation}
+                        count={staff.staffActiveTotal}
+                        onCountClick={() =>
+                          setBookingListModal({
+                            title: `${staff.name} — Booking Leads (${staff.activeLeads.length})`,
+                            subtitle: `${staff.branch} Branch · Successful Bookings`,
+                            leads: staff.activeLeads,
+                          })
+                        }
+                      />
                       <span className="text-[11px] text-slate-600 font-semibold flex items-center gap-1.5">
-                        <span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBookingListModal({
+                              title: `${staff.name} — Successful Bookings (${staff.staffActiveTotal})`,
+                              subtitle: `${staff.branch} Branch · Confirmed + Tentative`,
+                              leads: staff.activeLeads,
+                            })
+                          }
+                          className="hover:text-[#6b52d1] hover:underline cursor-pointer"
+                          title={`Click to open ${staff.name}'s booking leads in list`}
+                        >
                           📍 {staff.branch} &bull; Successful: <strong className="text-slate-900 font-mono font-bold">{staff.staffActiveTotal}</strong>
-                        </span>
+                        </button>
                         {staff.cancelledCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBookingListModal({
+                                title: `${staff.name} — Cancelled Bookings (${staff.cancelledCount})`,
+                                subtitle: `${staff.branch} Branch`,
+                                leads: staff.cancelledLeads,
+                              })
+                            }
+                            className="px-1.5 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-mono text-[10px] font-bold cursor-pointer"
+                            title={`Click to open ${staff.name}'s cancelled bookings in list`}
+                          >
                             Cancelled: {staff.cancelledCount}
-                          </span>
+                          </button>
                         )}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-3 pl-3 border-l-2 border-slate-200">
                       <div className="flex-1 bg-slate-100 h-9 rounded-lg overflow-hidden flex items-center shadow-2xs">
-                        {staff.statuses.map((s, idx) => (
-                          <div
+                        {staff.statuses.map((s: any, idx: number) => (
+                          <button
                             key={`${s.name}-${idx}`}
-                            className={`h-full ${s.color} flex items-center justify-center text-[11px] font-black text-slate-800 font-mono border-r border-white/20 last:border-0`}
+                            type="button"
+                            onClick={() =>
+                              setBookingListModal({
+                                title: `${staff.name} — ${s.name} Bookings (${s.count})`,
+                                subtitle: `${staff.branch} Branch · ${s.pct}% of ${staff.name}'s bookings`,
+                                leads: s.leads || [],
+                              })
+                            }
+                            className={`h-full ${s.color} hover:brightness-95 flex items-center justify-center text-[11px] font-black text-slate-800 font-mono border-r border-white/20 last:border-0 cursor-pointer transition-all`}
                             style={{ width: `${s.pct}%` }}
-                            title={`${s.name}: ${s.count}`}
+                            title={`Click to view ${staff.name}'s ${s.name} (${s.count}) booking leads`}
                           >
                             {s.count > 0 ? (s.pct >= 4 ? `${s.count}` : '') : ''}
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -9343,7 +9505,14 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   No branch bookings recorded for the selected filters.
                 </div>
               ) : (
-                activeBranches.map((team) => (
+                activeBranches.map((team) => {
+                  const branchActiveLeads = filteredAnalysisEntries
+                    .filter(e => e.status !== 'Cancelled' && e.branch.toLowerCase() === team.branch.toLowerCase())
+                    .map(e => e.lead);
+                  const branchCancelledLeads = filteredAnalysisEntries
+                    .filter(e => e.status === 'Cancelled' && e.branch.toLowerCase() === team.branch.toLowerCase())
+                    .map(e => e.lead);
+                  return (
                 <div key={team.branch} className="pt-4 first:pt-0 space-y-3">
                   <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
                     <div>
@@ -9367,13 +9536,35 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="px-3 py-1 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-lg font-mono">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `${team.branch} Branch — Active Bookings (${team.activeBookings})`,
+                            subtitle: `Confirmed & Tentative bookings in ${team.branch}`,
+                            leads: branchActiveLeads,
+                          })
+                        }
+                        className="px-3 py-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-extrabold text-xs rounded-lg font-mono cursor-pointer transition-colors"
+                        title={`Click to view ${team.branch} Branch active bookings list`}
+                      >
                         {team.activeBookings} Active Bookings
-                      </span>
+                      </button>
                       {team.cancelledCount > 0 && (
-                        <span className="px-2.5 py-1 bg-rose-100 text-rose-800 font-bold text-xs rounded-lg font-mono border border-rose-200">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBookingListModal({
+                              title: `${team.branch} Branch — Cancelled Bookings (${team.cancelledCount})`,
+                              subtitle: `Cancelled bookings in ${team.branch}`,
+                              leads: branchCancelledLeads,
+                            })
+                          }
+                          className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-xs rounded-lg font-mono border border-rose-200 cursor-pointer transition-colors"
+                          title={`Click to view ${team.branch} Branch cancelled bookings list`}
+                        >
                           {team.cancelledCount} Cancelled
-                        </span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -9382,17 +9573,29 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                     {team.staffMembers.filter(st => st.staffTotal > 0).map(st => (
                       <div key={st.id} className="flex justify-between items-center text-xs">
                         <ClickableStaffName name={st.name} designation={st.designation} />
-                        <span className="font-mono font-bold text-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBookingListModal({
+                              title: `${st.name} (${team.branch}) — Bookings (${st.staffActiveTotal})`,
+                              subtitle: `${formatINRCompact(st.agreementTotal)} Agreement Value`,
+                              leads: st.activeLeads,
+                            })
+                          }
+                          className="font-mono font-bold text-slate-800 hover:text-[#6b52d1] hover:underline cursor-pointer"
+                          title={`Click to view ${st.name}'s ${st.staffActiveTotal} booking leads`}
+                        >
                           {st.staffActiveTotal} Bookings · {formatINRCompact(st.agreementTotal)}
                           {st.cancelledCount > 0 && (
                             <span className="ml-1.5 text-rose-600">({st.cancelledCount} Canc)</span>
                           )}
-                        </span>
+                        </button>
                       </div>
                     ))}
                   </div>
                 </div>
-                ))
+                  );
+                })
               );
             })()}
 
@@ -9403,20 +9606,41 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   No project bookings matching current filter criteria.
                 </div>
               ) : (
-                masterProjectBookingsSummary.map((p) => (
+                masterProjectBookingsSummary.map((p) => {
+                  const projectLeads = filteredAnalysisEntries
+                    .filter(e => {
+                      const pName = String(e.lead.bookingProjectName || e.lead.projectInterested || (e.lead as any).project || 'Unspecified Project').trim();
+                      return e.status !== 'Cancelled' && pName.toLowerCase() === String(p.project).trim().toLowerCase();
+                    })
+                    .map(e => e.lead);
+                  return (
                   <div key={p.project} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex justify-between items-center text-xs">
                       <span className="font-black text-slate-900 flex items-center gap-1.5">
                         <Building2 className="w-4 h-4 text-emerald-600" /> {p.project}
                       </span>
-                      <span className="font-mono font-bold text-emerald-700">{p.count} Units Booked &bull; {p.value}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `${p.project} — Units Booked (${p.count})`,
+                            subtitle: `Agreement Value: ${p.value}`,
+                            leads: projectLeads,
+                          })
+                        }
+                        className="font-mono font-bold text-emerald-700 hover:text-[#6b52d1] hover:underline cursor-pointer"
+                        title={`Click to open ${p.project} booked leads in list`}
+                      >
+                        {p.count} Units Booked &bull; {p.value}
+                      </button>
                     </div>
                     <div className="bg-emerald-50 p-2.5 rounded-xl border border-emerald-200 text-[11px] text-slate-700 flex justify-between">
                       <span>Received: <strong className="text-teal-700 font-mono">{p.received}</strong></span>
                       <span>Balance: <strong className="text-slate-900 font-mono">{p.balance}</strong></span>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )
             )}
 
@@ -9431,12 +9655,37 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   <div key={src.source} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex justify-between items-center text-xs font-bold text-slate-900">
                       <span>🚀 {src.source}</span>
-                      <span className="font-mono text-slate-700">{src.count} Bookings ({src.pct}%)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `Campaign: ${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className="font-mono text-slate-700 hover:text-[#6b52d1] hover:underline cursor-pointer"
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
+                        {src.count} Bookings ({src.pct}%)
+                      </button>
                     </div>
                     <div className="w-full bg-slate-100 h-6 rounded-lg overflow-hidden flex items-center shadow-2xs">
-                      <div className={`h-full ${src.color} text-white font-mono text-[10px] font-black flex items-center justify-center`} style={{ width: `${Math.max(src.pct, 8)}%` }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `Campaign: ${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className={`h-full ${src.color} hover:brightness-95 text-white font-mono text-[10px] font-black flex items-center justify-center cursor-pointer`}
+                        style={{ width: `${Math.max(src.pct, 8)}%` }}
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
                         {src.count}
-                      </div>
+                      </button>
                     </div>
                   </div>
                 ))
@@ -9454,12 +9703,37 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   <div key={src.source} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex justify-between items-center text-xs font-bold text-slate-900">
                       <span>📢 {src.source}</span>
-                      <span className="font-mono text-slate-700">{src.count} Bookings ({src.pct}%)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `Source: ${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className="font-mono text-slate-700 hover:text-[#6b52d1] hover:underline cursor-pointer"
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
+                        {src.count} Bookings ({src.pct}%)
+                      </button>
                     </div>
                     <div className="w-full bg-slate-100 h-6 rounded-lg overflow-hidden flex items-center shadow-2xs">
-                      <div className={`h-full ${src.color} text-white font-mono text-[10px] font-black flex items-center justify-center`} style={{ width: `${Math.max(src.pct, 8)}%` }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `Source: ${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className={`h-full ${src.color} hover:brightness-95 text-white font-mono text-[10px] font-black flex items-center justify-center cursor-pointer`}
+                        style={{ width: `${Math.max(src.pct, 8)}%` }}
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
                         {src.count}
-                      </div>
+                      </button>
                     </div>
                   </div>
                 ))
@@ -9477,12 +9751,37 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                   <div key={src.source} className="pt-4 first:pt-0 space-y-2">
                     <div className="flex justify-between items-center text-xs font-bold text-slate-900">
                       <span>🏷️ {src.source}</span>
-                      <span className="font-mono text-slate-700">{src.count} Bookings ({src.pct}%)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className="font-mono text-slate-700 hover:text-[#6b52d1] hover:underline cursor-pointer"
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
+                        {src.count} Bookings ({src.pct}%)
+                      </button>
                     </div>
                     <div className="w-full bg-slate-100 h-6 rounded-lg overflow-hidden flex items-center shadow-2xs">
-                      <div className={`h-full ${src.color} text-white font-mono text-[10px] font-black flex items-center justify-center`} style={{ width: `${Math.max(src.pct, 8)}%` }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingListModal({
+                            title: `${src.source} (${src.count})`,
+                            subtitle: `${src.pct}% of confirmed bookings`,
+                            leads: src.leads,
+                          })
+                        }
+                        className={`h-full ${src.color} hover:brightness-95 text-white font-mono text-[10px] font-black flex items-center justify-center cursor-pointer`}
+                        style={{ width: `${Math.max(src.pct, 8)}%` }}
+                        title={`Click to open ${src.count} booking lead(s)`}
+                      >
                         {src.count}
-                      </div>
+                      </button>
                     </div>
                   </div>
                 ))
@@ -9520,6 +9819,17 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                       dataKey="count"
                       nameKey="name"
                       label={(entry: any) => `${entry.pct}%`}
+                      className="cursor-pointer"
+                      onClick={(entry: any) => {
+                        const statusName = String(entry?.name || '');
+                        if (!statusName) return;
+                        const matched = filteredAnalysisEntries.filter(e => e.status === statusName).map(e => e.lead);
+                        setBookingListModal({
+                          title: `${statusName} Bookings (${matched.length})`,
+                          subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter} · Click a lead to view details`,
+                          leads: matched,
+                        });
+                      }}
                     >
                       {aggregateStatuses.filter(s => s.count > 0).map((entry) => (
                         <ReCell key={entry.name} fill={entry.hex} />
@@ -9534,9 +9844,22 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
             {/* Callout List matching Sell.Do format */}
             <div className="w-full space-y-1.5 text-xs font-mono font-bold text-slate-800 text-center">
               {aggregateStatuses.map(s => (
-                <p key={s.name} className="truncate">
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => {
+                    const matched = filteredAnalysisEntries.filter(e => e.status === s.name).map(e => e.lead);
+                    setBookingListModal({
+                      title: `${s.name} Bookings (${matched.length})`,
+                      subtitle: `${selectedBranchFilter === 'All' ? 'All Branches' : selectedBranchFilter}`,
+                      leads: matched,
+                    });
+                  }}
+                  className="block w-full truncate hover:text-[#6b52d1] hover:underline cursor-pointer py-0.5 rounded transition-colors"
+                  title={`Click to open ${s.name} (${s.count}) leads in list`}
+                >
                   {s.pct}% - {s.name}({s.count})
-                </p>
+                </button>
               ))}
             </div>
 
@@ -9920,10 +10243,32 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                     </td>
                   </tr>
                 ) : (
-                  masterProjectBookingsSummary.map((row) => (
+                  masterProjectBookingsSummary.map((row) => {
+                    const rowLeads = filteredAnalysisEntries
+                      .filter(e => {
+                        const pName = String(e.lead.bookingProjectName || e.lead.projectInterested || (e.lead as any).project || 'Unspecified Project').trim();
+                        return e.status !== 'Cancelled' && pName.toLowerCase() === String(row.project).trim().toLowerCase();
+                      })
+                      .map(e => e.lead);
+                    return (
                     <tr key={row.project} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3.5 font-bold text-slate-800 border-r border-slate-200/60">{row.project}</td>
-                      <td className="p-3.5 text-right font-mono text-slate-800 border-r border-slate-200/60">{row.count}</td>
+                      <td className="p-3.5 text-right font-mono text-slate-800 border-r border-slate-200/60">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBookingListModal({
+                              title: `${row.project} — Bookings (${row.count})`,
+                              subtitle: `Agreement Value: ${row.value}`,
+                              leads: rowLeads,
+                            })
+                          }
+                          className="font-bold text-[#6b52d1] hover:underline cursor-pointer"
+                          title={`Click to open ${row.project} leads in list`}
+                        >
+                          {row.count}
+                        </button>
+                      </td>
                       <td className="p-3.5 text-right font-mono text-slate-800 border-r border-slate-200/60">{row.area}</td>
                       <td className="p-3.5 text-right font-mono font-bold text-slate-900 border-r border-slate-200/60">{row.value}</td>
                       <td className="p-3.5 text-right font-mono font-bold text-indigo-700 border-r border-slate-200/60">{row.revenue}</td>
@@ -9931,7 +10276,8 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
                       <td className="p-3.5 text-right font-mono text-teal-700 font-bold border-r border-slate-200/60">{row.received}</td>
                       <td className="p-3.5 text-right font-mono font-bold text-slate-900">{row.balance}</td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
               {masterProjectBookingsSummary.length > 0 && (
@@ -9955,6 +10301,124 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
         </div>
 
       </div>
+
+      {/* Interactive Booking Leads List Modal */}
+      {bookingListModal && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setBookingListModal(null)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full p-6 space-y-4 font-sans max-h-[85vh] overflow-y-auto overscroll-contain"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
+                  <span>{bookingListModal.title}</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">{bookingListModal.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingListModal(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center cursor-pointer transition-all"
+              >
+                ✕
+              </button>
+            </div>
+
+            {bookingListModal.leads.length === 0 ? (
+              <div className="p-8 text-center text-xs font-semibold text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                No leads found in this category.
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-2xl overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse min-w-[680px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                      <th className="p-3 border-r border-slate-100">CLIENT ID & NAME</th>
+                      <th className="p-3 border-r border-slate-100">PHONE</th>
+                      <th className="p-3 border-r border-slate-100">PROJECT & UNIT</th>
+                      <th className="p-3 border-r border-slate-100">ASSIGNED / EXEC</th>
+                      <th className="p-3 border-r border-slate-100">STAGE / STATUS</th>
+                      <th className="p-3 border-r border-slate-100 text-right">AGREEMENT VALUE</th>
+                      <th className="p-3 text-center">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bookingListModal.leads.map((l) => {
+                      const openLeadDetails = () => {
+                        setBookingListModal(null);
+                        window.history.pushState({}, '', `?view=leads&leadId=${encodeURIComponent(l.id)}`);
+                        window.dispatchEvent(new Event('popstate'));
+                      };
+                      const agVal = resolveOfficialAgreementValue(l);
+                      return (
+                        <tr
+                          key={l.id}
+                          onClick={openLeadDetails}
+                          className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                          title="Click to open lead details"
+                        >
+                          <td className="p-3 font-bold text-slate-900 border-r border-slate-100">
+                            <span className="text-[10px] text-slate-400 block font-mono">#{l.displayId || l.id}</span>
+                            <span className="text-[#6b52d1] hover:underline">{l.bookingCustomerName || l.name}</span>
+                          </td>
+                          <td className="p-3 font-mono font-semibold text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                            {l.bookingCustomerPhone || l.phone || '—'}
+                          </td>
+                          <td className="p-3 font-bold text-slate-800 border-r border-slate-100">
+                            {l.bookingProjectName || l.projectInterested || (l as any).project || '—'}
+                            {(l.bookingUnitNo || l.unitNumber) && (
+                              <span className="block text-[10px] text-slate-500 font-normal">
+                                Unit {l.bookingUnitNo || l.unitNumber}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 font-semibold text-slate-700 border-r border-slate-100">
+                            {l.assignedTo || l.salesExecutiveName || 'Unassigned'}
+                          </td>
+                          <td className="p-3 border-r border-slate-100">
+                            <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 font-bold text-[10.5px]">
+                              {l.bookingApprovalStatus || l.status || 'Booked'}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right font-mono font-bold text-emerald-700 border-r border-slate-100">
+                            {agVal > 0 ? formatINR(agVal) : (l.bookingValue || '—')}
+                          </td>
+                          <td className="p-3 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openLeadDetails();
+                              }}
+                              className="px-3 py-1 bg-[#6b52d1] hover:bg-[#583ebf] text-white font-bold rounded-xl text-[11px] shadow-2xs cursor-pointer whitespace-nowrap"
+                            >
+                              👁️ View Lead
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setBookingListModal(null)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Close List
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1462,6 +1462,7 @@ export const STAFF_BRANCH_MAP: Record<string, 'Virar' | 'Boisar' | 'Palghar' | '
   'emp_7': 'Boisar',  // Yogesh Sharma (Sales Executive)
   'emp_13': 'Boisar', // Gaurav Sharma (Sales Executive)
   'emp_18': 'Boisar', // Puspa Gupta (Telecaller)
+  'emp_1797857005345': 'Boisar', // Pooja Panday (Sales Executive)
 
   // Palghar Branch
   'emp_5': 'Palghar',  // Shubham Pandey (Branch Head)
@@ -1824,27 +1825,37 @@ export function isBookingConfirmed(item: Partial<Lead> | any): boolean {
   if (
     appStatus === 'pending approval' ||
     appStatus === 'pending' ||
-    appStatus === 'tentative' ||
-    stage === 'tentative' ||
-    stage === 'pending admin approval' ||
     bookStatus.includes('pending') ||
-    bookStatus.includes('tentative') ||
     st === 'pending approval' ||
-    st === 'tentative booking' ||
-    st === 'pending admin approval' ||
-    st === 'pending verification'
+    st === 'pending verification' ||
+    st === 'tentative booking'
   ) {
     return false;
   }
 
-  // Status = 'Confirmed', stage = 'confirmed', or explicitly approved/won
+  // Explicitly approved bookings remain confirmed even if initial booking stage carried a tentative label
+  if (
+    appStatus === 'approved' ||
+    appStatus === 'confirmed' ||
+    st === 'booking approved'
+  ) {
+    return true;
+  }
+
+  if (
+    stage === 'tentative' ||
+    stage === 'pending admin approval' ||
+    bookStatus.includes('tentative') ||
+    st === 'tentative booking'
+  ) {
+    return false;
+  }
+
+  // Status = 'Confirmed', stage = 'confirmed', or won
   if (
     st === 'confirmed' ||
     bookStatus === 'confirmed' ||
     stage === 'confirmed' ||
-    appStatus === 'approved' ||
-    appStatus === 'confirmed' ||
-    st === 'booking approved' ||
     st === 'completed' ||
     ((st === 'booked' || st === 'won' || st === 'deal closed') && appStatus !== 'pending' && appStatus !== 'pending approval')
   ) {

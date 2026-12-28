@@ -746,6 +746,93 @@ export interface MetricScopeOptions {
  * Tier 2 (Branch Head): Isolated branch workspace, staff team leads & assigned leads
  * Tier 3 (Telecaller / Sales Exec): Strictly isolated to assigned leads
  */
+const METRIC_STAFF_BRANCH_MAP: Record<string, string> = {
+  emp_3: 'Boisar',
+  emp_7: 'Boisar',
+  emp_13: 'Boisar',
+  emp_18: 'Boisar',
+  emp_1797857005345: 'Boisar',
+  emp_4: 'Virar',
+  emp_10: 'Virar',
+  emp_16: 'Virar',
+  emp_17: 'Virar',
+  emp_19: 'Virar',
+  emp_5: 'Palghar',
+  emp_8: 'Palghar',
+  emp_9: 'Palghar',
+  emp_12: 'Palghar',
+  emp_14: 'Palghar',
+  emp_15: 'Palghar',
+  emp_21: 'Palghar',
+  emp_6: 'Saphale',
+  emp_11: 'Saphale',
+};
+
+function readRuntimeStaffListForMetrics(): any[] {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('boss_crm_staff');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function resolveMetricLeadBranch(lead: any): string {
+  if (!lead) return '';
+  const staffPool = readRuntimeStaffListForMetrics();
+  const sId = String(lead.assignedStaffId || lead.salesExecutiveStaffId || lead.siteVisitConductedBy || '').trim();
+  if (sId && METRIC_STAFF_BRANCH_MAP[sId]) {
+    return METRIC_STAFF_BRANCH_MAP[sId];
+  }
+  if (sId && sId.toLowerCase() !== 'unassigned') {
+    const byId = staffPool.find(s => s && s.id === sId);
+    const bVal = byId && (byId.branch || byId.location);
+    if (bVal && bVal !== 'All Branch' && bVal !== 'Head Office') {
+      return String(bVal);
+    }
+  }
+
+  const sName = String(lead.assignedTo || lead.salesExecutiveName || lead.siteVisitConductedByName || '').trim().toLowerCase();
+  if (sName && sName !== 'unassigned' && sName !== 'unassigned queue') {
+    if (sName.includes('nilesh') || sName.includes('arvind') || sName.includes('sonal') || sName.includes('rakesh') || sName.includes('pritesh') || sName.includes('vaibhavi') || sName.includes('devanshi')) {
+      return 'Virar';
+    }
+    if (sName.includes('pooja') || sName.includes('yogesh') || sName.includes('puspa') || sName.includes('pushpa') || sName.includes('jagdish') || sName.includes('mitesh') || sName.includes('gaurav')) {
+      return 'Boisar';
+    }
+    if (sName.includes('shubham') || sName.includes('nitu') || sName.includes('neetu') || sName.includes('mayur') || sName.includes('snehal') || sName.includes('tanvi') || sName.includes('naveen') || sName.includes('pinki') || sName.includes('khushi')) {
+      return 'Palghar';
+    }
+    if (sName.includes('nandani') && !sName.includes('jha')) {
+      return 'Saphale';
+    }
+    if (sName.includes('sneha')) {
+      return 'Saphale';
+    }
+    const byName = staffPool.find(s => s && s.name && String(s.name).trim().toLowerCase() === sName);
+    const bVal = byName && (byName.branch || byName.location);
+    if (bVal && bVal !== 'All Branch' && bVal !== 'Head Office') {
+      return String(bVal);
+    }
+  }
+
+  const explicitBranch = String(lead.branch || '').trim();
+  if (explicitBranch && explicitBranch !== 'All' && explicitBranch !== 'All Branch' && explicitBranch !== 'Head Office') {
+    return explicitBranch;
+  }
+
+  const locHint = `${lead.city || ''} ${lead.location || ''} ${lead.projectLocation || ''} ${lead.bookingProjectName || ''} ${lead.projectInterested || ''} ${lead.project || ''} ${lead.notes || ''} ${lead.campaign || ''} ${lead.campaignName || ''}`.toLowerCase();
+  if (locHint.includes('virar')) return 'Virar';
+  if (locHint.includes('palghar') || locHint.includes('bafna') || locHint.includes('skyrise')) return 'Palghar';
+  if (locHint.includes('saphale') || locHint.includes('rajlaxmi')) return 'Saphale';
+  if (locHint.includes('boisar') || locHint.includes('casa city')) return 'Boisar';
+
+  return String(lead.branch || lead.city || lead.location || lead.projectLocation || '');
+}
+
 export function scopeLeadsByRoleAndBranch(
   leads: any[],
   options?: MetricScopeOptions
@@ -773,8 +860,10 @@ export function scopeLeadsByRoleAndBranch(
     if (effectiveBranch) {
       const bLower = effectiveBranch.toLowerCase();
       return cleanLeads.filter(l => {
-        const leadBranch = String(l.branch || l.city || l.location || l.projectLocation || '').toLowerCase();
-        return leadBranch.includes(bLower);
+        const resolved = resolveMetricLeadBranch(l).toLowerCase();
+        if (resolved.includes(bLower)) return true;
+        const rawFallback = String(l.branch || l.city || l.location || l.projectLocation || '').toLowerCase();
+        return rawFallback.includes(bLower);
       });
     }
     return cleanLeads;
@@ -799,9 +888,11 @@ export function scopeLeadsByRoleAndBranch(
       const aName = String(l.assignedTo || '').toLowerCase();
       if ((userId && aId === userId) || (userNameLower && aName.includes(userNameLower))) return true;
 
-      // Belongs to branch
-      const leadBranch = String(l.branch || l.city || l.location || l.projectLocation || '').toLowerCase();
-      return leadBranch.includes(bLower);
+      // Belongs to branch (via resolved staff branch, explicit branch, or project/location)
+      const resolved = resolveMetricLeadBranch(l).toLowerCase();
+      if (resolved.includes(bLower)) return true;
+      const rawFallback = String(l.branch || l.city || l.location || l.projectLocation || '').toLowerCase();
+      return rawFallback.includes(bLower);
     });
   }
 
@@ -860,8 +951,6 @@ export function isLeadBookingConfirmed(item: any): boolean {
   if (
     appStatus === 'pending approval' ||
     appStatus === 'pending' ||
-    stage === 'tentative' ||
-    stage === 'pending admin approval' ||
     bookStatus.includes('pending') ||
     st === 'pending approval' ||
     st === 'pending verification' ||
@@ -869,12 +958,16 @@ export function isLeadBookingConfirmed(item: any): boolean {
   ) {
     return false;
   }
+  if (appStatus === 'approved' || appStatus === 'confirmed' || st === 'booking approved') {
+    return true;
+  }
+  if (stage === 'tentative' || stage === 'pending admin approval') {
+    return false;
+  }
   return (
     st === 'confirmed' ||
     bookStatus === 'confirmed' ||
     stage === 'confirmed' ||
-    appStatus === 'approved' ||
-    st === 'booking approved' ||
     st === 'completed' ||
     ((st === 'booked' || st === 'won' || st === 'deal closed') && appStatus !== 'pending' && appStatus !== 'pending approval')
   );

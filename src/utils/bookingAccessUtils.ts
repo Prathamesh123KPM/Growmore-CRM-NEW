@@ -26,6 +26,7 @@ export const CANONICAL_BOOKING_STAFF_DIRECTORY: CanonicalStaffDirectoryEntry[] =
   { id: 'emp_16', name: 'Vaibhavi Mehar', role: 'Sales Executive', branch: 'Saphale', designation: 'Sales Executive' },
   { id: 'emp_18', name: 'Puspa Sharma', role: 'Telecaller', branch: 'Boisar', designation: 'Senior Telecaller' },
   { id: 'emp_21', name: 'Khushi Jha', role: 'Telecaller', branch: 'Boisar', designation: 'Telecaller' },
+  { id: 'emp_1797857005345', name: 'Pooja Panday', role: 'Sales Executive', branch: 'Boisar', designation: 'Sales Executive' },
   { id: 'emp_accounts', name: 'Nandani Jha', role: 'Accountant', branch: 'Head Office', designation: 'Senior Accountant' },
 ];
 

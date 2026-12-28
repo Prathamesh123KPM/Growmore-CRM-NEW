@@ -448,7 +448,7 @@ export function DashboardPage({
 
       if (bKey === 'Head Office') return true;
 
-      const leadBranch = getLeadBranch(l);
+      const leadBranch = getLeadBranch(l, liveStaff);
       return leadBranch.toLowerCase() === bKey.toLowerCase();
     });
 

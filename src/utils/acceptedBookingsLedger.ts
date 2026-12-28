@@ -189,14 +189,31 @@ export function rehydrateAcceptedBookingsIntoLeads(
       }
     }
 
-    // Check if current lead regressed (lost its Approved booking fields or status)
-    if (!isAcceptedBookingLead(current) || !current.bookingApprovedAt) {
+    // Check if current lead regressed (lost its Approved booking fields, approval timestamp, or confirmed stage)
+    const currentStageLower = String(current.bookingConfirmationStage || '').toLowerCase().trim();
+    const currentStatusLower = String(current.bookingStatus || '').toLowerCase().trim();
+    const hasStalePendingStage =
+      currentStageLower === 'tentative' ||
+      currentStageLower === 'pending' ||
+      currentStageLower === 'pending admin approval' ||
+      currentStatusLower.includes('pending') ||
+      currentStatusLower.includes('tentative');
+
+    if (!isAcceptedBookingLead(current) || !current.bookingApprovedAt || hasStalePendingStage) {
       const mergedUpdatedMs = Math.max(parseMs((current as any).updatedAt), parseMs(entry.updatedAt));
+      const resolvedConfirmationStage = hasStalePendingStage
+        ? (entry.lead.bookingConfirmationStage || 'Confirmed')
+        : (current.bookingConfirmationStage || entry.lead.bookingConfirmationStage);
+      const resolvedBookingStatus =
+        currentStatusLower.includes('pending') || currentStatusLower.includes('tentative')
+          ? (entry.lead.bookingStatus || 'Conducted')
+          : (current.bookingStatus || entry.lead.bookingStatus);
+
       working[idx] = {
         ...entry.lead,
         ...current,
         status: entry.lead.status || 'Booked',
-        stage: (entry.lead as any).stage || 'Booked',
+        stage: hasStalePendingStage ? (entry.lead.stage || 'Booked') : ((entry.lead as any).stage || 'Booked'),
         bookingCustomerName: current.bookingCustomerName || entry.lead.bookingCustomerName,
         bookingCustomerPhone: current.bookingCustomerPhone || entry.lead.bookingCustomerPhone,
         bookingProjectName: (current as any).bookingProjectName || (entry.lead as any).bookingProjectName,
@@ -206,9 +223,9 @@ export function rehydrateAcceptedBookingsIntoLeads(
         bookingAgreementValue: current.bookingAgreementValue || entry.lead.bookingAgreementValue,
         agreementValue: (current as any).agreementValue || (entry.lead as any).agreementValue,
         bookingValue: current.bookingValue || entry.lead.bookingValue,
-        bookingConfirmationStage: current.bookingConfirmationStage || entry.lead.bookingConfirmationStage,
+        bookingConfirmationStage: resolvedConfirmationStage,
         bookingStage: (current as any).bookingStage || (entry.lead as any).bookingStage,
-        bookingStatus: current.bookingStatus || entry.lead.bookingStatus,
+        bookingStatus: resolvedBookingStatus,
         bookingApprovalStatus: 'Approved',
         bookingApprovedAt: entry.lead.bookingApprovedAt || entry.approvedAt,
         bookingApprovedBy: entry.lead.bookingApprovedBy || 'Sandeep Sharma',

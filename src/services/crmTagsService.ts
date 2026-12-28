@@ -1,6 +1,7 @@
 import { doc, onSnapshot, setDoc } from '../firebase';
 import { db } from '../firebase';
 import { isSupabaseQuotaBlocked, supabase } from '../supabase';
+import { subscribeSharedServerEvent } from './settingsConfigSync';
 import {
   CRM_TAGS_STORAGE_KEY,
   CRM_TAGS_UPDATED_EVENT,
@@ -15,7 +16,7 @@ export * from '../utils/crmTagsUtils';
 let inMemoryTags: CrmTagItem[] | null = null;
 const tagSubscribers = new Set<(tags: CrmTagItem[]) => void>();
 let unsubFirestoreTags: (() => void) | null = null;
-let serverTagEventSource: EventSource | null = null;
+let unsubServerTagEvents: (() => void) | null = null;
 let isTagsSyncStarted = false;
 
 function isBrowser(): boolean {
@@ -157,23 +158,15 @@ function startCrmTagsStreams(): void {
   } catch {}
 
   try {
-    const userId = localStorage.getItem('boss_crm_user_id') || '';
-    if (typeof EventSource !== 'undefined' && userId) {
-      const src = new EventSource(`/api/events?userId=${encodeURIComponent(userId)}`);
-      serverTagEventSource = src;
-      src.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload?.type === 'CRM_TAGS_UPDATED' && Array.isArray(payload.tags)) {
-            const clean = sanitizeCrmTagList(payload.tags);
-            if (clean.length > 0 || payload.allowEmpty) {
-              emitTags(clean);
-            }
-          }
-        } catch {}
-      };
-      src.onerror = () => {};
-    }
+    unsubServerTagEvents?.();
+    unsubServerTagEvents = subscribeSharedServerEvent('CRM_TAGS_UPDATED', (payload) => {
+      if (Array.isArray(payload?.tags)) {
+        const clean = sanitizeCrmTagList(payload.tags);
+        if (clean.length > 0 || payload.allowEmpty) {
+          emitTags(clean);
+        }
+      }
+    });
   } catch {}
 }
 
@@ -208,8 +201,8 @@ export function subscribeToCrmTags(listener: (tags: CrmTagItem[]) => void): () =
       isTagsSyncStarted = false;
       unsubFirestoreTags?.();
       unsubFirestoreTags = null;
-      serverTagEventSource?.close();
-      serverTagEventSource = null;
+      unsubServerTagEvents?.();
+      unsubServerTagEvents = null;
     }
   };
 }

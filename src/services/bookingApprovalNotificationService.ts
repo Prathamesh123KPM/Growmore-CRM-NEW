@@ -1,6 +1,7 @@
 import { doc, onSnapshot, setDoc } from '../firebase';
 import { db } from '../firebase';
 import { Lead } from '../types';
+import { subscribeSharedServerEvent } from './settingsConfigSync';
 import {
   BOOKING_NOTIFICATIONS_STORAGE_KEY,
   BOOKING_NOTIFICATIONS_UPDATED_EVENT,
@@ -18,7 +19,7 @@ export * from '../utils/bookingApprovalNotificationUtils';
 let inMemoryNotifications: BookingApprovalNotification[] | null = null;
 const notificationSubscribers = new Set<(list: BookingApprovalNotification[]) => void>();
 let unsubFirestoreNotifications: (() => void) | null = null;
-let serverEventSource: EventSource | null = null;
+let unsubServerNotificationEvents: Array<() => void> = [];
 let isSyncStarted = false;
 
 function isBrowser(): boolean {
@@ -232,35 +233,32 @@ function startBookingNotificationStreams(): void {
   } catch {}
 
   try {
-    const userId = localStorage.getItem('boss_crm_user_id') || '';
-    if (typeof EventSource !== 'undefined' && userId) {
-      const src = new EventSource(`/api/events?userId=${encodeURIComponent(userId)}`);
-      serverEventSource = src;
-      src.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (
-            (payload?.type === 'BOOKING_NOTIFICATION_CREATED' ||
-              payload?.type === 'BOOKING_NOTIFICATION_UPDATED' ||
-              payload?.type === 'BOOKING_NOTIFICATIONS_SYNCED') &&
-            (payload.notification || Array.isArray(payload.notifications))
-          ) {
-            const incoming = payload.notifications || [payload.notification];
-            const merged = mergeBookingApprovalNotifications(getStoredBookingNotifications(), incoming);
+    unsubServerNotificationEvents.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {}
+    });
+    const handleNotificationPayload = (payload: any) => {
+      if (payload?.notification || Array.isArray(payload?.notifications)) {
+        const incoming = payload.notifications || [payload.notification];
+        const merged = mergeBookingApprovalNotifications(getStoredBookingNotifications(), incoming);
+        emitNotifications(merged);
+      }
+    };
+    unsubServerNotificationEvents = [
+      subscribeSharedServerEvent('BOOKING_NOTIFICATION_CREATED', handleNotificationPayload),
+      subscribeSharedServerEvent('BOOKING_NOTIFICATION_UPDATED', handleNotificationPayload),
+      subscribeSharedServerEvent('BOOKING_NOTIFICATIONS_SYNCED', handleNotificationPayload),
+      subscribeSharedServerEvent('LEAD_UPDATED', (payload) => {
+        if (payload?.lead) {
+          const built = buildBookingApprovalNotificationFromLead(payload.lead);
+          if (built) {
+            const merged = mergeBookingApprovalNotifications(getStoredBookingNotifications(), [built]);
             emitNotifications(merged);
-          } else if (payload?.type === 'LEAD_UPDATED' && payload.lead) {
-            const built = buildBookingApprovalNotificationFromLead(payload.lead);
-            if (built) {
-              const merged = mergeBookingApprovalNotifications(getStoredBookingNotifications(), [built]);
-              emitNotifications(merged);
-            }
           }
-        } catch {}
-      };
-      src.onerror = () => {
-        // EventSource handles reconnection automatically; fallback fetch keeps data fresh
-      };
-    }
+        }
+      }),
+    ];
   } catch {}
 }
 
@@ -296,8 +294,12 @@ export function subscribeToBookingNotifications(
       isSyncStarted = false;
       unsubFirestoreNotifications?.();
       unsubFirestoreNotifications = null;
-      serverEventSource?.close();
-      serverEventSource = null;
+      unsubServerNotificationEvents.forEach((unsub) => {
+        try {
+          unsub();
+        } catch {}
+      });
+      unsubServerNotificationEvents = [];
     }
   };
 }

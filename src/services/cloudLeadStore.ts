@@ -1,5 +1,5 @@
 import { supabase, createRealtimeChannel, removeRealtimeChannel, isSupabaseQuotaBlocked, clearSupabaseQuotaBlock } from '../supabase';
-import { db, collection, doc, deleteDoc, onSnapshot, getDocs } from '../firebase';
+import { db, collection, doc, deleteDoc, onSnapshot, getDocs, query, where } from '../firebase';
 import type { Lead } from '../types';
 import { applyCloudLeadChanges, getCloudLeadState, pickNewerLeadRecord, publishCloudLeadState, type CloudLeadState } from './cloudLeadState';
 import { debounceSaveLeads, flushLeadsSaveNow, getLeadsCacheMeta, loadLeadsFromIdb, saveLeadsToIdb } from '../utils/crmStorage';
@@ -377,6 +377,27 @@ async function loadAllLeads(): Promise<Lead[]> {
             }
           } catch {}
         }
+        // Also merge any confirmed/booked leads from Firestore (targeted ~10-doc query, avoids downloading 5k docs)
+        try {
+          const fsBookingSnap = await withTimeout(
+            getDocs(
+              query(
+                collection(db, 'leads'),
+                where('status', 'in', ['Booked', 'Deal Closed', 'Booking Done', 'Confirmed', 'Booking Approved'])
+              )
+            ),
+            2000
+          );
+          if (!fsBookingSnap.empty) {
+            fsBookingSnap.forEach(d => {
+              const item = d.data() as Lead;
+              if (!item?.id) return;
+              const normalized = rowToLead({ ...item, data: item });
+              if (!normalized?.id || isExcludedPreCutoffLead(normalized) || isLeadDeleted(normalized)) return;
+              dedupedById.set(normalized.id, pickNewerLeadRecord(dedupedById.get(normalized.id), normalized));
+            });
+          }
+        } catch {}
         hasAuthoritativeSupabaseSync = true;
         lastLoadSawAuthoritativeRemote = true;
         return Array.from(dedupedById.values());
@@ -423,8 +444,32 @@ async function loadAllLeads(): Promise<Lead[]> {
             .map((item: any) => rowToLead({ ...item, data: item.data || item }))
             .filter((l: Lead) => !isExcludedPreCutoffLead(l) && !isLeadDeleted(l));
           if (mappedLocal.length > 0) {
+            const mergedById = new Map<string, Lead>();
+            mappedLocal.forEach((l: Lead) => {
+              if (l?.id) mergedById.set(l.id, l);
+            });
+            try {
+              const fsBookingSnap = await withTimeout(
+                getDocs(
+                  query(
+                    collection(db, 'leads'),
+                    where('status', 'in', ['Booked', 'Deal Closed', 'Booking Done', 'Confirmed', 'Booking Approved'])
+                  )
+                ),
+                2000
+              );
+              if (!fsBookingSnap.empty) {
+                fsBookingSnap.forEach(d => {
+                  const item = d.data() as Lead;
+                  if (!item?.id) return;
+                  const normalized = rowToLead({ ...item, data: item });
+                  if (!normalized?.id || isExcludedPreCutoffLead(normalized) || isLeadDeleted(normalized)) return;
+                  mergedById.set(normalized.id, pickNewerLeadRecord(mergedById.get(normalized.id), normalized));
+                });
+              }
+            } catch {}
             lastLoadSawAuthoritativeRemote = true;
-            return mappedLocal;
+            return Array.from(mergedById.values());
           }
         }
       }
