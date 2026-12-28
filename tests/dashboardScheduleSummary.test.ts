@@ -6,6 +6,7 @@ import {
   resolvePendingFollowUpDate,
   resolveScheduledSiteVisitDate,
 } from '../src/utils/dashboardScheduleSummaryUtils';
+import { getCombinedSiteVisits, isLeadMissedSiteVisit } from '../src/services/siteVisitsService';
 import { resolveChangeViewUrlTarget } from '../src/utils/navigationHistory';
 
 // Fixed reference clock in IST (2026-12-21T10:00:00+05:30)
@@ -259,4 +260,40 @@ test('computeDashboardScheduleSummary applies date filters accurately and builds
   const resolvedStage = resolveChangeViewUrlTarget('leads?stage=Lost');
   assert.equal(resolvedStage.actualView, 'leads');
   assert.equal(new URLSearchParams(resolvedStage.queryString).get('stage'), 'Lost');
+});
+
+test('Site Visit Schedule drill-down parity: leads counted on Dashboard always appear as Pending in getCombinedSiteVisits even with older Conducted or past visitHistory entries', () => {
+  const nituUser: any = { id: 'emp_9', name: 'Nitu Rajbhar', role: 'Telecaller', designation: 'Telecalling Head', location: 'Palghar' };
+  const nowEveningIst = new Date('2026-12-28T17:50:00+05:30');
+
+  const leadWithPriorHistory: any = {
+    id: 'lead_447',
+    displayId: '#447',
+    name: 'RAJHARI RANA',
+    status: 'Visit Scheduled',
+    branch: 'Palghar',
+    assignedTo: 'Nitu Rajbhar',
+    assignedStaffId: 'emp_9',
+    siteVisitScheduledAt: '28 Dec 2026, 5:55 PM',
+    visitHistory: [
+      { date: '2026-12-20', status: 'Conducted', propertyName: 'Growmore Towers' },
+      { date: '2026-12-18', status: 'Scheduled', propertyName: 'Growmore Towers' },
+    ],
+  };
+
+  // Dashboard counts 1 scheduled visit
+  const summary = computeDashboardScheduleSummary([leadWithPriorHistory], {
+    currentUser: nituUser,
+    isAdmin: false,
+    dateFilter: 'All Time',
+    now: nowEveningIst,
+  });
+  assert.equal(summary.siteVisitScheduleCount, 1);
+
+  // getCombinedSiteVisits must NOT misclassify this as 'Conducted' or 'Missed' — it must stay 'Pending' so Site Visit Schedule shows it!
+  assert.equal(isLeadMissedSiteVisit(leadWithPriorHistory, nowEveningIst), false);
+  const visits = getCombinedSiteVisits({}, [leadWithPriorHistory], nowEveningIst);
+  assert.equal(visits.length, 1);
+  assert.equal(visits[0].status, 'Pending');
+  assert.equal(visits[0].scheduledOn, '28 Dec 2026, 5:55 PM');
 });

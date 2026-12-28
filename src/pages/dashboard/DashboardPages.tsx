@@ -2200,6 +2200,7 @@ export function DashboardPage({
                 const targetUrl = buildScheduleBoxNavigationUrl('site-visits', {
                   isAdmin,
                   branch: effectiveBranch,
+                  employee: selectedDashboardEmployee?.name,
                   dateFilter: scheduleDateFilter,
                   customStart: scheduleCustomFrom,
                   customEnd: scheduleCustomTo,
@@ -2221,6 +2222,7 @@ export function DashboardPage({
                 const targetUrl = buildScheduleBoxNavigationUrl('followups', {
                   isAdmin,
                   branch: effectiveBranch,
+                  employee: selectedDashboardEmployee?.name,
                   dateFilter: scheduleDateFilter,
                   customStart: scheduleCustomFrom,
                   customEnd: scheduleCustomTo,

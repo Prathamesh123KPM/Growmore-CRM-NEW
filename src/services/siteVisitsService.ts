@@ -6,6 +6,7 @@ import { isDateExceeded, parseDateSafe } from '../utils/dateUtils';
 import { isBookedLead } from '../leadRouting';
 import { isLeadBookedOrTerminalForFollowUp } from '../utils/followUpNotificationUtils';
 import { isLeadDeleted } from '../utils/deletedRecords';
+import { resolveScheduledSiteVisitDate } from '../utils/dashboardScheduleSummaryUtils';
 
 export interface SiteVisitRecord {
   leadId: string;
@@ -115,6 +116,10 @@ export function isLeadMissedSiteVisit(lead: any, now: Date = new Date()): boolea
   if (scheduledVisitDate && isDateExceeded(scheduledVisitDate, now)) {
     return true;
   }
+  // Active scheduled site visit (counted on Dashboard Site Visit Schedule) is NOT missed
+  if (resolveScheduledSiteVisitDate(lead, now)) {
+    return false;
+  }
 
   if (
     Array.isArray(lead.visitHistory) &&
@@ -177,10 +182,11 @@ export function getCombinedSiteVisits(
           const hasSiteVisitHistory = (merged.visitHistory && merged.visitHistory.length > 0) ||
             (merged.followUpHistory && merged.followUpHistory.some((f: any) => f.type === 'Site Visit' || (f.notes || '').toLowerCase().includes('site visit')));
 
-          const scheduledVisitDate = isTerminalNonBookedLead ? null : getScheduledSiteVisitDate(merged);
+          const activeScheduledDate = isTerminalNonBookedLead ? null : resolveScheduledSiteVisitDate(merged, now);
+          const scheduledVisitDate = isTerminalNonBookedLead ? null : (activeScheduledDate || getScheduledSiteVisitDate(merged));
           const isMissedVisit = isLeadMissedSiteVisit(merged, now);
 
-          const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || (!isTerminalNonBookedLead && !!merged.siteVisitScheduledAt);
+          const isVisitDone = Boolean(activeScheduledDate) || merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || (!isTerminalNonBookedLead && !!merged.siteVisitScheduledAt);
 
           if (isVisitDone && !isBookedLead(merged)) {
             const leadName = merged.name || merged.leadName || '';
@@ -191,13 +197,15 @@ export function getCombinedSiteVisits(
                 ? String(merged.visitHistory[0]?.status || '').toLowerCase().trim()
                 : '';
               const isExplicitlyConducted =
-                merged.siteVisitDone === true ||
-                st === 'visit done' ||
-                st === 'sv done' ||
-                latestVisitStatus === 'conducted' ||
-                latestVisitStatus === 'completed' ||
-                (!isMissedVisit && Array.isArray(merged.visitHistory) && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed'));
+                !activeScheduledDate &&
+                (merged.siteVisitDone === true ||
+                  st === 'visit done' ||
+                  st === 'sv done' ||
+                  latestVisitStatus === 'conducted' ||
+                  latestVisitStatus === 'completed' ||
+                  (!isMissedVisit && Array.isArray(merged.visitHistory) && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed')));
               const isExplicitlyCancelled =
+                !activeScheduledDate &&
                 !isExplicitlyConducted &&
                 !isMissedVisit &&
                 (latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || st === 'visit cancelled' || st === 'site visit cancelled');
@@ -209,6 +217,8 @@ export function getCombinedSiteVisits(
                 visitStatus = 'Unqualified';
               } else if (isTerminalNonBookedLead) {
                 visitStatus = 'Cancelled';
+              } else if (activeScheduledDate) {
+                visitStatus = 'Pending';
               } else if (isExplicitlyConducted) {
                 visitStatus = 'Conducted';
               } else if (isExplicitlyCancelled) {
@@ -223,7 +233,9 @@ export function getCombinedSiteVisits(
                 visitStatus = 'Pending';
               }
 
-              const parsedScheduled = parseDateSafe(scheduledVisitDate);
+              const parsedScheduled =
+                parseDateSafe(scheduledVisitDate) ||
+                (typeof scheduledVisitDate === 'string' && scheduledVisitDate.trim().toLowerCase() === 'today' ? now : null);
               const parsedFallback = parseDateSafe(merged.rawDate) || parseDateSafe(merged.createdAt) || new Date();
               const safeRawDate = (parsedScheduled || parsedFallback).toISOString();
 

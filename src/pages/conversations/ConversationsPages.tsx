@@ -1081,18 +1081,16 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         if (bParam) {
           const normalizedBranch = bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam;
           setBranchFilter(normalizedBranch);
+        } else {
+          setBranchFilter('All');
         }
         const empParam = params.get('employee');
-        if (empParam) {
-          setEmployeeFilter(empParam);
-        }
-        if (drParam) {
-          setDateRangeFilter(drParam);
-        }
+        setEmployeeFilter(empParam || 'All');
+        setDateRangeFilter(drParam || 'All Time');
         const fromParam = params.get('from');
         const toParam = params.get('to');
-        if (fromParam !== null) setFromDate(fromParam);
-        if (toParam !== null) setToDate(toParam);
+        setFromDate(fromParam || '');
+        setToDate(toParam || '');
       } catch {}
     };
     window.addEventListener('popstate', syncFromUrl);
@@ -1743,6 +1741,13 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         const assignedId = (v as any).assignedStaffId || (v as any).staffId;
         if (assignedId && (assignedId === uId || (isUserNeetu && assignedId === 'emp_9'))) return true;
 
+        const leadTeleId = String((matchedLead as any)?.telecallerStaffId || '').trim();
+        const leadTeleName = String((matchedLead as any)?.telecallerName || '').toLowerCase().trim();
+        const leadSvBy = String((matchedLead as any)?.siteVisitConductedByName || '').toLowerCase().trim();
+        if (leadTeleId && (leadTeleId === uId || (isUserNeetu && leadTeleId === 'emp_9'))) return true;
+        if (uName && (leadTeleName.includes(uName) || leadSvBy.includes(uName))) return true;
+        if (isUserNeetu && (isNeetuOrNitu(leadTeleName) || isNeetuOrNitu(leadSvBy))) return true;
+
         const owner = (v.activityOwner || '').toLowerCase();
         const cond = (v.conductedBy || '').toLowerCase();
         const init = (v.initiatedBy || '').toLowerCase();
@@ -1897,13 +1902,16 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     // 5. Date Range & Custom From/To Filter
     if (fromDate || toDate) {
       result = result.filter(v => {
-        const itemDate = v.rawDate.split('T')[0];
+        const parsed = parseDateSafe(v.scheduledOn || v.date || v.rawDate) || parseDateSafe(v.rawDate);
+        const itemDate = parsed && !isNaN(parsed.getTime())
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(parsed)
+          : String(v.rawDate || '').split('T')[0];
         if (fromDate && itemDate < fromDate) return false;
         if (toDate && itemDate > toDate) return false;
         return true;
       });
     } else if (dateRangeFilter !== 'All Time') {
-      result = result.filter(v => matchesDateRange(v.scheduledOn || v.date || v.rawDate, dateRangeFilter));
+      result = result.filter(v => matchesDateRange(v.scheduledOn || v.date || v.rawDate, dateRangeFilter, fromDate, toDate, nowDate));
     }
 
     // 6. Upcoming Follow-ups / Site Visits Filter & Sorting

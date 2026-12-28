@@ -355,6 +355,7 @@ export function buildScheduleBoxNavigationUrl(
   options: {
     isAdmin?: boolean;
     branch?: string;
+    employee?: string;
     dateFilter?: string;
     customStart?: string;
     customEnd?: string;
@@ -371,6 +372,10 @@ export function buildScheduleBoxNavigationUrl(
 
   if (options.isAdmin && options.branch && options.branch !== 'Head Office' && options.branch !== 'All') {
     params.set('branch', options.branch);
+  }
+
+  if (options.employee && options.employee !== 'All') {
+    params.set('employee', options.employee);
   }
 
   if (options.dateFilter && options.dateFilter !== 'All Time') {
