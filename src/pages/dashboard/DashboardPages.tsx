@@ -1462,73 +1462,6 @@ export function DashboardPage({
     };
   }, [userLeads, followupCards, isAdmin, effectiveBranch, currentUser]);
 
-  const adminWhatsappLogsFeed = useMemo(() => {
-    const isGlobalAdmin = !selectedDashboardEmployee && isAdmin && (effectiveBranch === 'Head Office' || !effectiveBranch);
-    const scopeUser = selectedDashboardEmployee || currentUser;
-    const currentStaffName = (scopeUser?.name || '').toLowerCase();
-    const currentStaffId = scopeUser?.id;
-
-    const logs: Array<{
-      leadId: string;
-      leadName: string;
-      leadPhone: string;
-      date: string;
-      time: string;
-      notes: string;
-      user: string;
-    }> = [];
-
-    userLeads.forEach(lead => {
-      const isLeadDirectlyAssigned = !currentStaffName || (lead.assignedTo && lead.assignedTo.toLowerCase().includes(currentStaffName)) || currentStaffName.includes((lead.assignedTo || '').toLowerCase()) || lead.assignedStaffId === currentStaffId;
-
-      if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
-        lead.followUpHistory.forEach((h: any) => {
-          if (h.type === 'WhatsApp' || h.whatsappConnected || (h.notes || '').toLowerCase().includes('whatsapp') || (h.status || '').toLowerCase().includes('whatsapp')) {
-            const rawUser = h.user || h.executiveName || lead.assignedTo || 'Executive';
-            const logUserLower = rawUser.toLowerCase();
-            const isUserMatch = isGlobalAdmin || (currentStaffName && (logUserLower.includes(currentStaffName) || currentStaffName.includes(logUserLower))) || (!h.user && isLeadDirectlyAssigned);
-
-            if (isUserMatch) {
-              logs.push({
-                leadId: lead.id,
-                leadName: lead.name,
-                leadPhone: lead.phone,
-                date: h.date || lead.createdDate || 'Today',
-                time: h.time || '10:00 AM',
-                notes: h.notes || 'Contacted lead via WhatsApp chat',
-                user: isGlobalAdmin ? rawUser : currentUser?.name || rawUser
-              });
-            }
-          }
-        });
-      }
-      if (lead.changeLogs && Array.isArray(lead.changeLogs)) {
-        lead.changeLogs.forEach((cl: any) => {
-          const actionStr = String(cl.action || '').toLowerCase();
-          if (actionStr.includes('whatsapp discussion') || actionStr.includes('whatsapp connected')) {
-            const rawUser = cl.user || cl.userName || lead.assignedTo || 'Executive';
-            const logUserLower = rawUser.toLowerCase();
-            const isUserMatch = isGlobalAdmin || (currentStaffName && (logUserLower.includes(currentStaffName) || currentStaffName.includes(logUserLower))) || (!cl.user && isLeadDirectlyAssigned);
-
-            if (isUserMatch) {
-              logs.push({
-                leadId: lead.id,
-                leadName: lead.name,
-                leadPhone: lead.phone,
-                date: cl.timestamp ? String(cl.timestamp).split(' ')[0] : lead.createdDate || 'Today',
-                time: cl.timestamp ? String(cl.timestamp).split(' ').slice(1).join(' ') : '10:00 AM',
-                notes: cl.details || cl.action || 'WhatsApp discussion logged',
-                user: isGlobalAdmin ? rawUser : currentUser?.name || rawUser
-              });
-            }
-          }
-        });
-      }
-    });
-
-    return logs;
-  }, [userLeads, isAdmin, effectiveBranch, currentUser]);
-
   const handleOpenLeadDetails = (card: { leadId: string; id: string; name: string; phone?: string; leadObj?: Lead }) => {
     const matched = card.leadObj || resolveLeadByIdentifier(leads, card.leadId || card.id, card.phone);
     const targetId = matched ? matched.id : resolveFollowupNavigationTarget(card, leads);
@@ -2599,65 +2532,6 @@ export function DashboardPage({
                 </div>
               );
             })()}
-          </div>
-
-          {/* Section 5: Live WhatsApp Discussion Logs Widget (Admin View) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 font-sans deferred-render-card">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 flex items-center justify-center font-bold text-sm">
-                  💬
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">WhatsApp Discussion Logs</h3>
-                  <p className="text-[11px] text-slate-500 font-medium">Live record of WhatsApp outreach, discussion notes & customer feedback</p>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-extrabold text-xs font-mono">
-                {adminWhatsappLogsFeed.length} Total Logs
-              </span>
-            </div>
-
-            {adminWhatsappLogsFeed.length === 0 ? (
-              <div className="p-6 text-center bg-slate-50 rounded-2xl border border-slate-100 text-slate-500 text-xs font-medium">
-                💬 No WhatsApp discussion logs recorded yet. Log WhatsApp contacts on lead profiles to track outreach.
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-                {adminWhatsappLogsFeed.slice(0, 15).map((log, idx) => (
-                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-50 hover:bg-emerald-50/40 border border-slate-200/90 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-slate-900 text-xs">{log.leadName}</span>
-                        <span className="font-mono text-[11px] text-emerald-700 font-bold">({log.leadPhone})</span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-mono font-bold">
-                          WhatsApp Log
-                        </span>
-                      </div>
-                      <p className="text-slate-700 text-xs font-medium italic leading-relaxed">
-                        "{log.notes}"
-                      </p>
-                      <div className="flex items-center gap-3 text-[10.5px] text-slate-400 font-medium pt-0.5">
-                        <span>👤 Executive: <strong className="text-slate-700 font-bold">{log.user}</strong></span>
-                        <span>📅 {log.date} {log.time}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onViewChange) onViewChange('leads');
-                        window.history.pushState({}, '', `?view=leads&id=${log.leadId}`);
-                        window.dispatchEvent(new Event('popstate'));
-                      }}
-                      className="px-3 py-1.5 bg-white hover:bg-emerald-600 hover:text-white border border-slate-200 hover:border-emerald-600 text-slate-700 text-[11px] font-bold rounded-xl transition-all shadow-2xs shrink-0 self-start sm:self-center cursor-pointer"
-                    >
-                      View Lead →
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
         </div>
