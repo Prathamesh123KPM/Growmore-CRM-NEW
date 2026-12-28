@@ -43,6 +43,11 @@ import { exportDataToCSV } from '../../utils/exportUtils';
 import { formatBookingTokenDisplay } from '../../utils/bookingValidationUtils';
 import { resolveOfficialAgreementValue } from '../../utils/bookingAgreementUtils';
 import { buildBookingApprovalMetadata, resolveBookingSubmittedAt, resolveBookingApprovedAt } from '../../utils/bookingDatesUtils';
+import {
+  buildDashboardEmployeeDropdownOptions,
+  doesPendingApprovalMatchEmployee,
+  filterLeadsForSelectedEmployee,
+} from '../../utils/dashboardEmployeeScopeUtils';
 import { filterReengagedActiveList } from '../../utils/reengagedUtils';
 import {
   TaskItem,
@@ -193,12 +198,20 @@ export function DashboardPage({
     return subscribeToTasks(setCrmTasks);
   }, []);
 
+  const isAdmin = !currentUser || currentUser.role === 'Super Admin' || currentUser.role === 'Director';
+  const [selectedDashboardEmployeeId, setSelectedDashboardEmployeeId] = useState<string>('All');
+  const dashboardEmployeeOptions = useMemo(() => buildDashboardEmployeeDropdownOptions(liveStaff), [liveStaff]);
+  const selectedDashboardEmployee = useMemo(() => {
+    if (!isAdmin || !selectedDashboardEmployeeId || selectedDashboardEmployeeId === 'All') return null;
+    return liveStaff.find(s => s && s.id === selectedDashboardEmployeeId) || null;
+  }, [isAdmin, selectedDashboardEmployeeId, liveStaff]);
+
   const scopedDashboardOpenTasks = useMemo(() => {
-    const activeUser = currentUser || getActiveCRMStaff();
+    const activeUser = selectedDashboardEmployee || currentUser || getActiveCRMStaff();
     return crmTasks.filter(
       t => !t.archived && t.status !== 'Completed' && (!activeUser || canUserViewTask(t, activeUser, liveStaff))
     );
-  }, [crmTasks, currentUser, liveStaff]);
+  }, [crmTasks, selectedDashboardEmployee, currentUser, liveStaff]);
 
   // Use all stored leads for dashboard analytics (single source of truth)
   const effectiveLeads = useMemo(() => {
@@ -272,8 +285,12 @@ export function DashboardPage({
       );
     }
 
-    return Array.from(byLeadId.values());
-  }, [effectiveLeads, currentUser, bookingNotifications, liveStaff]);
+    const allApprovals = Array.from(byLeadId.values());
+    if (selectedDashboardEmployee) {
+      return allApprovals.filter(l => doesPendingApprovalMatchEmployee(l, selectedDashboardEmployee));
+    }
+    return allApprovals;
+  }, [effectiveLeads, currentUser, bookingNotifications, liveStaff, selectedDashboardEmployee]);
 
 
   const handleDashboardApproveBooking = (lead: Lead) => {
@@ -631,7 +648,6 @@ export function DashboardPage({
     };
   }, [effectiveLeads, branchTargetsMap, employeeTargetsMap, liveStaff]);
 
-  const isAdmin = !currentUser || currentUser.role === 'Super Admin' || currentUser.role === 'Director';
   const isBranchHead = isActualBranchHead(currentUser) || (currentUser?.designation || '').toLowerCase().includes('branch head') || currentUser?.role === 'Branch Head';
   const isBranchHeadOrAdmin = isAdmin || isBranchHead;
   const isImpersonating = typeof window !== 'undefined' && !!localStorage.getItem('boss_crm_impersonating_from');
@@ -699,6 +715,10 @@ export function DashboardPage({
 
   const isLeadAllowedInSchedule = React.useCallback((l: Lead): boolean => {
     if (!l) return false;
+    // 0. Admin viewing a specific employee's dashboard
+    if (selectedDashboardEmployee) {
+      return isLeadAssignedToUser(l, selectedDashboardEmployee);
+    }
     // 1. Global Admin seeing all
     if (isAdmin && (!scopedBranch || scopedBranch === 'Head Office')) return true;
 
@@ -723,10 +743,20 @@ export function DashboardPage({
     // They cannot access other teams' members or other branches!
     // They can ONLY see leads assigned specifically to them
     return isLeadAssignedToUser(l, currentUser);
-  }, [isAdmin, scopedBranch, isBranchHead, currentUser, branchStaffIds, branchStaffNames]);
+  }, [selectedDashboardEmployee, isAdmin, scopedBranch, isBranchHead, currentUser, branchStaffIds, branchStaffNames]);
 
   const isVisitAllowedInSchedule = React.useCallback((v: any): boolean => {
     if (!v) return false;
+    // 0. Admin viewing a specific employee's dashboard
+    if (selectedDashboardEmployee) {
+      const selName = (selectedDashboardEmployee.name || '').toLowerCase().trim();
+      const selId = selectedDashboardEmployee.id;
+      const vStaff = (v.conductedBy || v.initiatedBy || v.activityOwner || '').toLowerCase();
+      if (selName && vStaff.includes(selName)) return true;
+      if (selId && (v.conductedById === selId || v.initiatedById === selId)) return true;
+      const matchedLead = leads.find(l => (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) || (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim()));
+      return matchedLead ? isLeadAllowedInSchedule(matchedLead) : false;
+    }
     // 1. Global Admin seeing all
     if (isAdmin && (!scopedBranch || scopedBranch === 'Head Office')) return true;
 
@@ -795,16 +825,20 @@ export function DashboardPage({
     return now;
   }, [agendaFilterOption, agendaCustomDate]);
 
-  // Filter leads assigned to current logged-in user or active branch profile
+  // Filter leads assigned to current logged-in user, selected employee, or active branch profile
   const userLeads = useMemo(() => {
+    if (selectedDashboardEmployee) {
+      return filterLeadsForSelectedEmployee(effectiveLeads, selectedDashboardEmployee);
+    }
     return getUserScopedLeads(effectiveLeads, currentUser, isAdmin, effectiveBranch);
-  }, [effectiveLeads, currentUser, isAdmin, effectiveBranch]);
+  }, [effectiveLeads, currentUser, isAdmin, effectiveBranch, selectedDashboardEmployee]);
 
   const sourceLeads = useMemo(() => {
+    if (selectedDashboardEmployee) return userLeads;
     return isAdmin
       ? (effectiveBranch === 'Head Office' || !effectiveBranch ? effectiveLeads.filter(l => l.name !== 'Priti Deshmukh' && !l.id.startsWith('live_test_')) : userLeads)
       : userLeads;
-  }, [isAdmin, effectiveBranch, effectiveLeads, userLeads]);
+  }, [selectedDashboardEmployee, isAdmin, effectiveBranch, effectiveLeads, userLeads]);
 
   const siteVisitsCards = useMemo(() => {
     const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
@@ -1244,19 +1278,33 @@ export function DashboardPage({
 
   // Unified Shared CRM Metric Engine (strictly honoring role/branch scope and IST time window)
   const sharedMetrics = useMemo(() => {
+    if (selectedDashboardEmployee) {
+      // userLeads is already strictly filtered for the selected individual employee
+      return getSharedCrmMetrics(userLeads, {
+        targetsMap: branchTargetsMap
+      });
+    }
     return getSharedCrmMetrics(userLeads, {
       currentUser,
       isAdmin,
       branch: effectiveBranch,
       targetsMap: branchTargetsMap
     });
-  }, [userLeads, currentUser, isAdmin, effectiveBranch, branchTargetsMap]);
+  }, [userLeads, selectedDashboardEmployee, currentUser, isAdmin, effectiveBranch, branchTargetsMap]);
 
   const reengagedConflictsCount = filterReengagedActiveList(sharedMetrics.duplicates.conflicts).length;
   const scheduledSiteVisitsCount = sharedMetrics.siteVisits.scheduledCount;
 
   // Real-time CRM DB counts for Site Visit Schedule & Follow-Up boxes (with branch & date filters)
   const scheduleSummary = useMemo(() => {
+    if (selectedDashboardEmployee) {
+      return computeDashboardScheduleSummary(userLeads, {
+        isAdmin: false,
+        dateFilter: scheduleDateFilter,
+        customStart: scheduleCustomFrom,
+        customEnd: scheduleCustomTo,
+      });
+    }
     return computeDashboardScheduleSummary(effectiveLeads, {
       currentUser,
       isAdmin,
@@ -1265,7 +1313,7 @@ export function DashboardPage({
       customStart: scheduleCustomFrom,
       customEnd: scheduleCustomTo,
     });
-  }, [effectiveLeads, currentUser, isAdmin, effectiveBranch, scheduleDateFilter, scheduleCustomFrom, scheduleCustomTo]);
+  }, [effectiveLeads, userLeads, selectedDashboardEmployee, currentUser, isAdmin, effectiveBranch, scheduleDateFilter, scheduleCustomFrom, scheduleCustomTo]);
 
   const scheduleDateSubtextSuffix = useMemo(() => {
     if (scheduleDateFilter === 'Today') return 'today';
@@ -1322,9 +1370,10 @@ export function DashboardPage({
     let followupsScheduled = 0;
     let totalWhatsappLogs = 0;
 
-    const isGlobalAdmin = isAdmin && (effectiveBranch === 'Head Office' || !effectiveBranch);
-    const currentStaffName = (currentUser?.name || '').toLowerCase();
-    const currentStaffId = currentUser?.id;
+    const isGlobalAdmin = !selectedDashboardEmployee && isAdmin && (effectiveBranch === 'Head Office' || !effectiveBranch);
+    const scopeUser = selectedDashboardEmployee || currentUser;
+    const currentStaffName = (scopeUser?.name || '').toLowerCase();
+    const currentStaffId = scopeUser?.id;
 
     userLeads.forEach(lead => {
       const isLeadDirectlyAssigned = !currentStaffName || (lead.assignedTo && lead.assignedTo.toLowerCase().includes(currentStaffName)) || currentStaffName.includes((lead.assignedTo || '').toLowerCase()) || lead.assignedStaffId === currentStaffId;
@@ -1421,9 +1470,10 @@ export function DashboardPage({
   }, [userLeads, followupCards, isAdmin, effectiveBranch, currentUser]);
 
   const adminWhatsappLogsFeed = useMemo(() => {
-    const isGlobalAdmin = isAdmin && (effectiveBranch === 'Head Office' || !effectiveBranch);
-    const currentStaffName = (currentUser?.name || '').toLowerCase();
-    const currentStaffId = currentUser?.id;
+    const isGlobalAdmin = !selectedDashboardEmployee && isAdmin && (effectiveBranch === 'Head Office' || !effectiveBranch);
+    const scopeUser = selectedDashboardEmployee || currentUser;
+    const currentStaffName = (scopeUser?.name || '').toLowerCase();
+    const currentStaffId = scopeUser?.id;
 
     const logs: Array<{
       leadId: string;
@@ -1498,8 +1548,37 @@ export function DashboardPage({
     }
   };
 
-  // Dynamic user display metadata: Show logged-in employee's OWN identity!
+  // Dynamic user display metadata: Show selected employee view or logged-in employee's OWN identity!
   const displayMeta = useMemo(() => {
+    if (isAdmin && selectedDashboardEmployee) {
+      const empBranch = STAFF_BRANCH_MAP[selectedDashboardEmployee.id] || selectedDashboardEmployee.location || 'Boisar';
+      const userBookedLeads = effectiveLeads.filter(l => {
+        if (!isBookingConfirmed(l) || isCancelledBookingRecord(l)) return false;
+        return doesLeadBookingMatchStaff(l, selectedDashboardEmployee);
+      });
+      const achievedNum = userBookedLeads.reduce((acc, l) => acc + resolveOfficialAgreementValue(l), 0);
+      const now = new Date();
+      const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const resolvedEmpTarget = resolveEmployeeTarget(selectedDashboardEmployee, employeeTargetsMap, curMonthKey);
+      const targetNum = resolvedEmpTarget.salesTarget;
+      return {
+        avatar: selectedDashboardEmployee.avatar || findAvatar(selectedDashboardEmployee.name, createInitialsAvatar(selectedDashboardEmployee.name, '6366F1')),
+        name: selectedDashboardEmployee.name,
+        designation: selectedDashboardEmployee.designation || selectedDashboardEmployee.role,
+        branchName: `${empBranch} Branch (Employee View)`,
+        email: selectedDashboardEmployee.email || `${selectedDashboardEmployee.name.toLowerCase().replace(/\s+/g, '.')}@growmore.com`,
+        phone: selectedDashboardEmployee.phone || '—',
+        targetRevenue: formatINRCompact(targetNum),
+        achievedRevenue: formatINRCompact(achievedNum),
+        achievedInRupees: achievedNum,
+        targetInRupees: targetNum,
+        achievedRevenueDisplay: formatINRCompact(achievedNum),
+        staffCount: 1,
+        badgeColor: 'border-indigo-500/40 text-indigo-700 bg-indigo-50 dark:border-indigo-400/40 dark:text-indigo-300 dark:bg-indigo-950/70',
+        isCrown: false
+      };
+    }
+
     // 1. Resolve logged-in user profile
     const activeUser = currentUser || getActiveCRMStaff() || liveStaff[0] || RAW_STAFF_LIST[0];
     const isOwnerOrSuperAdmin = activeUser.role === 'Super Admin' || activeUser.role === 'Director' || activeUser.id === 'emp_1' || activeUser.id === 'emp_2' || (activeUser.name || '').toLowerCase().includes('hemlata') || (activeUser.name || '').toLowerCase().includes('sandeep');
@@ -1583,7 +1662,7 @@ export function DashboardPage({
       badgeColor: isHead ? bData.badgeColor : badgeColor,
       isCrown: isHead
     };
-  }, [currentUser, branchMeta, branchHeadsInfo, effectiveBranch, isBranchHead, effectiveLeads, employeeTargetsMap]);
+  }, [selectedDashboardEmployee, currentUser, branchMeta, branchHeadsInfo, effectiveBranch, isBranchHead, effectiveLeads, employeeTargetsMap, isAdmin]);
 
   const activeDashboardUser = currentUser || getActiveCRMStaff() || liveStaff[0] || RAW_STAFF_LIST[0];
   const isSandeepSharma = activeDashboardUser?.id === 'emp_1' || (activeDashboardUser?.name || '').toLowerCase().includes('sandeep sharma');
@@ -1695,7 +1774,13 @@ export function DashboardPage({
               currentUser?.designation?.toLowerCase().includes('branch head') ||
               ['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(currentUser?.id || '');
 
-            if (isUserBranchHead) {
+            if (selectedDashboardEmployee) {
+              const resolvedEmpTarget = resolveEmployeeTarget(selectedDashboardEmployee, employeeTargetsMap, curMonthKey);
+              targetSv = resolvedEmpTarget.siteVisitsTarget;
+              targetBk = resolvedEmpTarget.bookingUnitsTarget;
+              targetSalesVal = resolvedEmpTarget.salesTarget;
+              targetRevVal = resolvedEmpTarget.cashCollectionsTarget ?? resolvedEmpTarget.revenueTarget;
+            } else if (isUserBranchHead) {
               targetSv = bCfg?.svTarget ?? 55;
               targetBk = bCfg?.bookingTarget ?? 10;
               targetSalesVal = bCfg?.salesTarget ?? 45000000;
@@ -1906,10 +1991,10 @@ export function DashboardPage({
           );
         })()}
 
-        {/* Branch Switcher Bar (Admin Only) or Workspace Scope Badge */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-1">
+        {/* Branch Switcher + Employee Dropdown Bar (Admin Only) or Workspace Scope Badge */}
+        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 pb-1">
           {isAdmin ? (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[10px] font-black text-slate-400 dark:text-slate-300 uppercase tracking-widest px-1">Super Admin Branch View:</span>
 
               {[
@@ -1919,12 +2004,15 @@ export function DashboardPage({
                 { id: 'Palghar', label: 'Palghar Branch', head: 'Shubham Pandey' },
                 { id: 'Saphale', label: 'Saphale Branch', head: 'Nandani Yadav' },
               ].map(b => {
-                const isSelected = effectiveBranch === b.id;
+                const isSelected = !selectedDashboardEmployee && effectiveBranch === b.id;
                 return (
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => setActiveBranchFilter(b.id)}
+                    onClick={() => {
+                      setSelectedDashboardEmployeeId('All');
+                      setActiveBranchFilter(b.id);
+                    }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${isSelected
                         ? 'bg-slate-900 text-white shadow-md dark:bg-cyan-600 dark:text-white'
                         : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
@@ -1936,6 +2024,41 @@ export function DashboardPage({
                   </button>
                 );
               })}
+
+              {/* Employee Selector Dropdown (See exact selected employee's data across entire dashboard) */}
+              <div className="flex items-center gap-1.5 ml-1">
+                <Users className="w-3.5 h-3.5 text-[#6b52d1] shrink-0" />
+                <select
+                  id="dashboard-employee-filter"
+                  aria-label="Select Employee to view Dashboard Data"
+                  value={selectedDashboardEmployeeId}
+                  onChange={(e) => setSelectedDashboardEmployeeId(e.target.value)}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer focus:outline-none focus:border-[#6b52d1] max-w-[230px] ${
+                    selectedDashboardEmployee
+                      ? 'bg-[#6b52d1] text-white border-[#6b52d1] shadow-md'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <option value="All" className="bg-white text-slate-800 font-bold">
+                    All Employees ({dashboardEmployeeOptions.length})
+                  </option>
+                  {dashboardEmployeeOptions.map(emp => (
+                    <option key={emp.id} value={emp.id} className="bg-white text-slate-800 font-semibold">
+                      {emp.name} ({emp.branch} · {emp.role})
+                    </option>
+                  ))}
+                </select>
+                {selectedDashboardEmployee && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDashboardEmployeeId('All')}
+                    className="px-2 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer shrink-0"
+                    title="Clear employee selection and return to HQ / Branch view"
+                  >
+                    ✕ Clear
+                  </button>
+                )}
+              </div>
             </div>
           ) : isBranchHead ? (
             <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -2637,9 +2760,9 @@ export function DashboardPage({
                     }}
                     onClose={() => setIsAgendaDatePickerOpen(false)}
                     sourceLeads={sourceLeads}
-                    currentUser={currentUser}
-                    isAdmin={isAdmin}
-                    effectiveBranch={effectiveBranch}
+                    currentUser={selectedDashboardEmployee || currentUser}
+                    isAdmin={selectedDashboardEmployee ? false : isAdmin}
+                    effectiveBranch={selectedDashboardEmployee ? undefined : effectiveBranch}
                     presetOption={agendaFilterOption}
                     onSelectPreset={(opt) => {
                       setAgendaFilterOption(opt);
