@@ -14,6 +14,8 @@ import NewRoutingRuleDrawer from './NewRoutingRuleDrawer';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { getStoredActiveCampaigns, fetchLiveCampaignsFromMeta } from '../../services/metaApiService';
 import { META_CAMPAIGNS_METRICS } from '../../metaAnalytics';
+import { assignExistingLeadsForRouteRule } from '../../utils/routeLeadAssignmentUtils';
+import { isLeadDeleted } from '../../utils/deletedRecords';
 
 /**
  * Persists selected projects and sources into the authoritative CRM routing engine
@@ -717,8 +719,14 @@ export default function RouteTransferMatchingPriority({
     let unassignedEligible = 0;
     let assignedEligible = 0;
 
+    const seenLeadIds = new Set<string>();
+
     // Filter leads by selected projects, selected sources & transfer scope
     for (const lead of leads) {
+      if (!lead || !lead.id || seenLeadIds.has(lead.id)) continue;
+      if (isLeadDeleted(lead) || (lead as any)._mergedIntoLeadId || cleanStr(lead.status) === 'duplicates') continue;
+      seenLeadIds.add(lead.id);
+
       // 1. Project Filter
       const leadProjClean = cleanStr(lead.project || lead.projectInterested);
       const isProjectSelected = selectedProjectsSet.size === 0 || selectedProjectsSet.has(leadProjClean) ||
@@ -883,6 +891,80 @@ export default function RouteTransferMatchingPriority({
     return Array.from(set).sort();
   }, [masterProjects, leads]);
 
+  const availableDrawerProjects = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addProj = (raw?: string | null) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (key === 'all' || key === 'all projects' || key.includes('wildcard')) return;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    masterProjects.forEach(addProj);
+    leads.forEach(l => addProj(l.projectInterested || (l as any).project));
+    localRoutingRules.forEach(r => {
+      (r.projectNames || []).forEach(addProj);
+      addProj(r.projectName);
+    });
+    return list.sort((a, b) => a.localeCompare(b));
+  }, [masterProjects, leads, localRoutingRules]);
+
+  const applyProjectRouteAssignmentToExistingLeads = async (rule: LeadRoutingRule, actionLabel: 'saved' | 'activated') => {
+    if (rule.status !== 'Active') {
+      showToast(`✅ Routing Rule "${rule.routeName}" ${actionLabel}!`);
+      return;
+    }
+
+    const result = assignExistingLeadsForRouteRule({
+      leads,
+      rule,
+      allStaff,
+      currentUser,
+    });
+
+    if (result.updatedLeads.length > 0) {
+      if (onBatchUpdateLeads) {
+        onBatchUpdateLeads(result.updatedLeads);
+      } else {
+        try {
+          const raw = localStorage.getItem('boss_crm_leads_v105_authoritative') || localStorage.getItem('boss_crm_leads_cache_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const updateMap = new Map(result.updatedLeads.map(l => [l.id, l]));
+              const merged = parsed.map((l: Lead) => updateMap.get(l.id) || l);
+              localStorage.setItem('boss_crm_leads_v105_authoritative', JSON.stringify(merged));
+              localStorage.setItem('boss_crm_leads_cache_v1', JSON.stringify(merged));
+            }
+          }
+        } catch {}
+        await syncAllLeadsToFirebase(result.updatedLeads).catch(console.error);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('boss_crm_leads_updated', { detail: { leads: result.updatedLeads } }));
+        window.dispatchEvent(new CustomEvent('crm_leads_updated', { detail: { count: result.updatedLeads.length } }));
+      }
+
+      showToast(
+        `✅ Routing Rule "${rule.routeName}" ${actionLabel}! Assigned ${result.updatedLeads.length} existing CRM lead(s) of ${result.projectNames.join(', ')} to ${result.staffNames.join(', ')}.`
+      );
+      return;
+    }
+
+    if (result.alreadyAssignedCount > 0) {
+      showToast(
+        `✅ Routing Rule "${rule.routeName}" ${actionLabel}! All ${result.alreadyAssignedCount} existing lead(s) in ${result.projectNames.join(', ')} are already assigned to ${result.staffNames.join(', ')}.`
+      );
+      return;
+    }
+
+    showToast(`✅ Routing Rule "${rule.routeName}" ${actionLabel}!`);
+  };
+
   const handleSaveRoutingRule = (rule: LeadRoutingRule) => {
     setLocalRoutingRules(prev => {
       const exists = prev.some(r => r.id === rule.id);
@@ -893,7 +975,7 @@ export default function RouteTransferMatchingPriority({
     if (!selectedRuleIds.includes(rule.id)) {
       setSelectedRuleIds(prev => [...prev, rule.id]);
     }
-    showToast(`✅ Routing Rule "${rule.routeName}" saved!`);
+    void applyProjectRouteAssignmentToExistingLeads(rule, 'saved');
   };
 
   const handleDeleteRoutingRule = (ruleId: string) => {
@@ -921,13 +1003,23 @@ export default function RouteTransferMatchingPriority({
   };
 
   const handleToggleRuleStatus = (ruleId: string) => {
+    let activatedRule: LeadRoutingRule | null = null;
     setLocalRoutingRules(prev => {
-      const next = prev.map(r =>
-        r.id === ruleId ? { ...r, status: r.status === 'Active' ? ('Inactive' as const) : ('Active' as const) } : r
-      );
+      const next = prev.map(r => {
+        if (r.id !== ruleId) return r;
+        const nextStatus = r.status === 'Active' ? ('Inactive' as const) : ('Active' as const);
+        const updatedRule = { ...r, status: nextStatus, updatedAt: Date.now() };
+        if (nextStatus === 'Active') {
+          activatedRule = updatedRule;
+        }
+        return updatedRule;
+      });
       saveStoredRoutingRules(next);
       return next;
     });
+    if (activatedRule) {
+      void applyProjectRouteAssignmentToExistingLeads(activatedRule, 'activated');
+    }
   };
 
   // Filtered Preview Leads
@@ -979,8 +1071,11 @@ export default function RouteTransferMatchingPriority({
 
       const baseTimeMs = Date.now();
       const updatedLeads: Lead[] = [];
+      const seenTransferLeadIds = new Set<string>();
 
       matchedLeads.forEach((item, idx) => {
+        if (!item?.lead?.id || seenTransferLeadIds.has(item.lead.id)) return;
+        seenTransferLeadIds.add(item.lead.id);
         const targetStaff = targetStaffList[idx % targetStaffList.length];
         const staggeredMs = distributionMode === 'round-robin' && intervalMinutes > 0
           ? baseTimeMs + (idx * intervalMinutes * 60 * 1000)
@@ -1037,8 +1132,10 @@ export default function RouteTransferMatchingPriority({
         window.dispatchEvent(new CustomEvent('crm_leads_updated', { detail: { count: updatedLeads.length } }));
       }
 
-      // 5. Cloud synchronization to Firebase
-      await syncAllLeadsToFirebase(updatedLeads);
+      // 5. Cloud synchronization to Firebase (handleBatchUpdateLeads already dispatches syncAllLeadsToFirebase)
+      if (!onBatchUpdateLeads) {
+        await syncAllLeadsToFirebase(updatedLeads);
+      }
 
       setTransferSuccessCount(updatedLeads.length);
       showToast(`🎉 Successfully transferred ${updatedLeads.length} lead(s) & saved permanent auto-routing rule! Future incoming leads will automatically assign to ${targetStaffList.map(s => s.name).join(', ')}.`);
@@ -2624,11 +2721,12 @@ export default function RouteTransferMatchingPriority({
         onSave={handleSaveRoutingRule}
         editingRule={editingRule}
         availableCampaigns={availableCampaigns}
-        availableProjects={masterProjects}
+        availableProjects={availableDrawerProjects}
         availableSources={allAvailableSources.map(s => ({ id: s.id, name: s.name }))}
         availableSubSources={availableSubSources}
         availableLocations={availableLocations}
         eligibleStaff={eligibleStaff}
+        leads={leads}
       />
 
       {/* Add Fallback Users Modal (Absent Employee Lead Redirection) */}

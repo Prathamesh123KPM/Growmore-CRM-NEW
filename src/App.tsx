@@ -1414,16 +1414,15 @@ export default function App() {
       .filter(lead => lead && !isLeadDeleted(lead))
       .map(lead => {
         const resolved = resolveMissedLeadState(lead, lead.status);
-        const isNeetu = 
-          resolved.assignedStaffId === 'emp_9' || 
-          resolved.telecallerStaffId === 'emp_9' || 
-          isNeetuOrNitu(resolved.assignedTo) || 
-          isNeetuOrNitu(resolved.telecallerName);
-
         let leadToSave: Lead = { ...resolved };
-        if (isNeetu) {
+
+        // Canonicalize Nitu/Neetu independently on assignee and telecaller fields
+        // so historical telecaller attribution on emp_9 never overrides a Sales Executive assignment.
+        if (resolved.assignedStaffId === 'emp_9' || isNeetuOrNitu(resolved.assignedTo)) {
           leadToSave.assignedStaffId = 'emp_9';
           leadToSave.assignedTo = 'Nitu Rajbhar';
+        }
+        if (resolved.telecallerStaffId === 'emp_9' || isNeetuOrNitu(resolved.telecallerName)) {
           leadToSave.telecallerStaffId = 'emp_9';
           leadToSave.telecallerName = 'Nitu Rajbhar';
         }
@@ -1451,7 +1450,10 @@ export default function App() {
       const nextList = prev.map(l => {
         const found = updateMap.get(l.id) || ((l as any).displayId ? updateMap.get((l as any).displayId) : undefined);
         if (!found) return l;
-        const merged: any = { ...l, ...found };
+        const merged: any = preserveBookingTokenAmountOnMerge(
+          l,
+          preservePermanentBookingTimestamps(l, { ...l, ...found })
+        );
         if (!('nextFollowUpDate' in found) || !found.nextFollowUpDate) {
           delete merged.nextFollowUpDate;
         }
@@ -1462,7 +1464,7 @@ export default function App() {
       });
 
       upsertCloudLeads(sanitizedList);
-      debounceSaveLeads(nextList);
+      flushLeadsSaveNow(nextList);
       return nextList;
     });
 

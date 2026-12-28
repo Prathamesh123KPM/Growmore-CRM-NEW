@@ -43,6 +43,7 @@ import {
 } from '../../utils/leadDedupeAndMergeUtils';
 import { validateAndNormalizeIndianPhone } from '../../utils/phoneValidation';
 import { scopeBookingRecordsForUser } from '../../utils/bookingAccessUtils';
+import { assignExistingLeadsForRouteRule } from '../../utils/routeLeadAssignmentUtils';
 import {
   getNewEnquiries24h,
   getMissedFollowups,
@@ -4166,7 +4167,7 @@ export function LeadAssignmentPage({
     setRouteNameInput('');
     setProjectInput('Shree Super Homez');
     setCampaignInput('All Active Facebook Campaigns (Wildcard)');
-    setSourceInput('Meta Ads');
+    setSourceInput('All Sources (Wildcard)');
     setStaffInputIds([staffList[0]?.id || 'emp_3']);
     setRuleStatusInput('Active');
     setIntervalMinutesInput(60);
@@ -4278,29 +4279,29 @@ export function LeadAssignmentPage({
       saveRoutingRulesState(updatedRules);
       setIsRouteModalOpen(false);
 
-      // Automatically assign all leads of this campaign route to the designated staff
-      const changedLeads: Lead[] = [];
-      const bulkUpdatedLeads = leads.map((l) => {
-        const matchesTarget = Boolean(targetRule && targetRule.status === 'Active' && isRuleMatchingLead(targetRule, l));
+      // Automatically assign all existing CRM leads belonging to this route's project(s) to the selected staff
+      if (targetRule && targetRule.status === 'Active') {
+        const assignmentResult = assignExistingLeadsForRouteRule({
+          leads,
+          rule: targetRule,
+          allStaff: staffList,
+          currentUser: loggedInUser,
+        });
+        const changedLeads = assignmentResult.updatedLeads;
 
-        if (matchesTarget) {
-          const routed = applyRuleToLead(l, targetRule) as Lead;
-          changedLeads.push(routed);
-          return routed;
+        if (changedLeads.length > 0) {
+          if (onBatchUpdateLeads) {
+            onBatchUpdateLeads(changedLeads);
+          } else {
+            const changedMap = new Map(changedLeads.map(cl => [cl.id, cl]));
+            const bulkUpdatedLeads = leads.map(l => changedMap.get(l.id) || l);
+            debounceSaveLeads(bulkUpdatedLeads);
+            setTimeout(() => {
+              syncAllLeadsToFirebase(changedLeads).catch(console.error);
+            }, 50);
+          }
+          showToast(`Route active: Assigned ${changedLeads.length} existing lead(s) of ${assignmentResult.projectNames.join(', ')} to ${assignmentResult.staffNames.join(', ')}!`);
         }
-        return l;
-      });
-
-      if (changedLeads.length > 0) {
-        if (onBatchUpdateLeads) {
-          onBatchUpdateLeads(changedLeads);
-        } else {
-          debounceSaveLeads(bulkUpdatedLeads);
-          setTimeout(() => {
-            syncAllLeadsToFirebase(changedLeads).catch(console.error);
-          }, 50);
-        }
-        showToast(`Route active: Assigned ${changedLeads.length} lead(s) of this campaign to ${targetRule.assignedStaffName}!`);
       }
     } finally {
       setIsSavingRoute(false);
@@ -4351,29 +4352,27 @@ export function LeadAssignmentPage({
 
     if (newStatus === 'Active') {
       const activeTarget: LeadRoutingRule = { ...target, status: 'Active', updatedAt: Date.now() };
-      let count = 0;
-      const changed: Lead[] = [];
-      const bulkUpdatedLeads = leads.map((l) => {
-        if (isRuleMatchingLead(activeTarget, l)) {
-          count++;
-          const routed = applyRuleToLead(l, activeTarget) as Lead;
-          changed.push(routed);
-          return routed;
-        }
-        return l;
+      const assignmentResult = assignExistingLeadsForRouteRule({
+        leads,
+        rule: activeTarget,
+        allStaff: staffList,
+        currentUser: loggedInUser,
       });
+      const changed = assignmentResult.updatedLeads;
 
       if (changed.length > 0) {
         if (onBatchUpdateLeads) {
           onBatchUpdateLeads(changed);
         } else {
+          const changedMap = new Map(changed.map(cl => [cl.id, cl]));
+          const bulkUpdatedLeads = leads.map(l => changedMap.get(l.id) || l);
           debounceSaveLeads(bulkUpdatedLeads);
           setTimeout(() => {
             syncAllLeadsToFirebase(changed).catch(console.error);
           }, 50);
         }
       }
-      showToast(`Rule "${target.routeName}" is Active! ${count > 0 ? `${count} lead(s) of this campaign assigned to ${target.assignedStaffName}.` : ''}`);
+      showToast(`Rule "${target.routeName}" is Active! ${changed.length > 0 ? `${changed.length} existing lead(s) assigned to ${assignmentResult.staffNames.join(', ')}.` : ''}`);
     } else {
       showToast(`Rule "${target.routeName}" is now ${newStatus}`);
     }

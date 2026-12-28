@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Info, ChevronDown, Check, Plus, Search, Clock } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { X, Info, ChevronDown, Check, Plus, Search, Clock, Users } from 'lucide-react';
 import { LeadRoutingRule } from '../../leadRouting';
-import { Staff } from '../../types';
+import { Lead, Staff } from '../../types';
 import { formatDate } from '../../utils/formatUtils';
+import { assignExistingLeadsForRouteRule } from '../../utils/routeLeadAssignmentUtils';
 
 interface MultiSelectFieldProps {
   label: string;
@@ -193,6 +194,7 @@ export interface NewRoutingRuleDrawerProps {
   availableSubSources: string[];
   availableLocations: string[];
   eligibleStaff: Staff[];
+  leads?: Lead[];
 }
 
 const DEFAULT_MEDIUM_TYPES = ['CPC', 'Social', 'Portal', 'Organic', 'Referral', 'Direct', 'WhatsApp', 'Email', 'SMS', 'Offline'];
@@ -208,6 +210,7 @@ export default function NewRoutingRuleDrawer({
   availableSubSources,
   availableLocations,
   eligibleStaff,
+  leads = [],
 }: NewRoutingRuleDrawerProps) {
   const [name, setName] = useState('');
   const [campaigns, setCampaigns] = useState<string[]>([]);
@@ -221,6 +224,61 @@ export default function NewRoutingRuleDrawer({
   const [intervalMinutes, setIntervalMinutes] = useState<number>(60);
   const [allowStickiness, setAllowStickiness] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const matchingExistingPreview = useMemo(() => {
+    if (!isOpen || projects.length === 0 || salesStaffIds.length === 0 || !leads.length) {
+      return null;
+    }
+    const selectedStaffObjects = salesStaffIds
+      .map(id => eligibleStaff.find(s => s.id === id))
+      .filter((s): s is Staff => Boolean(s));
+    if (selectedStaffObjects.length === 0) return null;
+
+    const previewRule: LeadRoutingRule = {
+      id: editingRule?.id || 'route_rule_preview',
+      routeName: name.trim() || 'New Route',
+      campaigns,
+      campaignOrProject: campaigns.length > 0 ? campaigns.join(', ') : 'All Campaigns',
+      projectNames: projects,
+      projectName: projects[0],
+      leadSources: sources,
+      leadSource: sources.length > 0 ? sources[0] : 'All Sources',
+      subSources,
+      mediumTypes,
+      mediumValues,
+      locations,
+      location: locations.length > 0 ? locations.join(', ') : 'All',
+      allowStickiness,
+      assignedStaffId: salesStaffIds[0],
+      assignedStaffName: selectedStaffObjects.map(s => s.name).join(', '),
+      assignedStaffIds: salesStaffIds,
+      assignedStaffNames: selectedStaffObjects.map(s => s.name),
+      intervalMinutes,
+      status: 'Active',
+    };
+
+    return assignExistingLeadsForRouteRule({
+      leads,
+      rule: previewRule,
+      allStaff: eligibleStaff,
+    });
+  }, [
+    isOpen,
+    editingRule?.id,
+    name,
+    campaigns,
+    projects,
+    sources,
+    subSources,
+    mediumTypes,
+    mediumValues,
+    locations,
+    salesStaffIds,
+    intervalMinutes,
+    allowStickiness,
+    leads,
+    eligibleStaff,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -546,6 +604,24 @@ export default function NewRoutingRuleDrawer({
               </span>
             </label>
           </div>
+
+          {matchingExistingPreview && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-950 flex items-start gap-2.5">
+              <Users className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {matchingExistingPreview.matchedLeads.length > 0
+                    ? `${matchingExistingPreview.matchedLeads.length} existing CRM lead(s) found for ${matchingExistingPreview.projectNames.join(', ')}`
+                    : `No existing CRM leads currently in ${matchingExistingPreview.projectNames.join(', ')}`}
+                </p>
+                <p className="text-[11px] text-emerald-800">
+                  {matchingExistingPreview.matchedLeads.length > 0
+                    ? `Saving this route will automatically assign ${matchingExistingPreview.updatedLeads.length} lead(s) to ${matchingExistingPreview.staffNames.join(', ')} without creating duplicates or overwriting existing lead history.`
+                    : `All future incoming leads for ${matchingExistingPreview.projectNames.join(', ')} will automatically route to ${matchingExistingPreview.staffNames.join(', ')}.`}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
