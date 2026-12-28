@@ -25,7 +25,8 @@ import {
   getUntouchedLeads,
   getFollowupBuckets,
   getSiteVisitMetrics,
-  getActiveStaffMetrics
+  getActiveStaffMetrics,
+  rolloverEndOfDayMissedTasks
 } from './src/services/crmMetricsService';
 import {
   clampDateToCurrentIST,
@@ -2360,6 +2361,23 @@ app.post('/api/leads/update', (req, res) => {
     }
 
     let updatedLead: any;
+    const applyClearedScheduleFields = (target: any, incoming: any) => {
+      if (!target || !incoming) return target;
+      const fupStopped = String(incoming.followUpNotificationStatus || '').toLowerCase().trim() === 'stopped';
+      if (('nextFollowUpDate' in incoming && !incoming.nextFollowUpDate) || (fupStopped && !incoming.nextFollowUpDate)) {
+        delete target.nextFollowUpDate;
+        delete target.scheduledDate;
+        delete target.followUpDate;
+      }
+      const svStopped =
+        incoming.siteVisitDone === true ||
+        String(incoming.siteVisitNotificationStatus || '').toLowerCase().trim() === 'stopped';
+      if (('siteVisitScheduledAt' in incoming && !incoming.siteVisitScheduledAt) || (svStopped && !incoming.siteVisitScheduledAt)) {
+        delete target.siteVisitScheduledAt;
+      }
+      return target;
+    };
+
     if (idx !== -1) {
       updatedLead = preserveBookingTokenAmountOnMerge(
         currentServerLeads[idx],
@@ -2368,6 +2386,7 @@ app.post('/api/leads/update', (req, res) => {
           preserveBookingApprovalProgression(currentServerLeads[idx], { ...currentServerLeads[idx], ...lead })
         )
       );
+      applyClearedScheduleFields(updatedLead, lead);
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2377,7 +2396,7 @@ app.post('/api/leads/update', (req, res) => {
       }
       currentServerLeads[idx] = updatedLead;
     } else {
-      updatedLead = lead;
+      updatedLead = applyClearedScheduleFields({ ...lead }, lead);
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2531,6 +2550,23 @@ app.put('/api/leads/:id', (req, res) => {
     }
 
     let updatedLead: any;
+    const clearClearedDatesOnPut = (target: any, incoming: any) => {
+      if (!target || !incoming) return target;
+      const fupStopped = String(incoming.followUpNotificationStatus || '').toLowerCase().trim() === 'stopped';
+      if (('nextFollowUpDate' in incoming && !incoming.nextFollowUpDate) || (fupStopped && !incoming.nextFollowUpDate)) {
+        delete target.nextFollowUpDate;
+        delete target.scheduledDate;
+        delete target.followUpDate;
+      }
+      const svStopped =
+        incoming.siteVisitDone === true ||
+        String(incoming.siteVisitNotificationStatus || '').toLowerCase().trim() === 'stopped';
+      if (('siteVisitScheduledAt' in incoming && !incoming.siteVisitScheduledAt) || (svStopped && !incoming.siteVisitScheduledAt)) {
+        delete target.siteVisitScheduledAt;
+      }
+      return target;
+    };
+
     if (idx !== -1) {
       updatedLead = preserveBookingTokenAmountOnMerge(
         currentServerLeads[idx],
@@ -2539,6 +2575,7 @@ app.put('/api/leads/:id', (req, res) => {
           preserveBookingApprovalProgression(currentServerLeads[idx], { ...currentServerLeads[idx], ...updateData })
         )
       );
+      clearClearedDatesOnPut(updatedLead, updateData);
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2548,7 +2585,7 @@ app.put('/api/leads/:id', (req, res) => {
       }
       currentServerLeads[idx] = updatedLead;
     } else {
-      updatedLead = { id: leadId, ...updateData };
+      updatedLead = clearClearedDatesOnPut({ id: leadId, ...updateData }, updateData);
       if (isLeadBookedOrTerminalForFollowUp(updatedLead)) {
         updatedLead = { ...updatedLead, ...buildTerminalLeadStageCleanupPatch(updatedLead, updatedLead.status) };
         delete updatedLead.nextFollowUpDate;
@@ -2636,7 +2673,15 @@ app.post('/api/leads/batch-update', (req, res) => {
     batchLeads.forEach(incoming => {
       if (!incoming || !incoming.id) return;
       const existing = leadMap.get(incoming.id);
-      const merged = existing ? { ...existing, ...incoming } : incoming;
+      const merged: any = existing ? { ...existing, ...incoming } : { ...incoming };
+      if (('nextFollowUpDate' in incoming && !incoming.nextFollowUpDate) || (String(incoming.followUpNotificationStatus || '').toLowerCase().trim() === 'stopped' && !incoming.nextFollowUpDate)) {
+        delete merged.nextFollowUpDate;
+        delete merged.scheduledDate;
+        delete merged.followUpDate;
+      }
+      if (('siteVisitScheduledAt' in incoming && !incoming.siteVisitScheduledAt) || ((incoming.siteVisitDone === true || String(incoming.siteVisitNotificationStatus || '').toLowerCase().trim() === 'stopped') && !incoming.siteVisitScheduledAt)) {
+        delete merged.siteVisitScheduledAt;
+      }
       leadMap.set(incoming.id, merged);
       updatedItems.push(merged);
     });
@@ -3331,12 +3376,39 @@ function runUnassignedSlaJob(): { assignedCount: number; assignedLeadIds: string
   }
 }
 
+function runEndOfDayMissedRolloverJob() {
+  try {
+    let serverLeads = [...cachedServerLeads];
+    if (serverLeads.length === 0) {
+      serverLeads = readLeadsFromFile();
+      cachedServerLeads = serverLeads;
+    }
+    const { updatedLeads, rolledOverCount } = rolloverEndOfDayMissedTasks(serverLeads);
+    if (rolledOverCount > 0) {
+      const updateMap = new Map(updatedLeads.map(l => [l.id, l]));
+      const nextServerLeads = serverLeads.map(l => updateMap.get(l.id) || l);
+      cachedServerLeads = nextServerLeads;
+      writeLeadsToFile(nextServerLeads);
+      broadcastSSE({
+        type: 'LEADS_BATCH_UPDATED',
+        leads: updatedLeads,
+        timestamp: new Date().toISOString()
+      });
+      console.log(`[Server EOD Worker] Rolled over ${rolledOverCount} uncompleted task(s) to Missed Follow-up.`);
+    }
+  } catch (err: any) {
+    console.error('[Server EOD Worker] Error rolling over missed tasks:', err);
+  }
+}
+
 // Run immediately on boot
 runUnassignedSlaJob();
+runEndOfDayMissedRolloverJob();
 
 // Recurring cron/queue scheduled worker (every 60 seconds)
 const slaCronTimer = setInterval(() => {
   runUnassignedSlaJob();
+  runEndOfDayMissedRolloverJob();
 }, 60000);
 if (slaCronTimer.unref) {
   slaCronTimer.unref();

@@ -21,6 +21,7 @@ import {
   stopScheduledFollowUpReminders,
 } from '../utils/followUpNotificationUtils';
 import { isDateExceeded, isDueBeforeNowIST, parseLeadArrivalDate, parseDateSafe, isLeadReceivedLast24Hours, isLeadWorkedOnOrContacted, isLeadToday, isLeadYesterdayOnwards, isFutureDateIST, isScheduledForTargetDate, getAsiaKolkataDayBoundaries } from '../utils/dateUtils';
+import { isLeadDeleted } from '../utils/deletedRecords';
 export { isLeadYesterdayOnwards, isFutureDateIST, isScheduledForTargetDate };
 
 // ── MASTER CONFIGURATIONS & DEFAULTS ──
@@ -1366,13 +1367,15 @@ export function getTodayFollowupsMetric(leads: any[], options?: MetricScopeOptio
     // Check nextFollowUpDate
     if (l.nextFollowUpDate && isScheduledForTargetDate(l.nextFollowUpDate, now)) return true;
     
-    // Check followUpHistory
+    // Check followUpHistory (only active, non-completed, non-stopped entries)
     if (Array.isArray(l.followUpHistory)) {
       for (const f of l.followUpHistory) {
-        if (!f) continue;
+        if (!f || f.completed || f.resolved || f.cancelled) continue;
+        const notifSt = String(f.notificationStatus || '').toLowerCase().trim();
+        if (['stopped', 'completed', 'cancelled', 'canceled'].includes(notifSt)) continue;
         const fSt = String(f.status || '').toLowerCase().trim();
-        if (['conducted', 'completed', 'cancelled', 'did not respond', 'lost'].includes(fSt)) continue;
-        const targetDate = f.nextFollowUpDate || f.date || f.dueOn || f.scheduledDate;
+        if (['conducted', 'completed', 'done', 'cancelled', 'canceled', 'did not respond', 'lost', 'unqualified'].includes(fSt)) continue;
+        const targetDate = f.nextFollowUpDate || f.scheduledTime || f.dueOn || f.scheduledDate;
         if (targetDate && isScheduledForTargetDate(targetDate, now)) return true;
       }
     }
@@ -1763,4 +1766,148 @@ export function resolveDashboardAgendaFollowup(
   }
 
   return null;
+}
+
+/**
+ * Automatically moves any uncompleted Follow-up or Site Visit tasks whose scheduled calendar day
+ * has ended (before today in IST) into the Missed Follow-up / Missed tracking state cleanly.
+ * Idempotent: returns only leads that actually changed state.
+ */
+export function rolloverEndOfDayMissedTasks<T extends Record<string, any>>(
+  leads: T[],
+  now: Date = new Date()
+): { updatedLeads: T[]; rolledOverCount: number } {
+  if (!Array.isArray(leads) || leads.length === 0) {
+    return { updatedLeads: [], rolledOverCount: 0 };
+  }
+
+  const nowFormatted = formatDate(now);
+  const updatedLeads: T[] = [];
+
+  for (const lead of leads) {
+    if (!lead || isLeadDeleted(lead) || (lead as any)._mergedIntoLeadId) continue;
+    if (isLeadBooked(lead) || isLeadBookedOrTerminalForFollowUp(lead)) continue;
+
+    const stLower = String(lead.status || '').toLowerCase().trim();
+    if (TERMINAL_OR_COMPLETED_FOLLOWUP_STAGES.includes(stLower)) continue;
+
+    let changed = false;
+    const nextLead: any = { ...lead };
+
+    // 1. Check overdue Follow-up tasks
+    const hasOverdueFollowup = Boolean(
+      lead.nextFollowUpDate && isDueBeforeNowIST(lead.nextFollowUpDate, undefined, undefined, now)
+    );
+
+    if (Array.isArray(lead.followUpHistory)) {
+      let histChanged = false;
+      const nextHistory = lead.followUpHistory.map((item: any) => {
+        if (!item || item.completed || item.resolved || item.cancelled) return item;
+        const itemSt = String(item.status || '').toLowerCase().trim();
+        if (['conducted', 'completed', 'done', 'cancelled', 'canceled', 'did not respond', 'missed', 'overdue'].includes(itemSt)) {
+          return item;
+        }
+        const dt = item.nextFollowUpDate || item.scheduledTime || item.dueOn || item.date;
+        if (dt && isDueBeforeNowIST(dt, item.scheduledTime, item.rawDate, now)) {
+          histChanged = true;
+          return {
+            ...item,
+            status: 'Missed',
+            isMissed: true,
+          };
+        }
+        return item;
+      });
+      if (histChanged) {
+        nextLead.followUpHistory = nextHistory;
+        changed = true;
+      }
+    }
+
+    if (hasOverdueFollowup && lead.lastFollowUp && !lead.lastFollowUp.completed && !lead.lastFollowUp.resolved && !lead.lastFollowUp.cancelled) {
+      const lfSt = String(lead.lastFollowUp.status || '').toLowerCase().trim();
+      if (lfSt !== 'missed' && lfSt !== 'overdue' && !['conducted', 'completed', 'done', 'cancelled'].includes(lfSt)) {
+        nextLead.lastFollowUp = {
+          ...lead.lastFollowUp,
+          status: 'Missed',
+          isMissed: true,
+        };
+        changed = true;
+      }
+    }
+
+    // Move generic follow-up status to explicit 'Missed Followup' after end of day
+    if (
+      hasOverdueFollowup &&
+      ['follow-up', 'follow up', 'followup', 'followup scheduled', 'call scheduled'].includes(stLower)
+    ) {
+      nextLead.status = 'Missed Followup';
+      nextLead.stage = 'Missed Followup';
+      changed = true;
+    }
+
+    // 2. Check overdue uncompleted Site Visit tasks
+    const hasOverdueScheduledVisit = Boolean(
+      !lead.siteVisitDone &&
+        lead.siteVisitScheduledAt &&
+        isDateExceeded(lead.siteVisitScheduledAt, now)
+    );
+
+    if (Array.isArray(lead.visitHistory)) {
+      let visitHistChanged = false;
+      const nextVisitHist = lead.visitHistory.map((v: any) => {
+        if (!v) return v;
+        const vSt = String(v.status || '').toLowerCase().trim();
+        if (['conducted', 'completed', 'done', 'cancelled', 'canceled', 'did not visit', 'missed'].includes(vSt)) {
+          return v;
+        }
+        const vDt = v.date || lead.siteVisitScheduledAt;
+        if (vDt && isDateExceeded(vDt, now)) {
+          visitHistChanged = true;
+          return {
+            ...v,
+            status: 'Missed',
+          };
+        }
+        return v;
+      });
+      if (visitHistChanged) {
+        nextLead.visitHistory = nextVisitHist;
+        changed = true;
+      }
+    }
+
+    if (hasOverdueScheduledVisit && (stLower === 'visit scheduled' || stLower === 'site visit')) {
+      nextLead.status = 'Missed Site Visit';
+      nextLead.stage = 'Missed Site Visit';
+      changed = true;
+    }
+
+    if (changed) {
+      const existingLogs = Array.isArray(nextLead.changeLogs) ? nextLead.changeLogs : [];
+      const alreadyLoggedRollover = existingLogs.some(
+        (c: any) => c && c.action === 'End-of-Day Missed Task Rollover' && String(c.timestamp || '').startsWith(nowFormatted.split(',')[0])
+      );
+      if (!alreadyLoggedRollover) {
+        nextLead.changeLogs = [
+          {
+            id: `log_eod_${now.getTime()}_${lead.id}`,
+            timestamp: nowFormatted,
+            user: 'System End-of-Day Scheduler',
+            role: 'System',
+            action: 'End-of-Day Missed Task Rollover',
+            details: 'Uncompleted task moved automatically to Missed Follow-up bucket after end of scheduled day.',
+          },
+          ...existingLogs,
+        ];
+      }
+      nextLead.updatedAt = now.toISOString();
+      updatedLeads.push(nextLead as T);
+    }
+  }
+
+  return {
+    updatedLeads,
+    rolledOverCount: updatedLeads.length,
+  };
 }

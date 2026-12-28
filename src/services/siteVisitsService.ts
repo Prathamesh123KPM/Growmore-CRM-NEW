@@ -64,9 +64,13 @@ function getStoredCrmLeadsFallback(): Lead[] { return getCloudLeads(); }
 function getScheduledSiteVisitDate(lead: any): string | null {
   if (!lead) return null;
   const st = String(lead.status || lead.stage || '').toLowerCase().trim();
+  const svNotifLower = String(lead.siteVisitNotificationStatus || '').toLowerCase().trim();
+  if (svNotifLower === 'stopped' || svNotifLower === 'completed' || svNotifLower === 'cancelled' || svNotifLower === 'canceled' || svNotifLower === 'conducted') {
+    if (!lead.siteVisitScheduledAt) return null;
+  }
   return (
     lead.siteVisitScheduledAt ||
-    lead.followUpHistory?.find((f: any) => f && f.type === 'Site Visit' && f.status !== 'Cancelled' && f.status !== 'Conducted' && f.status !== 'Completed')?.nextFollowUpDate ||
+    lead.followUpHistory?.find((f: any) => f && f.type === 'Site Visit' && !f.completed && !f.resolved && !f.cancelled && !['cancelled', 'canceled', 'conducted', 'completed', 'done', 'stopped'].includes(String(f.status || '').toLowerCase().trim()))?.nextFollowUpDate ||
     lead.visitHistory?.find((v: any) => v && (v.status === 'Scheduled' || !v.status))?.date ||
     (st === 'visit scheduled' || st === 'site visit' ? lead.nextFollowUpDate : null) ||
     null
@@ -76,7 +80,7 @@ function getScheduledSiteVisitDate(lead: any): string | null {
 /**
  * Shared canonical Missed Site Visit predicate matching Dashboard's MISSED SITE VISIT bucket.
  */
-export function isLeadMissedSiteVisit(lead: any): boolean {
+export function isLeadMissedSiteVisit(lead: any, now: Date = new Date()): boolean {
   if (!lead || isLeadDeleted(lead) || (lead as any)._mergedIntoLeadId) return false;
   if (isBookedLead(lead) || isLeadBookedOrTerminalForFollowUp(lead)) return false;
 
@@ -88,14 +92,17 @@ export function isLeadMissedSiteVisit(lead: any): boolean {
     st === 'visit done' ||
     st === 'post visit' ||
     st === 'sv done' ||
-    st === 'completed';
+    st === 'completed' ||
+    st === 'did not visit' ||
+    st === 'visit cancelled' ||
+    st === 'site visit cancelled';
   if (isTerminalOrDone) return false;
 
   const latestVisitStatus =
     Array.isArray(lead.visitHistory) && lead.visitHistory.length > 0
       ? String(lead.visitHistory[0]?.status || '').toLowerCase().trim()
       : '';
-  if (latestVisitStatus === 'conducted' || latestVisitStatus === 'completed') {
+  if (latestVisitStatus === 'conducted' || latestVisitStatus === 'completed' || latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || latestVisitStatus === 'did not visit') {
     return false;
   }
 
@@ -105,14 +112,14 @@ export function isLeadMissedSiteVisit(lead: any): boolean {
   }
 
   const scheduledVisitDate = getScheduledSiteVisitDate(lead);
-  if (scheduledVisitDate && isDateExceeded(scheduledVisitDate)) {
+  if (scheduledVisitDate && isDateExceeded(scheduledVisitDate, now)) {
     return true;
   }
 
   if (
     Array.isArray(lead.visitHistory) &&
     lead.visitHistory.some(
-      (v: any) => v && (v.status === 'Missed' || ((v.status === 'Scheduled' || !v.status) && v.date && isDateExceeded(v.date)))
+      (v: any) => v && (v.status === 'Missed' || ((v.status === 'Scheduled' || !v.status) && v.date && isDateExceeded(v.date, now)))
     )
   ) {
     return true;
@@ -124,8 +131,11 @@ export function isLeadMissedSiteVisit(lead: any): boolean {
       (f: any) =>
         f &&
         f.type === 'Site Visit' &&
+        !f.completed &&
+        !f.resolved &&
+        !f.cancelled &&
         (f.status === 'Missed' ||
-          (isDateExceeded(f.nextFollowUpDate || f.date) &&
+          (isDateExceeded(f.nextFollowUpDate || f.date, now) &&
             f.status !== 'Conducted' &&
             f.status !== 'Completed' &&
             f.status !== 'Cancelled'))
@@ -137,7 +147,11 @@ export function isLeadMissedSiteVisit(lead: any): boolean {
   return false;
 }
 
-export function getCombinedSiteVisits(memoryOverrides?: Record<string, Partial<SiteVisitRecord>>, customLeads?: any[]): SiteVisitRecord[] {
+export function getCombinedSiteVisits(
+  memoryOverrides?: Record<string, Partial<SiteVisitRecord>>,
+  customLeads?: any[],
+  now: Date = new Date()
+): SiteVisitRecord[] {
   let combined = [...MASTER_SITE_VISITS_DATA];
 
   try {
@@ -163,7 +177,7 @@ export function getCombinedSiteVisits(memoryOverrides?: Record<string, Partial<S
             (merged.followUpHistory && merged.followUpHistory.some((f: any) => f.type === 'Site Visit' || (f.notes || '').toLowerCase().includes('site visit')));
 
           const scheduledVisitDate = getScheduledSiteVisitDate(merged);
-          const isMissedVisit = isLeadMissedSiteVisit(merged);
+          const isMissedVisit = isLeadMissedSiteVisit(merged, now);
 
           const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || !!merged.siteVisitScheduledAt;
 

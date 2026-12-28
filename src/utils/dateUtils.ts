@@ -219,26 +219,31 @@ export function isDateExceeded(dateVal?: string | number | null, nowDate: any = 
   if (!dateVal) return false;
   const safeNow = (nowDate instanceof Date && !isNaN(nowDate.getTime())) ? nowDate : new Date();
   const lower = String(dateVal).trim().toLowerCase();
-  if (lower === 'tomorrow') return false;
-  if (lower === 'yesterday') return true;
+  if (lower === 'tomorrow' || lower.startsWith('tomorrow')) return false;
+  if (lower === 'yesterday' || lower.startsWith('yesterday')) return true;
+  if (lower === 'today' || lower.startsWith('today')) return false;
+
+  const currentIstYmd = getAsiaKolkataYMD(safeNow);
+
+  // Explicit YYYY-MM-DD check in IST calendar day so tasks scheduled for today stay valid until end of day
+  const ymdMatch = String(dateVal).trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (ymdMatch) {
+    const itemYmd = `${ymdMatch[1]}-${String(Number(ymdMatch[2])).padStart(2, '0')}-${String(Number(ymdMatch[3])).padStart(2, '0')}`;
+    return itemYmd < currentIstYmd;
+  }
+
+  // Explicit DD/MM/YYYY check in IST calendar day
+  const dmyMatch = String(dateVal).trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const itemYmd = `${dmyMatch[3]}-${String(Number(dmyMatch[2])).padStart(2, '0')}-${String(Number(dmyMatch[1])).padStart(2, '0')}`;
+    return itemYmd < currentIstYmd;
+  }
 
   const parsed = parseDateSafe(dateVal);
   if (!parsed) return false;
 
-  const boundaries = getAsiaKolkataDayBoundaries(safeNow);
-
-  // If before today's start of day in Asia/Kolkata, strictly in the past / exceeded
-  if (parsed.getTime() < boundaries.startUtcMs) {
-    return true;
-  }
-
-  // If today and has specific time that has already passed in IST
-  const str = String(dateVal);
-  if (str.includes(':') && parsed.getTime() < safeNow.getTime()) {
-    return true;
-  }
-
-  return false;
+  const parsedIstYmd = getAsiaKolkataYMD(parsed);
+  return parsedIstYmd < currentIstYmd;
 }
 
 /**
@@ -271,22 +276,24 @@ export function isFutureDateIST(dateVal?: string | number | null, nowDate: any =
  */
 export function isDueBeforeNowIST(
   dateVal?: string | number | null,
-  timeVal?: string | null,
+  _timeVal?: string | null,
   rawIsoVal?: string | null,
   nowDate: Date = new Date()
 ): boolean {
-  const nowMs = nowDate.getTime();
+  const safeNow = (nowDate instanceof Date && !isNaN(nowDate.getTime())) ? nowDate : new Date();
+  const currentIstYmd = getAsiaKolkataYMD(safeNow);
 
-  // 1. Raw ISO timestamp or numeric timestamp (UTC/instant based)
+  // 1. Raw ISO timestamp or numeric timestamp: compare IST calendar day so tasks stay pending until end of day
   if (rawIsoVal && typeof rawIsoVal === 'string' && rawIsoVal.includes('T')) {
     const parsedIso = new Date(rawIsoVal);
     if (!isNaN(parsedIso.getTime())) {
-      return parsedIso.getTime() < nowMs;
+      return getAsiaKolkataYMD(parsedIso) < currentIstYmd;
     }
   }
 
   if (typeof dateVal === 'number') {
-    return dateVal < nowMs;
+    const d = new Date(dateVal);
+    return !isNaN(d.getTime()) && getAsiaKolkataYMD(d) < currentIstYmd;
   }
 
   if (!dateVal) return false;
@@ -297,7 +304,7 @@ export function isDueBeforeNowIST(
   if (str.includes('T')) {
     const parsedIso = new Date(str);
     if (!isNaN(parsedIso.getTime())) {
-      return parsedIso.getTime() < nowMs;
+      return getAsiaKolkataYMD(parsedIso) < currentIstYmd;
     }
   }
 
@@ -305,76 +312,30 @@ export function isDueBeforeNowIST(
   if (lower === 'tomorrow' || lower.startsWith('tomorrow')) return false;
   if (lower === 'yesterday' || lower.startsWith('yesterday')) return true;
 
-  const now = nowDate;
-  const currentIstYmd = getAsiaKolkataYMD(now); // "YYYY-MM-DD" in Asia/Kolkata
-
-  // Extract explicit time component if available
-  let timeStr = timeVal ? String(timeVal).trim() : '';
-  const embeddedTimeMatch = str.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?/i);
-  if (embeddedTimeMatch && !timeStr) {
-    timeStr = embeddedTimeMatch[0];
-  }
-
-  let hours = 0;
-  let minutes = 0;
-  let hasTime = false;
-
-  if (timeStr) {
-    const timeMatch = timeStr.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?/i);
-    if (timeMatch) {
-      hours = Number(timeMatch[1]);
-      minutes = Number(timeMatch[2]);
-      const meridiem = timeMatch[4]?.toLowerCase();
-      if (meridiem === 'pm' && hours < 12) hours += 12;
-      if (meridiem === 'am' && hours === 12) hours = 0;
-      hasTime = true;
-    }
-  }
-
-  // 3. Keyword "today"
+  // 3. Keyword "today" -> never missed before end of day
   if (lower === 'today' || lower.startsWith('today')) {
-    if (!hasTime) {
-      // Due today with no time specified is not overdue until day ends
-      return false;
-    }
-    const [y, m, d] = currentIstYmd.split('-').map(Number);
-    const targetUtcMs = Date.UTC(y, m - 1, d, hours - 5, minutes - 30, 0);
-    return targetUtcMs < now.getTime();
+    return false;
   }
 
   // 4. YYYY-MM-DD
   const ymdMatch = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
   if (ymdMatch) {
     const itemYmd = `${ymdMatch[1]}-${String(Number(ymdMatch[2])).padStart(2, '0')}-${String(Number(ymdMatch[3])).padStart(2, '0')}`;
-    if (itemYmd < currentIstYmd) return true;
-    if (itemYmd > currentIstYmd) return false;
-    if (!hasTime) return false;
-    const [y, m, d] = itemYmd.split('-').map(Number);
-    const targetUtcMs = Date.UTC(y, m - 1, d, hours - 5, minutes - 30, 0);
-    return targetUtcMs < now.getTime();
+    return itemYmd < currentIstYmd;
   }
 
   // 5. DD/MM/YYYY
   const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
   if (dmyMatch) {
     const itemYmd = `${dmyMatch[3]}-${String(Number(dmyMatch[2])).padStart(2, '0')}-${String(Number(dmyMatch[1])).padStart(2, '0')}`;
-    if (itemYmd < currentIstYmd) return true;
-    if (itemYmd > currentIstYmd) return false;
-    if (!hasTime) return false;
-    const [y, m, d] = itemYmd.split('-').map(Number);
-    const targetUtcMs = Date.UTC(y, m - 1, d, hours - 5, minutes - 30, 0);
-    return targetUtcMs < now.getTime();
+    return itemYmd < currentIstYmd;
   }
 
   // 6. Fallback parseDateSafe
   const parsed = parseDateSafe(str);
   if (parsed) {
     const parsedYmd = getAsiaKolkataYMD(parsed);
-    if (parsedYmd < currentIstYmd) return true;
-    if (parsedYmd > currentIstYmd) return false;
-    if (hasTime || str.includes(':')) {
-      return parsed.getTime() < now.getTime();
-    }
+    return parsedYmd < currentIstYmd;
   }
 
   return false;

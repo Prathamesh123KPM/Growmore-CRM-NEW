@@ -171,6 +171,17 @@ export async function deleteAllLeadsFromFirebase() {
 /**
  * Bulk sync ALL leads (including notes, change logs, follow-ups, and visit history) to Firebase Firestore and Supabase
  */
+export function buildServerSyncLeadPayload(lead: Lead): Record<string, any> {
+  const payload = cleanLeadForFirestore(lead);
+  if (!('nextFollowUpDate' in payload) || !payload.nextFollowUpDate) {
+    payload.nextFollowUpDate = null;
+  }
+  if (!('siteVisitScheduledAt' in payload) || !payload.siteVisitScheduledAt) {
+    payload.siteVisitScheduledAt = null;
+  }
+  return payload;
+}
+
 export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
   const activeLeads = (leads || []).filter(lead => lead?.id && !isLeadDeleted(lead));
   if (!activeLeads.length) return 0;
@@ -199,7 +210,7 @@ export async function syncAllLeadsToFirebase(leads: Lead[]): Promise<number> {
       await fetch('/api/leads/batch-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leads: activeLeads.map(cleanLeadForFirestore) }),
+        body: JSON.stringify({ leads: activeLeads.map(buildServerSyncLeadPayload) }),
       });
     } catch {}
   }
@@ -270,7 +281,7 @@ export async function syncLeadToFirebase(lead: Lead): Promise<boolean> {
       const resp = await fetch('/api/leads/update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lead: cleanLeadForFirestore(lead) }),
+        body: JSON.stringify({ lead: buildServerSyncLeadPayload(lead) }),
       });
       return resp.ok;
     } catch {

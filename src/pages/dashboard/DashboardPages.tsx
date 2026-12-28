@@ -194,6 +194,12 @@ export function DashboardPage({
   const [approvalToast, setApprovalToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const [crmTasks, setCrmTasks] = useState<TaskItem[]>(() => getStoredTasks());
 
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
+  React.useEffect(() => {
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   React.useEffect(() => {
     return subscribeToTasks(setCrmTasks);
   }, []);
@@ -1011,16 +1017,18 @@ export function DashboardPage({
 
   // Dynamic Missed Follow-ups computed accurately using single shared canonical backend query
   const missedFollowupLeads = useMemo(() => {
-    return sourceLeads.filter(l => isLeadAllowedInSchedule(l) && isOverdueFollowup(l));
-  }, [sourceLeads, isLeadAllowedInSchedule]);
+    const nowDate = new Date(liveNowMs);
+    return sourceLeads.filter(l => isLeadAllowedInSchedule(l) && isOverdueFollowup(l, nowDate));
+  }, [sourceLeads, isLeadAllowedInSchedule, liveNowMs]);
 
   const missedFollowupsCount = missedFollowupLeads.length;
 
   // Dynamic Missed Site Visits computed accurately when scheduled date has exceeded
   const missedSiteVisitLeads = useMemo(() => {
-    const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
+    const nowDate = new Date(liveNowMs);
+    const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads, nowDate);
 
-    const fromSource = sourceLeads.filter(l => Boolean(l && isLeadAllowedInSchedule(l) && isLeadMissedSiteVisit(l)));
+    const fromSource = sourceLeads.filter(l => Boolean(l && isLeadAllowedInSchedule(l) && isLeadMissedSiteVisit(l, nowDate)));
 
     const fromCombined = combinedVisits.filter(v => {
       if (!v || v.status === 'Booked' || ['lost', 'unqualified', 'cancelled'].includes(String(v.status || '').toLowerCase().trim()) || (v.status as any) === 'Conducted' || (v.status as any) === 'Completed' || (v.status as any) === 'Done' || !isVisitAllowedInSchedule(v)) return false;
@@ -1035,7 +1043,7 @@ export function DashboardPage({
 
       if (v.status === 'Missed') return true;
       const vDate = v.scheduledOn || v.date;
-      return vDate && isDateExceeded(vDate);
+      return vDate && isDateExceeded(vDate, nowDate);
     });
 
     const map = new Map<string, any>();
@@ -1046,7 +1054,7 @@ export function DashboardPage({
     });
 
     return Array.from(map.values());
-  }, [sourceLeads, isLeadAllowedInSchedule, isVisitAllowedInSchedule]);
+  }, [sourceLeads, effectiveLeads, isLeadAllowedInSchedule, isVisitAllowedInSchedule, liveNowMs]);
 
   const missedSiteVisitsCount = missedSiteVisitLeads.length;
 
@@ -1285,14 +1293,16 @@ export function DashboardPage({
   const reengagedConflictsCount = filterReengagedActiveList(sharedMetrics.duplicates.conflicts).length;
   const scheduledSiteVisitsCount = sharedMetrics.siteVisits.scheduledCount;
 
-  // Real-time CRM DB counts for Site Visit Schedule & Follow-Up boxes (with branch & date filters)
+  // Real-time CRM DB counts for Site Visit Schedule & Follow-Up boxes (with branch, date filters, and live end-of-day tick)
   const scheduleSummary = useMemo(() => {
+    const nowDate = new Date(liveNowMs);
     if (selectedDashboardEmployee) {
       return computeDashboardScheduleSummary(userLeads, {
         isAdmin: false,
         dateFilter: scheduleDateFilter,
         customStart: scheduleCustomFrom,
         customEnd: scheduleCustomTo,
+        now: nowDate,
       });
     }
     return computeDashboardScheduleSummary(effectiveLeads, {
@@ -1302,8 +1312,9 @@ export function DashboardPage({
       dateFilter: scheduleDateFilter,
       customStart: scheduleCustomFrom,
       customEnd: scheduleCustomTo,
+      now: nowDate,
     });
-  }, [effectiveLeads, userLeads, selectedDashboardEmployee, currentUser, isAdmin, effectiveBranch, scheduleDateFilter, scheduleCustomFrom, scheduleCustomTo]);
+  }, [effectiveLeads, userLeads, selectedDashboardEmployee, currentUser, isAdmin, effectiveBranch, scheduleDateFilter, scheduleCustomFrom, scheduleCustomTo, liveNowMs]);
 
   const scheduleDateSubtextSuffix = useMemo(() => {
     if (scheduleDateFilter === 'Today') return 'today';
@@ -1321,14 +1332,6 @@ export function DashboardPage({
   );
   const prospectCount = useMemo(
     () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'prospect').length,
-    [nonBookedUserLeads]
-  );
-  const ringingCount = useMemo(
-    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'ringing').length,
-    [nonBookedUserLeads]
-  );
-  const whatsappCount = useMemo(
-    () => nonBookedUserLeads.filter(l => String(l.status || '').trim().toLowerCase() === 'whatsapp').length,
     [nonBookedUserLeads]
   );
   const opportunityCount = useMemo(
@@ -2239,32 +2242,6 @@ export function DashboardPage({
                   onViewChange('leads?stage=Prospect');
                 } else {
                   window.history.pushState({}, '', '?view=leads&stage=Prospect');
-                  window.dispatchEvent(new Event('popstate'));
-                }
-              }}
-            />
-            <SellDoMetricCard
-              label="RINGING"
-              value={ringingCount}
-              subtext="ringing stage →"
-              onClick={() => {
-                if (onViewChange) {
-                  onViewChange('leads?stage=Ringing');
-                } else {
-                  window.history.pushState({}, '', '?view=leads&stage=Ringing');
-                  window.dispatchEvent(new Event('popstate'));
-                }
-              }}
-            />
-            <SellDoMetricCard
-              label="WHATSAPP"
-              value={whatsappCount}
-              subtext="whatsapp stage →"
-              onClick={() => {
-                if (onViewChange) {
-                  onViewChange('leads?stage=Whatsapp');
-                } else {
-                  window.history.pushState({}, '', '?view=leads&stage=Whatsapp');
                   window.dispatchEvent(new Event('popstate'));
                 }
               }}

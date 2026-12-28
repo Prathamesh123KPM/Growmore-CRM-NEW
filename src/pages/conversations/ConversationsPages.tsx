@@ -7,7 +7,7 @@ import { exportDataToCSV } from '../../utils/exportUtils';
 import { Badge } from '../../components/shared/Badge';
 import { Staff, Lead } from '../../types';
 import { isBookedLead, isActualBranchHead, isLeadAssignedToUser, isNeetuOrNitu, getLeadBranch } from '../../leadRouting';
-import { isDateExceeded, parseDateSafe } from '../../utils/dateUtils';
+import { isDateExceeded, isScheduledForTargetDate, parseDateSafe } from '../../utils/dateUtils';
 import { buildWhatsAppUrl, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../../utils/phonePrivacy';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
@@ -25,6 +25,7 @@ import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
 import {
   buildSiteVisitOutcomeLeadUpdate,
   buildTerminalLeadStageCleanupPatch,
+  isFollowUpItemCompletedOrStopped,
   isLeadBookedOrTerminalForFollowUp,
   isLockedTerminalLeadStage,
   stopScheduledFollowUpReminders,
@@ -1036,15 +1037,24 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   const liveStaff = useLiveStaff();
   // Advanced Filter States
   const [searchTerm, setSearchTerm] = React.useState('');
+  const [liveNowMs, setLiveNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   const [statusFilter, setStatusFilter] = React.useState(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const f = params.get('filter');
       if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) return 'Missed';
       if (f && f.toLowerCase() === 'upcoming') return 'upcoming';
+      if (f && f.toLowerCase() === 'today') return 'Today';
       if (f && f.toLowerCase() !== 'all') return f;
+      if (f && f.toLowerCase() === 'all') return 'All';
+      if (params.get('dateRange')) return 'All';
     } catch {}
-    return 'All';
+    return 'Today';
   });
 
   // Listen for navigation / popstate URL parameter updates
@@ -1053,12 +1063,19 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       try {
         const params = new URLSearchParams(window.location.search);
         const f = params.get('filter');
+        const drParam = params.get('dateRange');
         if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) {
           setStatusFilter('Missed');
         } else if (f && f.toLowerCase() === 'upcoming') {
           setStatusFilter('upcoming');
+        } else if (f && f.toLowerCase() === 'today') {
+          setStatusFilter('Today');
+        } else if (f && f.toLowerCase() === 'all') {
+          setStatusFilter('All');
         } else if (f) {
           setStatusFilter(f);
+        } else if (!drParam) {
+          setStatusFilter('Today');
         }
         const bParam = params.get('branch');
         if (bParam) {
@@ -1069,7 +1086,6 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         if (empParam) {
           setEmployeeFilter(empParam);
         }
-        const drParam = params.get('dateRange');
         if (drParam) {
           setDateRangeFilter(drParam);
         }
@@ -1683,8 +1699,11 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     return filtered.length > 0 ? filtered : all;
   }, [isUserOwner, empLocation]);
 
-  // Combined raw site visits dataset (static + localStorage leads)
-  const rawVisitsList = React.useMemo(() => getCombinedSiteVisits(siteVisitOverrides, leads), [siteVisitOverrides, leads]);
+  // Combined raw site visits dataset (static + localStorage leads, updating on real-time clock tick)
+  const rawVisitsList = React.useMemo(
+    () => getCombinedSiteVisits(siteVisitOverrides, leads, new Date(liveNowMs)),
+    [siteVisitOverrides, leads, liveNowMs]
+  );
 
   // Scoped dataset: STRICTLY show site visits belonging to currentUser's branch team and region
   const allVisitsList = React.useMemo(() => {
@@ -1813,9 +1832,16 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     }
 
     // 2. Status Filter
+    const nowDate = new Date(liveNowMs);
     if (statusFilter !== 'All') {
       const s = statusFilter.toLowerCase();
-      if (s === 'upcoming') {
+      if (s === 'today') {
+        result = result.filter(v => {
+          const st = (v.status || '').toLowerCase();
+          if (!['pending', 'scheduled'].includes(st)) return false;
+          return isScheduledForTargetDate(v.scheduledOn || v.date || v.rawDate, nowDate);
+        });
+      } else if (s === 'upcoming') {
         result = result.filter(v => (v.status || '').toLowerCase() === 'scheduled' || (v.status || '').toLowerCase() === 'pending');
       } else if (s === 'overdue' || s === 'missed') {
         result = result.filter(v => {
@@ -1877,7 +1903,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         return true;
       });
     } else if (dateRangeFilter !== 'All Time') {
-      result = result.filter(v => matchesDateRange(v.rawDate, dateRangeFilter));
+      result = result.filter(v => matchesDateRange(v.scheduledOn || v.date || v.rawDate, dateRangeFilter));
     }
 
     // 6. Upcoming Follow-ups / Site Visits Filter & Sorting
@@ -1895,7 +1921,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     }
 
     return result;
-  }, [allVisitsList, searchTerm, statusFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
+  }, [allVisitsList, liveNowMs, searchTerm, statusFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
 
   // Reset all filters
   const resetAllFilters = () => {
@@ -1940,10 +1966,59 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         </button>
       </div>
 
+      {/* Today's Pending Tasks Summary Bar across employees */}
+      {(() => {
+        const nowDate = new Date(liveNowMs);
+        const todayPendingVisits = allVisitsList.filter(
+          v => ['pending', 'scheduled'].includes((v.status || '').toLowerCase()) &&
+               isScheduledForTargetDate(v.scheduledOn || v.date || v.rawDate, nowDate)
+        );
+        const missedCount = allVisitsList.filter(v => (v.status || '').toLowerCase() === 'missed').length;
+        const conductedCount = allVisitsList.filter(v => (v.status || '').toLowerCase() === 'conducted').length;
+        const byExec = new Map<string, number>();
+        todayPendingVisits.forEach(v => {
+          const execName = (v.initiatedBy || v.activityOwner || 'Unassigned').trim();
+          byExec.set(execName, (byExec.get(execName) || 0) + 1);
+        });
+        return (
+          <div className="bg-gradient-to-r from-cyan-50 via-indigo-50/70 to-white border border-cyan-200/80 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-black text-slate-900">
+                Today&apos;s Scheduled Visits (Pending): <span className="text-[#00AFD1] text-sm">{todayPendingVisits.length}</span>
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-bold text-emerald-700">Completed: {conductedCount}</span>
+              <span className="text-slate-400">·</span>
+              <span className="font-bold text-amber-700">Missed: {missedCount}</span>
+            </div>
+            {byExec.size > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Array.from(byExec.entries()).slice(0, 6).map(([execName, cnt]) => (
+                  <button
+                    key={execName}
+                    type="button"
+                    onClick={() => { setStatusFilter('Today'); setEmployeeFilter(execName); }}
+                    className="px-2 py-0.5 rounded-lg bg-white border border-cyan-200 text-[11px] font-bold text-slate-700 hover:border-[#00AFD1] cursor-pointer"
+                  >
+                    {execName}: <span className="text-[#00AFD1] font-black">{cnt}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Top Status Tabs Bar */}
       <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-thin min-w-0 flex-1">
           {[
+            {
+              id: 'Today',
+              label: "Today's Visits",
+              count: allVisitsList.filter(v => ['pending', 'scheduled'].includes((v.status || '').toLowerCase()) && isScheduledForTargetDate(v.scheduledOn || v.date || v.rawDate, new Date(liveNowMs))).length,
+              color: 'text-[#00AFD1] font-extrabold'
+            },
             { id: 'All', label: 'All SV', count: allVisitsList.length, color: 'text-slate-900 font-extrabold' },
             { id: 'upcoming', label: 'Site Visit Schedule', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'scheduled' || (v.status || '').toLowerCase() === 'pending').length, color: 'text-indigo-700 font-extrabold' },
             { id: 'Pending', label: 'Pending', count: allVisitsList.filter(v => (v.status || '').toLowerCase() === 'pending').length, color: 'text-purple-600' },
@@ -2939,22 +3014,24 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
   );
 }
 
-function matchesDateRange(dateStr: string, range: string, customStart?: string, customEnd?: string): boolean {
+function matchesDateRange(dateStr: string, range: string, customStart?: string, customEnd?: string, now: Date = new Date()): boolean {
   if (!range || range === 'All Time') return true;
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return true;
-
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (!dateStr) return false;
 
   if (range === 'Today') {
-    return d.toDateString() === today.toDateString();
+    return isScheduledForTargetDate(dateStr, now);
   }
   if (range === 'Tomorrow') {
-    const tomorrow = new Date(today);
+    const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
-    return d.toDateString() === tomorrow.toDateString();
+    return isScheduledForTargetDate(dateStr, tomorrow);
   }
+
+  const parsedSafe = parseDateSafe(dateStr);
+  const d = parsedSafe || new Date(dateStr);
+  if (isNaN(d.getTime())) return false;
+
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (range === 'This Week') {
     const weekEnd = new Date(today);
     weekEnd.setDate(weekEnd.getDate() + 6);
@@ -3054,23 +3131,41 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
       // Helper to construct ISO rawDate string safely
       const parseRawDate = (dateVal: any) => {
         if (!dateVal) return new Date().toISOString();
-        if (typeof dateVal === 'string' && dateVal.includes('T')) return dateVal;
+        if (typeof dateVal === 'string' && dateVal.includes('T')) {
+          const dIso = new Date(dateVal);
+          if (!isNaN(dIso.getTime())) return dIso.toISOString();
+        }
+        const parsedSafe = parseDateSafe(dateVal);
+        if (parsedSafe && !isNaN(parsedSafe.getTime())) return parsedSafe.toISOString();
         const parsed = new Date(dateVal);
         return isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
       };
 
       // 1A. Explicit followUpHistory entries recorded in lead object
       if (l.followUpHistory && Array.isArray(l.followUpHistory) && l.followUpHistory.length > 0) {
-        // Pick the single active or latest follow-up so leads never repeat multiple rows in the follow-up queue
-        const pendingFup = l.followUpHistory.find((f: any) => f.status === 'Pending' || f.status === 'Scheduled');
-        const fup = pendingFup || l.followUpHistory[l.followUpHistory.length - 1];
+        // Pick newest active pending/scheduled item, else newest entry at index 0
+        const activeFup = l.followUpHistory.find((f: any) => {
+          if (!f || isFollowUpItemCompletedOrStopped(f)) return false;
+          const fst = String(f.status || '').toLowerCase().trim();
+          return ['pending', 'scheduled', 'followup scheduled', 'rescheduled', 'missed', 'overdue', ''].includes(fst);
+        });
+        const fup = activeFup || l.followUpHistory[0];
 
-        const fStaff = fup.user || fup.activityOwner || fup.initiatedBy || staffName;
-        const rawDateStr = parseRawDate(fup.rawDate || fup.nextFollowUpDate || fup.date || l.nextFollowUpDate);
-        const itemDate = new Date(rawDateStr);
+        const fStaff = fup.assignedTo || fup.user || fup.activityOwner || fup.initiatedBy || staffName;
+        const effectiveDateStr = l.nextFollowUpDate || fup.nextFollowUpDate || fup.scheduledTime || fup.date;
+        const rawDateStr = parseRawDate(fup.rawDate || effectiveDateStr);
 
+        const fStLower = String(fup.status || '').toLowerCase().trim();
         let fupStatus = fup.status || 'Pending';
-        if (fupStatus !== 'Conducted' && fupStatus !== 'Did Not Respond' && fupStatus !== 'Lost' && fupStatus !== 'Unqualified' && fupStatus !== 'Completed' && fupStatus !== 'Call Completed & Stage Changed') {
+        if (
+          fup.completed === true ||
+          fup.resolved === true ||
+          ['conducted', 'completed', 'done', 'call completed & stage changed'].includes(fStLower)
+        ) {
+          fupStatus = fStLower === 'completed' ? 'Completed' : 'Conducted';
+        } else if (fup.cancelled === true || ['cancelled', 'canceled'].includes(fStLower)) {
+          fupStatus = 'Cancelled';
+        } else if (!['did not respond', 'lost', 'unqualified'].includes(fStLower)) {
           if (l.status === 'Conducted' || l.status === 'Completed' || l.status === 'Visit done' || l.status === 'Booked') {
             fupStatus = 'Conducted';
           } else if (isOverdueFollowup(l)) {
@@ -3347,15 +3442,24 @@ export function getCombinedFollowups(memoryOverrides?: Record<string, any>, cust
 export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: { currentUser?: Staff; leads?: Lead[]; onUpdateLead?: (updatedLead: Lead) => void; onOpenLead?: (leadId: string) => void }) {
   const liveStaff = useLiveStaff();
   const [searchTerm, setSearchTerm] = React.useState('');
+  const [liveNowMs, setLiveNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   const [statusFilter, setStatusFilter] = React.useState(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const f = params.get('filter');
       if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) return 'Missed';
       if (f && f.toLowerCase() === 'pending') return 'Pending';
+      if (f && f.toLowerCase() === 'today') return 'Today';
+      if (f && f.toLowerCase() === 'all') return 'All';
       if (f) return f;
+      if (params.get('dateRange')) return 'All';
     } catch {}
-    return 'All';
+    return 'Today';
   });
 
   // Listen for navigation / popstate URL parameter updates
@@ -3364,18 +3468,24 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
       try {
         const params = new URLSearchParams(window.location.search);
         const f = params.get('filter');
+        const drParam = params.get('dateRange');
         if (f && (f.toLowerCase() === 'missed' || f.toLowerCase() === 'overdue')) {
           setStatusFilter('Missed');
         } else if (f && f.toLowerCase() === 'pending') {
           setStatusFilter('Pending');
+        } else if (f && f.toLowerCase() === 'today') {
+          setStatusFilter('Today');
+        } else if (f && f.toLowerCase() === 'all') {
+          setStatusFilter('All');
         } else if (f) {
           setStatusFilter(f);
+        } else if (!drParam) {
+          setStatusFilter('Today');
         }
         const bParam = params.get('branch');
         if (bParam) {
           setBranchFilter(bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam);
         }
-        const drParam = params.get('dateRange');
         if (drParam) {
           setDateRangeFilter(drParam);
         }
@@ -3825,13 +3935,21 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
     }
 
     // 2. Status Filter
+    const nowDate = new Date(liveNowMs);
     if (statusFilter !== 'All') {
       const s = statusFilter.toLowerCase();
-      if (s === 'overdue' || s === 'missed') {
-        result = result.filter(f => isOverdueFollowup(f));
+      if (s === 'today') {
+        result = result.filter(f => {
+          if (isOverdueFollowup(f, nowDate)) return false;
+          const st = (f.status || '').toLowerCase();
+          if (!['pending', 'scheduled', 'followup scheduled', 'rescheduled'].includes(st)) return false;
+          return isScheduledForTargetDate(f.dueOn || f.date || f.scheduledOn || f.rawDate, nowDate);
+        });
+      } else if (s === 'overdue' || s === 'missed') {
+        result = result.filter(f => isOverdueFollowup(f, nowDate));
       } else if (s === 'pending') {
         result = result.filter(f => {
-          if (isOverdueFollowup(f)) return false;
+          if (isOverdueFollowup(f, nowDate)) return false;
           const st = (f.status || '').toLowerCase();
           return st === 'pending' || st === 'scheduled' || st === 'followup scheduled';
         });
@@ -3902,7 +4020,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
         return true;
       });
     } else if (dateRangeFilter !== 'All Time') {
-      result = result.filter(f => matchesDateRange(f.rawDate, dateRangeFilter));
+      result = result.filter(f => matchesDateRange(f.dueOn || f.scheduledOn || f.rawDate, dateRangeFilter));
     }
 
     // 6. Upcoming Followups Sort
@@ -3918,7 +4036,7 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
     }
 
     return result;
-  }, [allFollowupsList, searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, isUserOwner, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
+  }, [allFollowupsList, liveNowMs, searchTerm, statusFilter, followupTypeFilter, employeeFilter, projectFilter, campaignFilter, sourceFilter, branchFilter, isUserOwner, dateRangeFilter, fromDate, toDate, showUpcomingOnly]);
 
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(50);
@@ -3979,15 +4097,64 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
         <h2 className="text-sm font-black text-slate-900">Follow-ups &amp; Task Reminders</h2>
       </div>
 
+      {/* Today's Pending Follow-ups Summary Bar across employees */}
+      {(() => {
+        const nowDate = new Date(liveNowMs);
+        const todayPendingFollowups = allFollowupsList.filter(
+          f => !isOverdueFollowup(f, nowDate) &&
+               ['pending', 'scheduled', 'followup scheduled', 'rescheduled'].includes((f.status || '').toLowerCase()) &&
+               isScheduledForTargetDate(f.dueOn || f.date || f.scheduledOn || f.rawDate, nowDate)
+        );
+        const missedCount = allFollowupsList.filter(f => isOverdueFollowup(f, nowDate)).length;
+        const conductedCount = allFollowupsList.filter(f => ['Conducted', 'Completed'].includes(f.status)).length;
+        const byExec = new Map<string, number>();
+        todayPendingFollowups.forEach(f => {
+          const execName = (f.assignedTo || f.activityOwner || f.initiatedBy || 'Unassigned').trim();
+          byExec.set(execName, (byExec.get(execName) || 0) + 1);
+        });
+        return (
+          <div className="bg-gradient-to-r from-indigo-50 via-purple-50/60 to-white border border-indigo-200/80 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-black text-slate-900">
+                Today&apos;s Scheduled Follow-ups (Pending): <span className="text-indigo-700 text-sm">{todayPendingFollowups.length}</span>
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-bold text-emerald-700">Completed: {conductedCount}</span>
+              <span className="text-slate-400">·</span>
+              <span className="font-bold text-rose-700">Missed Follow-ups: {missedCount}</span>
+            </div>
+            {byExec.size > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Array.from(byExec.entries()).slice(0, 6).map(([execName, cnt]) => (
+                  <button
+                    key={execName}
+                    type="button"
+                    onClick={() => { setStatusFilter('Today'); setEmployeeFilter(execName); }}
+                    className="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-[11px] font-bold text-slate-700 hover:border-indigo-500 cursor-pointer"
+                  >
+                    {execName}: <span className="text-indigo-700 font-black">{cnt}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Status Filter Tabs Bar */}
       <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-thin min-w-0 flex-1">
           {[
+            {
+              id: 'Today',
+              label: "Today's Tasks",
+              count: allFollowupsList.filter(f => !isOverdueFollowup(f, new Date(liveNowMs)) && ['pending', 'scheduled', 'followup scheduled', 'rescheduled'].includes((f.status || '').toLowerCase()) && isScheduledForTargetDate(f.dueOn || f.date || f.scheduledOn || f.rawDate, new Date(liveNowMs))).length
+            },
             { id: 'All', label: 'All Follow-ups', count: allFollowupsList.length },
-            { id: 'Pending', label: 'Pending', count: allFollowupsList.filter(f => !isOverdueFollowup(f) && ['pending', 'scheduled', 'followup scheduled'].includes((f.status || '').toLowerCase())).length },
-            { id: 'Conducted', label: 'Conducted', count: allFollowupsList.filter(f => f.status === 'Conducted').length },
+            { id: 'Pending', label: 'Pending', count: allFollowupsList.filter(f => !isOverdueFollowup(f, new Date(liveNowMs)) && ['pending', 'scheduled', 'followup scheduled'].includes((f.status || '').toLowerCase())).length },
+            { id: 'Conducted', label: 'Conducted', count: allFollowupsList.filter(f => f.status === 'Conducted' || f.status === 'Completed').length },
             { id: 'Scheduled', label: 'Scheduled', count: allFollowupsList.filter(f => f.status === 'Scheduled' || f.status === 'Followup Scheduled').length },
-            { id: 'Missed', label: 'Missed', count: allFollowupsList.filter(isOverdueFollowup).length },
+            { id: 'Missed', label: 'Missed', count: allFollowupsList.filter(f => isOverdueFollowup(f, new Date(liveNowMs))).length },
             { id: 'Lost', label: 'Lost', count: allFollowupsList.filter(f => f.status === 'Lost').length },
             { id: 'Unqualified', label: 'Unqualified', count: allFollowupsList.filter(f => f.status === 'Unqualified').length },
             { id: 'Did Not Respond', label: 'Did Not Respond', count: allFollowupsList.filter(f => f.status === 'Did Not Respond').length },

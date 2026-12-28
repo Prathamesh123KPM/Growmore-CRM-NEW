@@ -105,7 +105,7 @@ test('getCombinedSiteVisits classifies overdue visits with non-Visit-Scheduled s
 
 test('Dashboard and SiteVisitsPage wire realLeadId lookup and Missed filter parity', () => {
   const dashboardSrc = fs.readFileSync(path.join(ROOT, 'src/pages/dashboard/DashboardPages.tsx'), 'utf8');
-  assert.ok(dashboardSrc.includes('isLeadMissedSiteVisit(l)'));
+  assert.ok(dashboardSrc.includes('isLeadMissedSiteVisit(l'));
   assert.ok(dashboardSrc.includes('v.realLeadId && l.id === v.realLeadId'));
 
   const convSrc = fs.readFileSync(path.join(ROOT, 'src/pages/conversations/ConversationsPages.tsx'), 'utf8');
