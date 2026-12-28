@@ -6,7 +6,7 @@ import { PhoneCall, Mail, Compass, Bell, MessageSquare, PhoneIncoming, PhoneOutg
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { Badge } from '../../components/shared/Badge';
 import { Staff, Lead } from '../../types';
-import { isBookedLead, isActualBranchHead, isLeadAssignedToUser } from '../../leadRouting';
+import { isBookedLead, isActualBranchHead, isLeadAssignedToUser, isNeetuOrNitu, getLeadBranch } from '../../leadRouting';
 import { isDateExceeded, parseDateSafe } from '../../utils/dateUtils';
 import { buildWhatsAppUrl, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, handleProtectedWhatsAppClick } from '../../utils/phonePrivacy';
@@ -1065,6 +1065,10 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
           const normalizedBranch = bParam.toLowerCase() === 'palghar' ? 'Palghar HO' : bParam;
           setBranchFilter(normalizedBranch);
         }
+        const empParam = params.get('employee');
+        if (empParam) {
+          setEmployeeFilter(empParam);
+        }
         const drParam = params.get('dateRange');
         if (drParam) {
           setDateRangeFilter(drParam);
@@ -1080,7 +1084,12 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     return () => window.removeEventListener('popstate', syncFromUrl);
   }, []);
 
-  const [employeeFilter, setEmployeeFilter] = React.useState('All');
+  const [employeeFilter, setEmployeeFilter] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('employee') || 'All';
+    } catch {}
+    return 'All';
+  });
   const [projectFilter, setProjectFilter] = React.useState('All');
   const [campaignFilter, setCampaignFilter] = React.useState('All');
   const [sourceFilter, setSourceFilter] = React.useState('All');
@@ -1688,23 +1697,39 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     const isOwner = isUserOwner && !isImpersonating;
     const isBranchHead = isActualBranchHead(currentUser);
 
+    const findMatchingLeadForVisit = (v: SiteVisitRecord) => {
+      if (!leads || leads.length === 0) return undefined;
+      const vRealId = String(v.realLeadId || '').trim();
+      const vCleanId = String(v.leadId || '').replace('#', '').trim().toLowerCase();
+      const vName = String(v.leadName || '').trim().toLowerCase();
+      return leads.find((lead: any) => {
+        if (!lead) return false;
+        if (vRealId && lead.id === vRealId) return true;
+        if (lead.id === v.leadId || lead.displayId === v.leadId) return true;
+        const lDisplayClean = String(lead.displayId || lead.id || '').replace('#', '').trim().toLowerCase();
+        if (vCleanId && lDisplayClean && vCleanId === lDisplayClean) return true;
+        return Boolean(vName && lead.name && String(lead.name).trim().toLowerCase() === vName);
+      });
+    };
+
     // Strict RBAC: Non-branch-head staff strictly only see their own assigned site visits
     if (!isOwner && !isBranchHead) {
       const uId = currentUser.id;
       const uName = (currentUser.name || '').toLowerCase();
+      const isUserNeetu = uId === 'emp_9' || isNeetuOrNitu(uName);
       return rawVisitsList.filter(v => {
+        const matchedLead = findMatchingLeadForVisit(v);
+        if (matchedLead && isLeadAssignedToUser(matchedLead, currentUser)) return true;
+
         const assignedId = (v as any).assignedStaffId || (v as any).staffId;
-        if (assignedId === uId) return true;
+        if (assignedId && (assignedId === uId || (isUserNeetu && assignedId === 'emp_9'))) return true;
+
         const owner = (v.activityOwner || '').toLowerCase();
         const cond = (v.conductedBy || '').toLowerCase();
         const init = (v.initiatedBy || '').toLowerCase();
         const emp = ((v as any).employee || (v as any).assignedTo || '').toLowerCase();
-        if (owner.includes(uName) || cond.includes(uName) || init.includes(uName) || emp.includes(uName)) return true;
-
-        if (leads && leads.length > 0) {
-          const l = leads.find((lead: any) => lead.id === v.leadId || lead.displayId === v.leadId);
-          if (l && isLeadAssignedToUser(l, currentUser)) return true;
-        }
+        if (uName && (owner.includes(uName) || cond.includes(uName) || init.includes(uName) || emp.includes(uName))) return true;
+        if (isUserNeetu && (isNeetuOrNitu(owner) || isNeetuOrNitu(cond) || isNeetuOrNitu(init) || isNeetuOrNitu(emp))) return true;
         return false;
       });
     }
@@ -1718,6 +1743,13 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     return rawVisitsList.filter(v => {
       const assignedId = (v as any).assignedStaffId || (v as any).staffId;
       if (assignedId && teamIds.has(assignedId)) return true;
+
+      const matchedLead = findMatchingLeadForVisit(v);
+      if (matchedLead) {
+        if (isLeadAssignedToUser(matchedLead, currentUser)) return true;
+        const lBranch = getLeadBranch(matchedLead).toLowerCase();
+        if (lBranch && bTag && (lBranch === bTag || lBranch.includes(bTag))) return true;
+      }
 
       const init = (v.initiatedBy || '').trim().toLowerCase();
       const owner = (v.activityOwner || '').trim().toLowerCase();

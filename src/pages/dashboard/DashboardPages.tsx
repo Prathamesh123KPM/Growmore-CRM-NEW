@@ -29,7 +29,7 @@ import { resolveFollowupNavigationTarget, resolveLeadByIdentifier } from '../../
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { ProfilePictureUploadModal } from '../../components/shared/ProfilePictureUploadModal';
-import { getCombinedSiteVisits } from '../../services/siteVisitsService';
+import { getCombinedSiteVisits, isLeadMissedSiteVisit } from '../../services/siteVisitsService';
 import { isLeadNoFutureActivity, isLeadUntouchedOrInactive24h, getStoredRoutingRules, isLeadNewEnquiry, isLeadArrivedLast24Hours, isBookedLead, isBookingCompleted, isBookingConfirmed, isBookingPendingApproval, isSiteVisitCompleted, isRevisitCompleted, getUserScopedLeads, getLeadBranch, getLeadAssignedName, isNeetuOrNitu, isActualBranchHead, STAFF_BRANCH_MAP, isLeadAssignedToUser, parseAgreementValue } from '../../leadRouting';
 import { DEFAULT_BRANCH_TARGETS, BranchTargetConfig } from '../../components/BranchesView';
 import { getStoredBranchTargets, saveStoredBranchTargets, subscribeToBranchTargets, getStoredEmployeeTargets, saveStoredEmployeeTargets, subscribeToEmployeeTargets, resolveEmployeeTarget, calculateBranchEmployeeTargetSum } from '../../services/targetService';
@@ -754,7 +754,12 @@ export function DashboardPage({
       const vStaff = (v.conductedBy || v.initiatedBy || v.activityOwner || '').toLowerCase();
       if (selName && vStaff.includes(selName)) return true;
       if (selId && (v.conductedById === selId || v.initiatedById === selId)) return true;
-      const matchedLead = leads.find(l => (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) || (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim()));
+      const matchedLead = leads.find(l =>
+        (v.realLeadId && l.id === v.realLeadId) ||
+        (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+        (l.displayId && v.leadId && String(l.displayId).replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+        (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim())
+      );
       return matchedLead ? isLeadAllowedInSchedule(matchedLead) : false;
     }
     // 1. Global Admin seeing all
@@ -775,7 +780,12 @@ export function DashboardPage({
       if (vBranch.includes(bLower)) return true;
       if (uName && vStaff.includes(uName)) return true;
       if (Array.from(branchStaffNames).some(n => vStaff.includes(n))) return true;
-      const matchedLead = leads.find(l => (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) || (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim()));
+      const matchedLead = leads.find(l =>
+        (v.realLeadId && l.id === v.realLeadId) ||
+        (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+        (l.displayId && v.leadId && String(l.displayId).replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+        (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim())
+      );
       if (matchedLead) {
         return isLeadAllowedInSchedule(matchedLead);
       }
@@ -785,8 +795,14 @@ export function DashboardPage({
     // 3. Regular team member:
     // Can only see visits conducted / initiated by themselves
     if (uName && vStaff.includes(uName)) return true;
-    if (uId && (v.conductedById === uId || v.initiatedById === uId)) return true;
-    return false;
+    if (uId && (v.conductedById === uId || v.initiatedById === uId || v.assignedStaffId === uId)) return true;
+    const matchedLead = leads.find(l =>
+      (v.realLeadId && l.id === v.realLeadId) ||
+      (l.id && v.leadId && l.id.replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+      (l.displayId && v.leadId && String(l.displayId).replace('#', '').trim() === v.leadId.replace('#', '').trim()) ||
+      (l.name && v.leadName && l.name.toLowerCase().trim() === v.leadName.toLowerCase().trim())
+    );
+    return matchedLead ? isLeadAllowedInSchedule(matchedLead) : false;
   }, [isAdmin, scopedBranch, isBranchHead, currentUser, branchStaffNames, leads, isLeadAllowedInSchedule]);
 
   const currentExecName = useMemo(() => {
@@ -1004,41 +1020,15 @@ export function DashboardPage({
   const missedSiteVisitLeads = useMemo(() => {
     const combinedVisits = getCombinedSiteVisits(undefined, effectiveLeads);
 
-    const fromSource = sourceLeads.filter(l => {
-      if (!l || !isLeadAllowedInSchedule(l) || isLeadBookedOrTerminalForFollowUp(l)) return false;
-      const isTerminalOrDone = l.siteVisitDone === true || l.status === 'Booked' || l.status === 'Deal Closed' || l.status === 'Visit done' || l.status === 'Post Visit' || (l.status as string) === 'SV DONE' || (l.status as string) === 'Completed';
-      if (isTerminalOrDone) return false;
-
-      // 1. Explicit status
-      if (l.status === 'Missed Visit' || l.status === 'Missed Site Visit') return true;
-
-      // 2. Scheduled site visit date has passed without completion
-      const scheduledVisitDate =
-        l.siteVisitScheduledAt ||
-        l.followUpHistory?.find((f: any) => f.type === 'Site Visit' && f.status !== 'Cancelled')?.nextFollowUpDate ||
-        l.visitHistory?.find((v: any) => v.status === 'Scheduled' || !v.status)?.date ||
-        (l.status === 'Visit Scheduled' || l.status === 'Site Visit' ? l.nextFollowUpDate : null);
-
-      if (scheduledVisitDate && isDateExceeded(scheduledVisitDate)) {
-        return true;
-      }
-
-      // 3. Visit history check
-      if (l.visitHistory && l.visitHistory.some(v => v.status === 'Missed' || (v.status === 'Scheduled' && isDateExceeded(v.date)))) {
-        return true;
-      }
-
-      // 4. Follow up history site visit overdue check
-      if (l.followUpHistory && l.followUpHistory.some((f: any) => f.type === 'Site Visit' && (f.status === 'Missed' || (isDateExceeded(f.nextFollowUpDate || f.date) && f.status !== 'Conducted' && f.status !== 'Completed')))) {
-        return true;
-      }
-
-      return false;
-    });
+    const fromSource = sourceLeads.filter(l => Boolean(l && isLeadAllowedInSchedule(l) && isLeadMissedSiteVisit(l)));
 
     const fromCombined = combinedVisits.filter(v => {
       if (!v || v.status === 'Booked' || ['lost', 'unqualified', 'cancelled'].includes(String(v.status || '').toLowerCase().trim()) || (v.status as any) === 'Conducted' || (v.status as any) === 'Completed' || (v.status as any) === 'Done' || !isVisitAllowedInSchedule(v)) return false;
-      const matchedLead = sourceLeads.find(l => l.id === v.leadId || (v.leadName && l.name && l.name.toLowerCase() === v.leadName.toLowerCase()));
+      const matchedLead = sourceLeads.find(l =>
+        (v.realLeadId && l.id === v.realLeadId) ||
+        l.id === v.leadId ||
+        (v.leadName && l.name && l.name.toLowerCase() === v.leadName.toLowerCase())
+      );
       if (matchedLead && (isLeadBookedOrTerminalForFollowUp(matchedLead) || matchedLead.siteVisitDone === true || isLeadSiteVisitConducted(matchedLead) || isSiteVisitCompleted(matchedLead))) {
         return false;
       }
@@ -2377,10 +2367,18 @@ export function DashboardPage({
               value={missedSiteVisitsCount}
               subtext="visit not done →"
               onClick={() => {
+                const extraParams: string[] = ['filter=missed'];
+                if (isAdmin && activeBranchFilter && activeBranchFilter !== 'Head Office') {
+                  extraParams.push(`branch=${encodeURIComponent(activeBranchFilter)}`);
+                }
+                if (selectedDashboardEmployee) {
+                  extraParams.push(`employee=${encodeURIComponent(selectedDashboardEmployee.name)}`);
+                }
+                const target = `conversations/site-visits&${extraParams.join('&')}`;
                 if (onViewChange) {
-                  onViewChange('conversations/site-visits&filter=missed');
+                  onViewChange(target);
                 } else {
-                  window.history.pushState({}, '', '?view=conversations/site-visits&filter=missed');
+                  window.history.pushState({}, '', `?view=conversations/site-visits&${extraParams.join('&')}`);
                   window.dispatchEvent(new Event('popstate'));
                 }
               }}

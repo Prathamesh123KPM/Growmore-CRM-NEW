@@ -2,8 +2,10 @@ import { getCloudLeads } from './cloudLeadState';
 import { Lead } from '../types';
 import { PRIMARY_LEADS_KEY } from '../utils/crmStorage';
 import { formatLeadId } from '../utils/formatUtils';
-import { isDateExceeded } from '../utils/dateUtils';
+import { isDateExceeded, parseDateSafe } from '../utils/dateUtils';
 import { isBookedLead } from '../leadRouting';
+import { isLeadBookedOrTerminalForFollowUp } from '../utils/followUpNotificationUtils';
+import { isLeadDeleted } from '../utils/deletedRecords';
 
 export interface SiteVisitRecord {
   leadId: string;
@@ -33,6 +35,13 @@ export interface SiteVisitRecord {
 const MASTER_SITE_VISITS_DATA: SiteVisitRecord[] = [];
 
 export function getSiteVisitBranch(v: SiteVisitRecord): string {
+  const explicitBranch = ((v as any).branch || (v as any).location || '').toLowerCase().trim();
+  if (explicitBranch) {
+    if (explicitBranch.includes('boisar')) return 'Boisar';
+    if (explicitBranch.includes('saphale')) return 'Saphale';
+    if (explicitBranch.includes('virar')) return 'Virar';
+    if (explicitBranch.includes('palghar')) return 'Palghar HO';
+  }
   const proj = (v.project || '').toLowerCase();
   const staffName = (v.initiatedBy || v.activityOwner || v.conductedBy || '').toLowerCase();
   const notes = (v.notes || '').toLowerCase();
@@ -52,6 +61,82 @@ export function getSiteVisitBranch(v: SiteVisitRecord): string {
 
 function getStoredCrmLeadsFallback(): Lead[] { return getCloudLeads(); }
 
+function getScheduledSiteVisitDate(lead: any): string | null {
+  if (!lead) return null;
+  const st = String(lead.status || lead.stage || '').toLowerCase().trim();
+  return (
+    lead.siteVisitScheduledAt ||
+    lead.followUpHistory?.find((f: any) => f && f.type === 'Site Visit' && f.status !== 'Cancelled' && f.status !== 'Conducted' && f.status !== 'Completed')?.nextFollowUpDate ||
+    lead.visitHistory?.find((v: any) => v && (v.status === 'Scheduled' || !v.status))?.date ||
+    (st === 'visit scheduled' || st === 'site visit' ? lead.nextFollowUpDate : null) ||
+    null
+  );
+}
+
+/**
+ * Shared canonical Missed Site Visit predicate matching Dashboard's MISSED SITE VISIT bucket.
+ */
+export function isLeadMissedSiteVisit(lead: any): boolean {
+  if (!lead || isLeadDeleted(lead) || (lead as any)._mergedIntoLeadId) return false;
+  if (isBookedLead(lead) || isLeadBookedOrTerminalForFollowUp(lead)) return false;
+
+  const st = String(lead.status || lead.stage || '').toLowerCase().trim();
+  const isTerminalOrDone =
+    lead.siteVisitDone === true ||
+    st === 'booked' ||
+    st === 'deal closed' ||
+    st === 'visit done' ||
+    st === 'post visit' ||
+    st === 'sv done' ||
+    st === 'completed';
+  if (isTerminalOrDone) return false;
+
+  const latestVisitStatus =
+    Array.isArray(lead.visitHistory) && lead.visitHistory.length > 0
+      ? String(lead.visitHistory[0]?.status || '').toLowerCase().trim()
+      : '';
+  if (latestVisitStatus === 'conducted' || latestVisitStatus === 'completed') {
+    return false;
+  }
+
+  if (st === 'missed visit' || st === 'missed site visit') return true;
+  if (st === 'missed' && (lead.siteVisitScheduledAt || (Array.isArray(lead.visitHistory) && lead.visitHistory.length > 0))) {
+    return true;
+  }
+
+  const scheduledVisitDate = getScheduledSiteVisitDate(lead);
+  if (scheduledVisitDate && isDateExceeded(scheduledVisitDate)) {
+    return true;
+  }
+
+  if (
+    Array.isArray(lead.visitHistory) &&
+    lead.visitHistory.some(
+      (v: any) => v && (v.status === 'Missed' || ((v.status === 'Scheduled' || !v.status) && v.date && isDateExceeded(v.date)))
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    Array.isArray(lead.followUpHistory) &&
+    lead.followUpHistory.some(
+      (f: any) =>
+        f &&
+        f.type === 'Site Visit' &&
+        (f.status === 'Missed' ||
+          (isDateExceeded(f.nextFollowUpDate || f.date) &&
+            f.status !== 'Conducted' &&
+            f.status !== 'Completed' &&
+            f.status !== 'Cancelled'))
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function getCombinedSiteVisits(memoryOverrides?: Record<string, Partial<SiteVisitRecord>>, customLeads?: any[]): SiteVisitRecord[] {
   let combined = [...MASTER_SITE_VISITS_DATA];
 
@@ -66,95 +151,100 @@ export function getCombinedSiteVisits(memoryOverrides?: Record<string, Partial<S
     if (Array.isArray(leadsArray)) {
       for (let i = 0; i < leadsArray.length; i++) {
         const rawLead = leadsArray[i];
-        const merged = { ...rawLead };
+        if (!rawLead || isLeadDeleted(rawLead) || rawLead._mergedIntoLeadId) continue;
+        try {
+          const merged = { ...rawLead };
 
-        const staffName = merged.siteVisitConductedByName || merged.assignedTo || merged.user || merged.executive || 'Sandeep Sharma';
-        const staffId = merged.assignedStaffId || merged.siteVisitConductedBy;
+          const staffName = merged.siteVisitConductedByName || merged.assignedTo || merged.user || merged.executive || 'Sandeep Sharma';
+          const staffId = merged.assignedStaffId || merged.siteVisitConductedBy;
 
-        const st = (merged.status || merged.stage || '').toLowerCase();
-        const hasSiteVisitHistory = (merged.visitHistory && merged.visitHistory.length > 0) ||
-          (merged.followUpHistory && merged.followUpHistory.some((f: any) => f.type === 'Site Visit' || (f.notes || '').toLowerCase().includes('site visit')));
+          const st = String(merged.status || merged.stage || '').toLowerCase().trim();
+          const hasSiteVisitHistory = (merged.visitHistory && merged.visitHistory.length > 0) ||
+            (merged.followUpHistory && merged.followUpHistory.some((f: any) => f.type === 'Site Visit' || (f.notes || '').toLowerCase().includes('site visit')));
 
-        const scheduledVisitDate = 
-          merged.siteVisitScheduledAt ||
-          merged.followUpHistory?.find((f: any) => f.type === 'Site Visit' && f.status !== 'Cancelled')?.nextFollowUpDate || 
-          merged.visitHistory?.find((v: any) => v.status === 'Scheduled' || !v.status)?.date || 
-          (st === 'visit scheduled' || st === 'site visit' ? merged.nextFollowUpDate : null);
+          const scheduledVisitDate = getScheduledSiteVisitDate(merged);
+          const isMissedVisit = isLeadMissedSiteVisit(merged);
 
-        const isPastScheduled = isDateExceeded(scheduledVisitDate);
+          const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || !!merged.siteVisitScheduledAt;
 
-        const isVisitStage = st === 'visit scheduled' || st === 'site visit' || st === 'missed visit' || st === 'missed site visit';
-        const isMissedVisit = (st === 'missed visit' || st === 'missed site visit' || st === 'missed') || 
-          (isVisitStage && !merged.siteVisitDone && isPastScheduled);
+          if (isVisitDone && !isBookedLead(merged)) {
+            const leadName = merged.name || merged.leadName || '';
+            if (leadName) {
+              const displayLeadId = formatLeadId(merged);
 
-        const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || !!merged.siteVisitScheduledAt;
+              const latestVisitStatus = Array.isArray(merged.visitHistory) && merged.visitHistory.length > 0
+                ? String(merged.visitHistory[0]?.status || '').toLowerCase().trim()
+                : '';
+              const isExplicitlyConducted =
+                merged.siteVisitDone === true ||
+                st === 'visit done' ||
+                st === 'sv done' ||
+                latestVisitStatus === 'conducted' ||
+                latestVisitStatus === 'completed' ||
+                (!isMissedVisit && Array.isArray(merged.visitHistory) && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed'));
+              const isExplicitlyCancelled =
+                !isExplicitlyConducted &&
+                !isMissedVisit &&
+                (latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || st === 'visit cancelled' || st === 'site visit cancelled');
 
-        if (isVisitDone && !isBookedLead(merged)) {
-          const leadName = merged.name || merged.leadName || '';
-          if (leadName) {
-            const displayLeadId = formatLeadId(merged);
+              let visitStatus: SiteVisitRecord['status'] = 'Pending';
+              if (isExplicitlyConducted) {
+                visitStatus = 'Conducted';
+              } else if (isExplicitlyCancelled) {
+                visitStatus = 'Cancelled';
+              } else if (isMissedVisit) {
+                visitStatus = 'Missed';
+              } else if (st === 'did not visit' || st === 'cancelled' || latestVisitStatus === 'did not visit') {
+                visitStatus = 'Did Not Visit';
+              } else if (st === 'booked') {
+                visitStatus = 'Booked';
+              } else if (st === 'lost') {
+                visitStatus = 'Lost';
+              } else if (st === 'unqualified') {
+                visitStatus = 'Unqualified';
+              } else {
+                visitStatus = 'Pending';
+              }
 
-            const latestVisitStatus = Array.isArray(merged.visitHistory) && merged.visitHistory.length > 0
-              ? String(merged.visitHistory[0]?.status || '').toLowerCase().trim()
-              : '';
-            const isExplicitlyConducted =
-              merged.siteVisitDone === true ||
-              st === 'visit done' ||
-              st === 'sv done' ||
-              latestVisitStatus === 'conducted' ||
-              latestVisitStatus === 'completed' ||
-              (Array.isArray(merged.visitHistory) && merged.visitHistory.some((v: any) => v.status === 'Conducted' || v.status === 'Completed'));
-            const isExplicitlyCancelled =
-              !isExplicitlyConducted &&
-              (latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || st === 'visit cancelled' || st === 'site visit cancelled');
+              const parsedScheduled = parseDateSafe(scheduledVisitDate);
+              const parsedFallback = parseDateSafe(merged.rawDate) || parseDateSafe(merged.createdAt) || new Date();
+              const safeRawDate = (parsedScheduled || parsedFallback).toISOString();
 
-            let visitStatus: SiteVisitRecord['status'] = 'Pending';
-            if (isExplicitlyConducted) {
-              visitStatus = 'Conducted';
-            } else if (isExplicitlyCancelled) {
-              visitStatus = 'Cancelled';
-            } else if (isMissedVisit) {
-              visitStatus = 'Missed';
-            } else if (st === 'did not visit' || st === 'cancelled' || latestVisitStatus === 'did not visit') {
-              visitStatus = 'Did Not Visit';
-            } else if (st === 'booked') {
-              visitStatus = 'Booked';
-            } else {
-              visitStatus = 'Pending';
-            }
+              const visitItem: SiteVisitRecord = {
+                leadId: displayLeadId,
+                leadName,
+                phone: merged.phone || merged.contactNo || '',
+                project: merged.projectInterested || merged.project || merged.propertyName || 'Rajlaxmi Park 2025',
+                initiatedBy: staffName,
+                status: visitStatus,
+                activityOwner: staffName,
+                conductedBy: staffName,
+                scheduledOn: scheduledVisitDate || merged.siteVisitCompletedAt || merged.receivedOn || merged.createdAt || 'Aug 10, 2026',
+                createdAt: merged.createdAt || '2026-08-10',
+                conductedOn: merged.siteVisitCompletedAt || merged.receivedOn || 'Aug 10, 2026',
+                rawDate: safeRawDate,
+                notes: merged.notes || merged.requirement || (isMissedVisit ? 'Site visit was scheduled but not conducted on date.' : 'Site visit record (Pending).'),
+                campaign: merged.campaign || merged.campaignName || 'Direct Meta Ads',
+                source: merged.source || 'Meta Ads',
+                realLeadId: rawLead.id || merged.id,
+                branch: merged.branch || merged.city || undefined,
+                location: merged.location || merged.city || undefined,
+                ...({ assignedTo: staffName, assignedStaff: staffName, assignedStaffId: staffId, employee: staffName, telecallerStaffId: merged.telecallerStaffId, telecallerName: merged.telecallerName, realLeadId: rawLead.id || merged.id } as any)
+              };
 
-            const visitItem: SiteVisitRecord = {
-              leadId: displayLeadId,
-              leadName,
-              phone: merged.phone || merged.contactNo || '',
-              project: merged.projectInterested || merged.project || merged.propertyName || 'Rajlaxmi Park 2025',
-              initiatedBy: staffName,
-              status: visitStatus,
-              activityOwner: staffName,
-              conductedBy: staffName,
-              scheduledOn: scheduledVisitDate || merged.siteVisitCompletedAt || merged.receivedOn || merged.createdAt || 'Aug 10, 2026',
-              createdAt: merged.createdAt || '2026-08-10',
-              conductedOn: merged.siteVisitCompletedAt || merged.receivedOn || 'Aug 10, 2026',
-              rawDate: (scheduledVisitDate ? new Date(scheduledVisitDate).toISOString() : null) || merged.rawDate || new Date().toISOString(),
-              notes: merged.notes || merged.requirement || (isMissedVisit ? 'Site visit was scheduled but not conducted on date.' : 'Site visit record (Pending).'),
-              campaign: merged.campaign || merged.campaignName || 'Direct Meta Ads',
-              source: merged.source || 'Meta Ads',
-              realLeadId: rawLead.id || merged.id,
-              ...({ assignedTo: staffName, assignedStaff: staffName, assignedStaffId: staffId, employee: staffName, realLeadId: rawLead.id || merged.id } as any)
-            };
+              const keyId = displayLeadId.replace('#', '').trim().toLowerCase();
+              const keyName = leadName.trim().toLowerCase();
+              const existingIdx = indexMap.has(keyId) ? indexMap.get(keyId)! : (indexMap.has(keyName) ? indexMap.get(keyName)! : -1);
 
-            const keyId = displayLeadId.replace('#', '').trim().toLowerCase();
-            const keyName = leadName.trim().toLowerCase();
-            const existingIdx = indexMap.has(keyId) ? indexMap.get(keyId)! : (indexMap.has(keyName) ? indexMap.get(keyName)! : -1);
-
-            if (existingIdx >= 0) {
-              combined[existingIdx] = { ...combined[existingIdx], ...visitItem };
-            } else {
-              combined.unshift(visitItem);
-              indexMap.set(keyId, 0);
+              if (existingIdx >= 0) {
+                combined[existingIdx] = { ...combined[existingIdx], ...visitItem };
+              } else {
+                combined.unshift(visitItem);
+                indexMap.set(keyId, 0);
+              }
             }
           }
-        }
+        } catch {}
       }
     }
   } catch (e) { }

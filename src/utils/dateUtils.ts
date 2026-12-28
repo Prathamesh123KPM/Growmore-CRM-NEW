@@ -103,8 +103,8 @@ export function parseDateSafe(dateVal?: string | number | null): Date | null {
     if (!isNaN(d.getTime())) return d;
   }
 
-  // Remove ordinal suffixes e.g. "9th Sept" -> "9 Sept"
-  const cleaned = str.replace(/(\d+)(st|nd|rd|th)/gi, '$1');
+  // Remove ordinal suffixes e.g. "9th Sept" -> "9 Sept" and connector " at " (e.g. "21 Dec 2026 at 11:00 AM")
+  const cleaned = str.replace(/(\d+)(st|nd|rd|th)/gi, '$1').replace(/\s+at\s+/gi, ' ');
   const parsed = new Date(cleaned);
   if (!isNaN(parsed.getTime())) {
     return parsed;
