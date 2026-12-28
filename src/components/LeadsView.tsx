@@ -93,7 +93,7 @@ import { validateAndNormalizeIndianPhone } from '../utils/phoneValidation';
 import { getLeadProgressScore, LeadProgressCircle } from '../utils/progressUtils';
 import { buildWhatsAppUrl, markLeadWhatsAppConnected, isLeadWhatsAppContacted, openWhatsAppSelection } from '../utils/whatsappUtils';
 import SiteVisitDoneModal from './SiteVisitDoneModal';
-import { getStoredUnqualifiedReasons } from '../services/unqualifiedReasonsService';
+import { getStoredUnqualifiedReasons, subscribeToUnqualifiedReasons } from '../services/unqualifiedReasonsService';
 import { getStoredRoutingRules, applyAutomaticLeadRouting, isRuleMatchingLead, isBookedLead, formatLeadSourceDisplay, isCasaCityLead, isAdminStaff, isLeadAssignedToAdmin, isActualBranchHead, matchesLeadAssignee, isLeadAssignedToUser, getUserScopedLeads, getLeadAssignedStaff, getLeadAssignedName, isLeadActuallyUnassigned, isNeetuOrNitu, STAFF_BRANCH_MAP, getLeastLoadedAssignee } from '../leadRouting';
 import { syncCampaignAssignmentsToFirebase } from '../firebaseSync';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip, isValidLeadName, stripHtml, formatBudgetDisplay, is99AcresLead, isMetaLead, isCustomAddedLead, getLeadChannel } from '../utils/formatUtils';
@@ -161,8 +161,6 @@ import {
   buildConsistentLeadAssignmentUpdate,
 } from '../utils/leadAssignmentUtils';
 import { isStaffDeleted } from '../utils/deletedRecords';
-
-const UNQUALIFIED_REASONS = getStoredUnqualifiedReasons();
 
 function SearchableStaffPicker({
   value,
@@ -736,6 +734,9 @@ export default function LeadsView({
 
     return results;
   }, [followUpDate, followUpTime, leads, currentUser, followUpLead]);
+
+  const [unqualifiedReasons, setUnqualifiedReasons] = useState<string[]>(() => getStoredUnqualifiedReasons());
+  useEffect(() => subscribeToUnqualifiedReasons(setUnqualifiedReasons), []);
 
   // Unqualified Reason Modal state
   const [isUnqualifiedModalOpen, setIsUnqualifiedModalOpen] = useState(false);
@@ -8966,7 +8967,7 @@ export default function LeadsView({
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-rose-500 mb-2 cursor-pointer"
                   >
                     <option value="">Select specific reason...</option>
-                    {UNQUALIFIED_REASONS.map(r => (
+                    {unqualifiedReasons.map(r => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
@@ -8985,7 +8986,7 @@ export default function LeadsView({
 
                   {/* Reasons List Container */}
                   <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl p-1.5 space-y-1 bg-slate-50/50">
-                    {UNQUALIFIED_REASONS
+                    {unqualifiedReasons
                       .filter(r => r.toLowerCase().includes(unqualifiedReasonSearch.toLowerCase()))
                       .map(reason => {
                         const isSelected = selectedUnqualifiedReason === reason;
@@ -13973,7 +13974,7 @@ export default function LeadsView({
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 focus:outline-none focus:border-rose-500 mb-2 cursor-pointer"
                 >
                   <option value="">Select specific reason...</option>
-                  {UNQUALIFIED_REASONS.map(r => (
+                  {unqualifiedReasons.map(r => (
                     <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
@@ -13992,7 +13993,7 @@ export default function LeadsView({
 
                 {/* Reasons List Container */}
                 <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl p-1.5 space-y-1 bg-slate-50/50">
-                  {UNQUALIFIED_REASONS
+                  {unqualifiedReasons
                     .filter(r => r.toLowerCase().includes(unqualifiedReasonSearch.toLowerCase()))
                     .map(reason => {
                       const isSelected = selectedUnqualifiedReason === reason;

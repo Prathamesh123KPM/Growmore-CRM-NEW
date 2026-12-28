@@ -56,7 +56,9 @@ import {
 } from '../utils/bookingAgreementUtils';
 import {
   getAllLeadSourceOptions,
+  getStoredLeadSources,
   matchesLeadSourceFilter,
+  subscribeToLeadSources,
 } from '../services/leadSourcesService';
 
 interface BookingDetailsViewProps {
@@ -130,6 +132,9 @@ export default function BookingDetailsView({
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   // Searchable Dropdowns State
+  const [configuredLeadSources, setConfiguredLeadSources] = useState<string[]>(() => getStoredLeadSources());
+  useEffect(() => subscribeToLeadSources(setConfiguredLeadSources), []);
+
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
   const projectDropdownRef = useRef<HTMLDivElement>(null);
@@ -908,7 +913,7 @@ export default function BookingDetailsView({
             }`}
           >
             <option value="All">🌐 All Sources</option>
-            {getAllLeadSourceOptions([...leads, ...bookedLeads], ['Direct Booking', 'Instagram']).sort((a, b) => a.localeCompare(b)).map(src => (
+            {getAllLeadSourceOptions([...leads, ...bookedLeads], [...configuredLeadSources, 'Direct Booking']).sort((a, b) => a.localeCompare(b)).map(src => (
               <option key={src} value={src}>{src}</option>
             ))}
           </select>

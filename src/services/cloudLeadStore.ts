@@ -8,6 +8,7 @@ import { cleanRawProjectName } from './formProjectMappingService';
 import { egressMonitor } from './egressMonitor';
 import { isLeadDeleted, mergeCloudDeletedLeadTombstones, recordDeletedLeadTombstone } from '../utils/deletedRecords';
 import { getEffectiveLeadSource, normalizeLeadSourceValue } from './leadSourcesService';
+import { subscribeSharedServerEvent } from './settingsConfigSync';
 import {
   clearPendingBookingSyncLead,
   fetchAcceptedBookingsLedgerFromCloudAndServer,
@@ -214,6 +215,7 @@ let realtimeChannel: any = null;
 let deletedLeadsChannel: any = null;
 let unsubFirestoreLeads: (() => void) | null = null;
 let unsubDeletedLeadsFirestore: (() => void) | null = null;
+let unsubBatchLeadsSse: (() => void) | null = null;
 let cleanupNetwork: (() => void) | undefined;
 let isStoreStarted = false;
 let hasAuthoritativeSupabaseSync = false;
@@ -746,6 +748,20 @@ function start() {
   }
 
   if (typeof window !== 'undefined') {
+    unsubBatchLeadsSse = subscribeSharedServerEvent('LEADS_BATCH_UPDATED', (payload) => {
+      const batch = Array.isArray(payload?.leads) ? payload.leads : [];
+      if (batch.length === 0) return;
+      const previous = getCloudLeadState();
+      const changes = batch
+        .map((raw: any) => rowToLead({ ...raw, data: raw?.data || raw }))
+        .filter((l: Lead) => Boolean(l?.id) && !isLeadDeleted(l))
+        .map((l: Lead) => ({ type: 'modified' as const, id: l.id, lead: l }));
+      if (changes.length === 0) return;
+      const nextLeads = applyCloudLeadChanges(previous.leads, changes);
+      emit({ leads: nextLeads, status: 'synced', lastServerSync: Date.now(), isAuthoritative: true });
+      persistLeadsToLocalCache(nextLeads);
+    });
+
     const offline = () => emit({ ...getCloudLeadState(), status: 'offline' });
     const online = () => {
       const cur = getCloudLeadState();
@@ -784,6 +800,8 @@ export function subscribeToCloudLeads(listener: (state: CloudLeadState) => void)
       unsubFirestoreLeads = null;
       unsubDeletedLeadsFirestore?.();
       unsubDeletedLeadsFirestore = null;
+      unsubBatchLeadsSse?.();
+      unsubBatchLeadsSse = null;
       cleanupNetwork?.();
       cleanupNetwork = undefined;
       // Preserve current leads in memory even if listeners temporarily detach (e.g. React StrictMode)

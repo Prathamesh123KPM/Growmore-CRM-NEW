@@ -3817,6 +3817,9 @@ export function LeadAssignmentPage({
     };
   }, []);
 
+  const [configuredRoutingSources, setConfiguredRoutingSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredRoutingSources), []);
+
   // Ultra-fast active campaigns Set for O(1) instantaneous lookup
   const activeCampaignsSet = React.useMemo(() => {
     const set = new Set<string>();
@@ -4005,41 +4008,11 @@ export function LeadAssignmentPage({
   }, [liveMetaCampaignsState]);
 
   const searchableSourceOptions: SearchableDropdownOption[] = React.useMemo(() => {
-    let customLeadSources: string[] = [];
-    try {
-      const saved = localStorage.getItem('growmore_custom_lead_sources_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          customLeadSources = parsed.map(s => typeof s === 'string' ? s : String(s)).filter(Boolean);
-        }
-      }
-    } catch (e) { }
-
-    const set = new Set<string>([
-      '99acres',
-      'Meta Ads',
-      'Facebook',
-      'Housing.com',
-      'MagicBricks',
-      'Google Ads',
-      'Organic Website',
-      'Walk-in',
-      'Channel Partner',
-      'IVR / Missed Call',
-      'Exhibition / Event',
-      'Email Campaign',
-      'WhatsApp Broadcast',
+    const allSources = [
       'All Sources (Wildcard)',
-      ...customLeadSources
-    ]);
-
-    if (Array.isArray(leads)) {
-      for (let i = 0; i < leads.length; i++) {
-        const s = leads[i]?.source;
-        if (s) set.add(String(s));
-      }
-    }
+      ...getAllLeadSourceOptions(leads, configuredRoutingSources),
+    ];
+    const set = new Set<string>(allSources);
 
     const options: SearchableDropdownOption[] = [];
     Array.from(set).forEach(src => {
@@ -4065,7 +4038,7 @@ export function LeadAssignmentPage({
     });
 
     return options;
-  }, [leads]);
+  }, [leads, configuredRoutingSources]);
 
   // Dynamic filter options derived strictly from real Meta active campaigns (1 in 729926778510952, 5 in 834315796117044)
   const uniqueFilterProjects = React.useMemo(() => {
@@ -6273,6 +6246,8 @@ export function SmartListLeadsPage({
   const [selectedEmployeeFilter, setSelectedEmployeeFilter] = React.useState('All');
   const [selectedEmployeeIds, setSelectedEmployeeIds] = React.useState<string[]>([]);
   const [selectedSourceFilter, setSelectedSourceFilter] = React.useState('All Sources');
+  const [configuredSmartListSources, setConfiguredSmartListSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSmartListSources), []);
   const [selectedDateFilter, setSelectedDateFilter] = React.useState('All Time');
   const [selectedLeads, setSelectedLeads] = React.useState<string[]>([]);
   const [currentPage, setCurrentPage] = React.useState(1);
@@ -6973,7 +6948,7 @@ export function SmartListLeadsPage({
               onChange={(val) => setSelectedSourceFilter(val || 'All Sources')}
               options={[
                 { id: 'All Sources', label: '🌐 All Sources' },
-                ...getAllLeadSourceOptions(allLeads.map(l => (l as any).rawLead || l))
+                ...getAllLeadSourceOptions(allLeads.map(l => (l as any).rawLead || l), configuredSmartListSources)
                   .sort((a, b) => a.localeCompare(b))
                   .map(src => ({ id: src, label: src }))
               ]}

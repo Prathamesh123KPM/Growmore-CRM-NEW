@@ -1,4 +1,9 @@
-import { getStoredUnqualifiedReasons } from '../services/unqualifiedReasonsService';
+import {
+  getStoredUnqualifiedReasons,
+  persistUnqualifiedReasonsToCloudAndServer,
+  renameUnqualifiedReasonInLeadsCollection,
+  subscribeToUnqualifiedReasons,
+} from '../services/unqualifiedReasonsService';
 import {
   CrmTagItem,
   DEFAULT_CRM_TAGS,
@@ -41,9 +46,12 @@ import {
   getStoredIntegrationStates,
   saveStoredIntegrationStates,
   getStoredLostReasons,
-  saveStoredLostReasons,
+  persistLostReasonsToCloudAndServer,
+  renameLostReasonInLeadsCollection,
+  subscribeToLostReasons,
   getStoredCustomFields,
-  saveStoredCustomFields,
+  persistCustomFieldsToCloudAndServer,
+  subscribeToCustomFields,
   getStoredMessageTemplates,
   saveStoredMessageTemplates,
   getStoredNotificationPreferences,
@@ -142,7 +150,8 @@ import {
   getNextAvailableStageColor,
   assignUniqueStageColors,
   PipelineStageConfig,
-  migrateAllLeads
+  migrateAllLeads,
+  renamePipelineStageInLeadsCollection,
 } from '../services/pipelineStagesService';
 
 import {
@@ -151,6 +160,7 @@ import {
   addLeadSourceOption,
   renameLeadSourceOption,
   deleteLeadSourceOption,
+  renameLeadSourceInLeadsCollection,
   subscribeToLeadSources,
 } from '../services/leadSourcesService';
 
@@ -1835,13 +1845,27 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     [normalizedSelectedColor]
   );
 
-  const saveStagesList = (newList: PipelineStageConfig[]) => {
-    saveStoredPipelineStages(newList);
+  const saveStagesList = (
+    newList: PipelineStageConfig[],
+    renameMeta?: { oldName: string; newName: string }
+  ) => {
+    saveStoredPipelineStages(newList, renameMeta ? { renameMeta } : undefined);
     const updated = getStoredPipelineStages();
     setStages(updated);
-    if (onUpdateLeads && leads.length > 0) {
-      const migrated = migrateAllLeads(leads, updated);
-      onUpdateLeads(migrated);
+    if (leads.length > 0) {
+      let nextLeads = leads;
+      let renameChangedCount = 0;
+      if (renameMeta?.oldName && renameMeta?.newName && renameMeta.oldName !== renameMeta.newName) {
+        const res = renamePipelineStageInLeadsCollection(nextLeads, renameMeta.oldName, renameMeta.newName);
+        nextLeads = res.updatedLeads;
+        renameChangedCount = res.changedLeads.length;
+      }
+      const migrated = migrateAllLeads(nextLeads, updated);
+      const changed = migrated.filter((m, idx) => m !== leads[idx]);
+      onUpdateLeads?.(migrated);
+      if (changed.length > 0 || renameChangedCount > 0) {
+        syncAllLeadsToFirebase(changed.length > 0 ? changed : migrated).catch(() => {});
+      }
     }
   };
 
@@ -1895,6 +1919,8 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
     const finalColor = normalizeHexColor(colorInput);
 
     if (editingStageIndex !== null) {
+      const previousStage = stages[editingStageIndex];
+      const oldName = previousStage?.name || '';
       const updated = [...stages];
       updated[editingStageIndex] = {
         ...updated[editingStageIndex],
@@ -1902,7 +1928,8 @@ export function PipelineStagesTab({ leads = [], onUpdateLeads }: { leads?: Lead[
         color: finalColor,
         rotting: Number(rottingInput) || 0
       };
-      saveStagesList(updated);
+      const renamed = Boolean(oldName && oldName !== cleanName);
+      saveStagesList(updated, renamed ? { oldName, newName: cleanName } : undefined);
       showToast(`Pipeline stage "${cleanName}" updated successfully!`);
     } else {
       const newStage = {
@@ -2315,7 +2342,13 @@ function IntegrationsTab() {
   );
 }
 
-function LeadSourcesTab() {
+function LeadSourcesTab({
+  leads = [],
+  onUpdateLeads,
+}: {
+  leads?: Lead[];
+  onUpdateLeads?: (updated: Lead[]) => void;
+}) {
   const [sources, setSources] = useState<string[]>(() => getStoredLeadSources());
   const [sourceError, setSourceError] = useState<string | null>(null);
 
@@ -2371,6 +2404,20 @@ function LeadSourcesTab() {
         return;
       }
       setSources(result.sources);
+      if (result.oldName && result.newName && result.oldName !== result.newName) {
+        appendAuditLog('Super Admin', `Renamed lead source "${result.oldName}" -> "${result.newName}"`, 'Lead Sources');
+        if (leads && leads.length > 0) {
+          const { updatedLeads, changedLeads } = renameLeadSourceInLeadsCollection(
+            leads,
+            result.oldName,
+            result.newName
+          );
+          if (changedLeads.length > 0) {
+            onUpdateLeads?.(updatedLeads);
+            syncAllLeadsToFirebase(changedLeads).catch(() => {});
+          }
+        }
+      }
       showToast(`Updated lead source from "${result.oldName}" to "${result.newName}"`);
     } else {
       const result = addLeadSourceOption(sourceInput, sources);
@@ -2379,6 +2426,9 @@ function LeadSourcesTab() {
         return;
       }
       setSources(result.sources);
+      if (result.added) {
+        appendAuditLog('Super Admin', `Added lead source "${result.added}"`, 'Lead Sources');
+      }
       showToast(`Added new lead source: "${result.added}"`);
     }
 
@@ -2768,23 +2818,34 @@ export {
   getStoredUnqualifiedReasons
 } from '../services/unqualifiedReasonsService';
 
-function UnqualifiedReasonsTab() {
+function UnqualifiedReasonsTab({
+  leads = [],
+  onUpdateLeads,
+}: {
+  leads?: Lead[];
+  onUpdateLeads?: (updated: Lead[]) => void;
+}) {
   const [reasons, setReasons] = useState<string[]>(getStoredUnqualifiedReasons);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [reasonInput, setReasonInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
+  useEffect(() => {
+    return subscribeToUnqualifiedReasons(setReasons);
+  }, []);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(''), 3000);
   };
 
-  const saveReasons = (newList: string[]) => {
+  const saveReasons = (
+    newList: string[],
+    renameMeta?: { oldName: string; newName: string }
+  ) => {
     setReasons(newList);
-    try {
-      localStorage.setItem('growmore_crm_unqualified_reasons_v1', JSON.stringify(newList));
-    } catch {}
+    persistUnqualifiedReasonsToCloudAndServer(newList, renameMeta).catch(() => {});
   };
 
   const handleOpenAddModal = () => {
@@ -2810,7 +2871,7 @@ function UnqualifiedReasonsTab() {
 
   const handleSaveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = reasonInput.trim();
+    const clean = reasonInput.replace(/\s+/g, ' ').trim();
     if (!clean) return;
 
     if (editingIndex === null) {
@@ -2820,10 +2881,32 @@ function UnqualifiedReasonsTab() {
       }
       const updated = [...reasons, clean];
       saveReasons(updated);
+      appendAuditLog('Super Admin', `Created unqualified reason "${clean}"`, 'Unqualified Reasons');
       showToast(`Created unqualified reason "${clean}"`);
     } else {
+      const duplicateIdx = reasons.findIndex((r, i) => i !== editingIndex && r.toLowerCase() === clean.toLowerCase());
+      if (duplicateIdx !== -1) {
+        alert(`Unqualified reason "${clean}" already exists!`);
+        return;
+      }
+      const oldName = reasons[editingIndex] || '';
       const updated = reasons.map((r, i) => i === editingIndex ? clean : r);
-      saveReasons(updated);
+      const renamed = Boolean(oldName && oldName !== clean);
+      saveReasons(updated, renamed ? { oldName, newName: clean } : undefined);
+      if (renamed) {
+        appendAuditLog('Super Admin', `Updated unqualified reason "${oldName}" -> "${clean}"`, 'Unqualified Reasons');
+        if (leads && leads.length > 0) {
+          const { updatedLeads, changedLeads } = renameUnqualifiedReasonInLeadsCollection(
+            leads,
+            oldName,
+            clean
+          );
+          if (changedLeads.length > 0) {
+            onUpdateLeads?.(updatedLeads);
+            syncAllLeadsToFirebase(changedLeads).catch(() => {});
+          }
+        }
+      }
       showToast(`Updated unqualified reason to "${clean}"`);
     }
     setIsModalOpen(false);
@@ -2923,16 +3006,29 @@ function UnqualifiedReasonsTab() {
   );
 }
 
-function LostReasonsTab() {
+function LostReasonsTab({
+  leads = [],
+  onUpdateLeads,
+}: {
+  leads?: Lead[];
+  onUpdateLeads?: (updated: Lead[]) => void;
+}) {
   const [reasons, setReasons] = useState<string[]>(() => getStoredLostReasons());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [reasonInput, setReasonInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
-  const persistReasons = (updated: string[]) => {
+  useEffect(() => {
+    return subscribeToLostReasons(setReasons);
+  }, []);
+
+  const persistReasons = (
+    updated: string[],
+    renameMeta?: { oldName: string; newName: string }
+  ) => {
     setReasons(updated);
-    saveStoredLostReasons(updated);
+    persistLostReasonsToCloudAndServer(updated, renameMeta).catch(() => {});
   };
 
   const showToast = (msg: string) => {
@@ -2954,7 +3050,7 @@ function LostReasonsTab() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = reasonInput.trim();
+    const clean = reasonInput.replace(/\s+/g, ' ').trim();
     if (!clean) return;
     if (editingIndex === null) {
       if (reasons.some(r => r.toLowerCase() === clean.toLowerCase())) {
@@ -2965,9 +3061,31 @@ function LostReasonsTab() {
       appendAuditLog('Super Admin', `Added lead lost reason "${clean}"`, 'Lost Reasons');
       showToast(`Added lead lost reason "${clean}".`);
     } else {
+      const duplicateIdx = reasons.findIndex((r, i) => i !== editingIndex && r.toLowerCase() === clean.toLowerCase());
+      if (duplicateIdx !== -1) {
+        alert(`Reason "${clean}" already exists.`);
+        return;
+      }
+      const oldName = reasons[editingIndex] || '';
       const updated = reasons.map((r, i) => (i === editingIndex ? clean : r));
-      persistReasons(updated);
-      appendAuditLog('Super Admin', `Updated lead lost reason to "${clean}"`, 'Lost Reasons');
+      const renamed = Boolean(oldName && oldName !== clean);
+      persistReasons(updated, renamed ? { oldName, newName: clean } : undefined);
+      if (renamed) {
+        appendAuditLog('Super Admin', `Updated lead lost reason "${oldName}" -> "${clean}"`, 'Lost Reasons');
+        if (leads && leads.length > 0) {
+          const { updatedLeads, changedLeads } = renameLostReasonInLeadsCollection(
+            leads,
+            oldName,
+            clean
+          );
+          if (changedLeads.length > 0) {
+            onUpdateLeads?.(updatedLeads);
+            syncAllLeadsToFirebase(changedLeads).catch(() => {});
+          }
+        }
+      } else {
+        appendAuditLog('Super Admin', `Updated lead lost reason to "${clean}"`, 'Lost Reasons');
+      }
       showToast(`Updated lead lost reason to "${clean}".`);
     }
     setIsModalOpen(false);
@@ -3073,6 +3191,10 @@ function CustomFieldsTab() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  useEffect(() => {
+    return subscribeToCustomFields(setFields);
+  }, []);
   const [formState, setFormState] = useState<{
     label: string;
     key: string;
@@ -3091,7 +3213,7 @@ function CustomFieldsTab() {
 
   const persistFields = (updated: CustomFieldConfig[]) => {
     setFields(updated);
-    saveStoredCustomFields(updated);
+    persistCustomFieldsToCloudAndServer(updated).catch(() => {});
   };
 
   const showToast = (msg: string) => {
@@ -4664,9 +4786,9 @@ export default function SettingsView({
             onOpenSettingsConfig={() => handleTabSelect('lead-download-settings')}
           />
         );
-      case 'unqualified-reasons': return <UnqualifiedReasonsTab />;
-      case 'lost-reasons': return <LostReasonsTab />;
-      case 'lead-sources': return <LeadSourcesTab />;
+      case 'unqualified-reasons': return <UnqualifiedReasonsTab leads={leads} onUpdateLeads={onUpdateLeads} />;
+      case 'lost-reasons': return <LostReasonsTab leads={leads} onUpdateLeads={onUpdateLeads} />;
+      case 'lead-sources': return <LeadSourcesTab leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'tags': return <TagsTab leads={leads} onUpdateLeads={onUpdateLeads} />;
       case 'audit-logs': return <AuditLogsTab />;
       case 'auto-assignment':

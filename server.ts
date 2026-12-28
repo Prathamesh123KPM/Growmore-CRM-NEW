@@ -93,8 +93,26 @@ import {
   deduplicateLeadSources,
   getEffectiveLeadSource,
   normalizeLeadSourceValue,
+  renameLeadSourceInLeadsCollection,
   sanitizeLeadSourceName,
 } from './src/services/leadSourcesService';
+import {
+  DEFAULT_UNQUALIFIED_REASONS,
+  deduplicateUnqualifiedReasons,
+  renameUnqualifiedReasonInLeadsCollection,
+} from './src/services/unqualifiedReasonsService';
+import {
+  DEFAULT_LOST_REASONS,
+  DEFAULT_CUSTOM_FIELDS,
+  deduplicateLostReasons,
+  renameLostReasonInLeadsCollection,
+  sanitizeCustomFieldsList,
+} from './src/services/settingsStorageService';
+import {
+  DEFAULT_PIPELINE_STAGES,
+  renamePipelineStageInLeadsCollection,
+  sanitizePipelineStagesList,
+} from './src/services/pipelineStagesService';
 import { RAW_STAFF_LIST } from './src/data';
 import {
   mergeTasksCollections,
@@ -747,6 +765,10 @@ function writeLeadsToFile(leads: any[]) {
 const DELETED_LEADS_FILE = path.join(LEADS_DATA_DIR, 'deleted_leads.json');
 const TARGETS_DATA_FILE = path.join(LEADS_DATA_DIR, 'targets.json');
 const LEAD_SOURCES_DATA_FILE = path.join(LEADS_DATA_DIR, 'lead_sources.json');
+const UNQUALIFIED_REASONS_DATA_FILE = path.join(LEADS_DATA_DIR, 'unqualified_reasons.json');
+const LOST_REASONS_DATA_FILE = path.join(LEADS_DATA_DIR, 'lost_reasons.json');
+const CUSTOM_FIELDS_DATA_FILE = path.join(LEADS_DATA_DIR, 'custom_fields.json');
+const PIPELINE_STAGES_DATA_FILE = path.join(LEADS_DATA_DIR, 'pipeline_stages.json');
 const TASKS_DATA_FILE = path.join(LEADS_DATA_DIR, 'tasks.json');
 const BOOKING_NOTIFICATIONS_FILE = path.join(LEADS_DATA_DIR, 'booking_notifications.json');
 const ACCEPTED_BOOKINGS_FILE = path.join(LEADS_DATA_DIR, 'accepted_bookings.json');
@@ -790,32 +812,104 @@ function writeTasksStateToFile(state: PersistedTasksState): PersistedTasksState 
   return next;
 }
 
-function readLeadSourcesFromFile(): string[] {
+interface StoredSettingsEnvelope<T> {
+  value: T;
+  isAuthoritative: boolean;
+  updatedAt: string | null;
+}
+
+function readSettingsFile<T>(
+  filePath: string,
+  sanitize: (raw: unknown) => T,
+  isValidNonEmpty: (val: T) => boolean,
+  getDefault: () => T
+): StoredSettingsEnvelope<T> {
   try {
     ensureLeadStorage();
-    if (fs.existsSync(LEAD_SOURCES_DATA_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(LEAD_SOURCES_DATA_FILE, 'utf8'));
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const cleaned = deduplicateLeadSources(parsed);
-        if (cleaned.length > 0) return cleaned;
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const rawItems = Array.isArray(parsed) ? parsed : parsed?.items;
+      const updatedAt = !Array.isArray(parsed) && typeof parsed?.updatedAt === 'string'
+        ? parsed.updatedAt
+        : fs.statSync(filePath).mtime.toISOString();
+      const cleaned = sanitize(rawItems);
+      if (isValidNonEmpty(cleaned)) {
+        return { value: cleaned, isAuthoritative: true, updatedAt };
       }
     }
   } catch (err) {
-    console.warn('Error reading lead_sources.json:', err);
+    console.warn(`Error reading ${path.basename(filePath)}:`, err);
   }
-  return [...DEFAULT_LEAD_SOURCES];
+  return { value: getDefault(), isAuthoritative: false, updatedAt: null };
 }
 
-function writeLeadSourcesToFile(sources: string[]): string[] {
-  const cleaned = deduplicateLeadSources(sources);
-  const next = cleaned.length > 0 ? cleaned : [...DEFAULT_LEAD_SOURCES];
+function writeSettingsFile<T>(
+  filePath: string,
+  raw: unknown,
+  sanitize: (raw: unknown) => T,
+  isValidNonEmpty: (val: T) => boolean,
+  getDefault: () => T,
+  updatedAtInput?: unknown
+): { value: T; updatedAt: string } {
+  const cleaned = sanitize(raw);
+  const next = isValidNonEmpty(cleaned) ? cleaned : getDefault();
+  const updatedAt = typeof updatedAtInput === 'string' && updatedAtInput.trim()
+    ? updatedAtInput.trim()
+    : new Date().toISOString();
   try {
     ensureLeadStorage();
-    fs.writeFileSync(LEAD_SOURCES_DATA_FILE, JSON.stringify(next, null, 2), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify({ items: next, updatedAt }, null, 2), 'utf8');
   } catch (err) {
-    console.error('Error writing lead_sources.json:', err);
+    console.error(`Error writing ${path.basename(filePath)}:`, err);
   }
-  return next;
+  return { value: next, updatedAt };
+}
+
+function propagateLeadFieldRenameToServerStorage(
+  renameFn: (leads: any[], oldName: string, newName: string) => { updatedLeads: any[]; changedLeads: any[] },
+  renameFrom: unknown,
+  renameTo: unknown
+): any[] {
+  const oldClean = typeof renameFrom === 'string' ? renameFrom.replace(/\s+/g, ' ').trim() : '';
+  const newClean = typeof renameTo === 'string' ? renameTo.replace(/\s+/g, ' ').trim() : '';
+  if (!oldClean || !newClean || oldClean === newClean) return [];
+
+  const currentLeads = cachedServerLeads.length > 0 ? cachedServerLeads : readLeadsFromFile();
+  const { updatedLeads, changedLeads } = renameFn(currentLeads, oldClean, newClean);
+  if (changedLeads.length > 0) {
+    cachedServerLeads = updatedLeads;
+    writeLeadsToFile(updatedLeads);
+    broadcastSSE({
+      type: 'LEADS_BATCH_UPDATED',
+      leads: changedLeads,
+      count: changedLeads.length,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // Also keep accepted_bookings.json snapshot synchronized with renamed sources/stages/reasons
+  const ledger = readAcceptedBookingsFromFile();
+  const ledgerKeys = Object.keys(ledger);
+  if (ledgerKeys.length > 0) {
+    const ledgerArray = ledgerKeys.map((k) => ({ ...ledger[k], _ledgerKey: k }));
+    const { updatedLeads: updatedEntries, changedLeads: changedEntries } = renameFn(
+      ledgerArray,
+      oldClean,
+      newClean
+    );
+    if (changedEntries.length > 0) {
+      const nextLedger: Record<string, AcceptedBookingLedgerEntry> = { ...ledger };
+      updatedEntries.forEach((entry: any) => {
+        const key = entry._ledgerKey;
+        if (!key) return;
+        const { _ledgerKey, ...rest } = entry;
+        nextLedger[key] = rest as AcceptedBookingLedgerEntry;
+      });
+      writeAcceptedBookingsToFile(nextLedger);
+    }
+  }
+
+  return changedLeads;
 }
 
 function readBookingNotificationsFromFile(): BookingApprovalNotification[] {
@@ -2930,24 +3024,111 @@ app.post('/api/tags', (req, res) => {
   }
 });
 
-// ── PERSISTENT LEAD SOURCES API ──
-app.get('/api/lead-sources', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  return res.json({ sources: readLeadSourcesFromFile() });
-});
+// ── PERSISTENT CRM SETTINGS APIS (LEAD SOURCES, REASONS, CUSTOM FIELDS, PIPELINE STAGES) ──
+const CRM_SETTINGS_RESOURCES: Array<{
+  route: string;
+  filePath: string;
+  responseField: string;
+  sseEventType: string;
+  allowEmpty?: boolean;
+  sanitize: (raw: unknown) => any[];
+  getDefault: () => any[];
+  renameFn?: (leads: any[], oldName: string, newName: string) => { updatedLeads: any[]; changedLeads: any[] };
+}> = [
+  {
+    route: '/api/lead-sources',
+    filePath: LEAD_SOURCES_DATA_FILE,
+    responseField: 'sources',
+    sseEventType: 'LEAD_SOURCES_UPDATED',
+    sanitize: (raw) => deduplicateLeadSources(Array.isArray(raw) ? raw : []),
+    getDefault: () => [...DEFAULT_LEAD_SOURCES],
+    renameFn: renameLeadSourceInLeadsCollection,
+  },
+  {
+    route: '/api/unqualified-reasons',
+    filePath: UNQUALIFIED_REASONS_DATA_FILE,
+    responseField: 'reasons',
+    sseEventType: 'UNQUALIFIED_REASONS_UPDATED',
+    sanitize: (raw) => deduplicateUnqualifiedReasons(raw),
+    getDefault: () => [...DEFAULT_UNQUALIFIED_REASONS],
+    renameFn: renameUnqualifiedReasonInLeadsCollection,
+  },
+  {
+    route: '/api/lost-reasons',
+    filePath: LOST_REASONS_DATA_FILE,
+    responseField: 'reasons',
+    sseEventType: 'LOST_REASONS_UPDATED',
+    sanitize: (raw) => deduplicateLostReasons(raw),
+    getDefault: () => [...DEFAULT_LOST_REASONS],
+    renameFn: renameLostReasonInLeadsCollection,
+  },
+  {
+    route: '/api/custom-fields',
+    filePath: CUSTOM_FIELDS_DATA_FILE,
+    responseField: 'fields',
+    sseEventType: 'CUSTOM_FIELDS_UPDATED',
+    allowEmpty: true,
+    sanitize: (raw) => sanitizeCustomFieldsList(raw),
+    getDefault: () => DEFAULT_CUSTOM_FIELDS.map(f => ({ ...f })),
+  },
+  {
+    route: '/api/pipeline-stages',
+    filePath: PIPELINE_STAGES_DATA_FILE,
+    responseField: 'stages',
+    sseEventType: 'PIPELINE_STAGES_UPDATED',
+    sanitize: (raw) => sanitizePipelineStagesList(raw),
+    getDefault: () => DEFAULT_PIPELINE_STAGES.map(s => ({ ...s })),
+    renameFn: renamePipelineStageInLeadsCollection,
+  },
+];
 
-app.post('/api/lead-sources', (req, res) => {
-  try {
-    const { sources } = req.body || {};
-    if (!Array.isArray(sources) || sources.length === 0) {
-      return res.status(400).json({ error: 'Non-empty lead sources array is required' });
+for (const cfg of CRM_SETTINGS_RESOURCES) {
+  const isValidNonEmpty = (val: any[]) => (cfg.allowEmpty ? Array.isArray(val) : Array.isArray(val) && val.length > 0);
+
+  app.get(cfg.route, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const env = readSettingsFile(cfg.filePath, cfg.sanitize, isValidNonEmpty, cfg.getDefault);
+    return res.json({
+      [cfg.responseField]: env.value,
+      isAuthoritative: env.isAuthoritative,
+      updatedAt: env.updatedAt,
+    });
+  });
+
+  app.post(cfg.route, (req, res) => {
+    try {
+      const payload = req.body?.[cfg.responseField];
+      if (!Array.isArray(payload) || (!cfg.allowEmpty && payload.length === 0)) {
+        return res.status(400).json({ error: `Valid ${cfg.responseField} array is required` });
+      }
+      const written = writeSettingsFile(
+        cfg.filePath,
+        payload,
+        cfg.sanitize,
+        isValidNonEmpty,
+        cfg.getDefault,
+        req.body?.updatedAt
+      );
+      if (cfg.renameFn && req.body?.renameFrom && req.body?.renameTo) {
+        propagateLeadFieldRenameToServerStorage(cfg.renameFn, req.body.renameFrom, req.body.renameTo);
+      }
+      broadcastSSE({
+        type: cfg.sseEventType,
+        [cfg.responseField]: written.value,
+        updatedAt: written.updatedAt,
+        timestamp: new Date().toISOString(),
+      });
+      return res.json({
+        success: true,
+        [cfg.responseField]: written.value,
+        isAuthoritative: true,
+        updatedAt: written.updatedAt,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: `Failed to save ${cfg.responseField}`, message: err.message });
     }
-    const saved = writeLeadSourcesToFile(sources);
-    return res.json({ success: true, sources: saved });
-  } catch (err: any) {
-    return res.status(500).json({ error: 'Failed to save lead sources', message: err.message });
-  }
-});
+  });
+}
 
 // ── PERSISTENT BRANCH & EMPLOYEE TARGETS API ──
 app.get('/api/targets', (req, res) => {

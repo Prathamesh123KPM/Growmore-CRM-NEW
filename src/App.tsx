@@ -1,5 +1,7 @@
 import { subscribeCloudPipelineStages } from './services/cloudPipelineStages';
 import { subscribeCloudLeadSources } from './services/leadSourcesService';
+import { subscribeCloudUnqualifiedReasons } from './services/unqualifiedReasonsService';
+import { subscribeCloudLostReasons, subscribeCloudCustomFields } from './services/settingsStorageService';
 import {
   getStoredTasks,
   isTaskAssignedToUser,
@@ -1088,6 +1090,9 @@ export default function App() {
 
     stopSettings = subscribeCloudPipelineStages();
     stopLeadSources = subscribeCloudLeadSources();
+    const stopUnqualified = subscribeCloudUnqualifiedReasons();
+    const stopLostReasons = subscribeCloudLostReasons();
+    const stopCustomFields = subscribeCloudCustomFields();
     stopTasks = subscribeCloudTasks();
     unsubscribe = subscribeToCloudLeads(state => {
       // Do not overwrite leads with empty array during initial connection or save a non-authoritative boot slice to IDB
@@ -1111,7 +1116,7 @@ export default function App() {
       setLeadSyncError(state.error || null);
     });
 
-    return () => { active = false; unsubscribe?.(); stopSettings?.(); stopLeadSources?.(); stopTasks?.(); };
+    return () => { active = false; unsubscribe?.(); stopSettings?.(); stopLeadSources?.(); stopUnqualified(); stopLostReasons(); stopCustomFields(); stopTasks?.(); };
   }, [isAuthenticated]);
 
   useEffect(() => {

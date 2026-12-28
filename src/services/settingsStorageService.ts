@@ -1,9 +1,17 @@
+import { createSyncedSettingsStore } from './settingsConfigSync';
+import {
+  deduplicateOptionLabels,
+  renameStringFieldsInLeadsCollection,
+} from '../utils/settingsRenameUtils';
+
 // Persistence and configuration helpers for CRM Settings modules
 
 export const ROLE_PERMISSIONS_STORAGE_KEY = 'growmore_crm_role_permissions_v1';
 export const INTEGRATIONS_STORAGE_KEY = 'growmore_crm_integrations_v1';
 export const LOST_REASONS_STORAGE_KEY = 'growmore_crm_lost_reasons_v1';
+export const LOST_REASONS_UPDATED_EVENT = 'growmore_lost_reasons_updated';
 export const CUSTOM_FIELDS_STORAGE_KEY = 'growmore_crm_custom_fields_v1';
+export const CUSTOM_FIELDS_UPDATED_EVENT = 'growmore_custom_fields_updated';
 export const MESSAGE_TEMPLATES_STORAGE_KEY = 'growmore_crm_message_templates_v1';
 export const NOTIFICATION_SETTINGS_STORAGE_KEY = 'growmore_crm_notification_settings_v1';
 export const AUDIT_LOGS_STORAGE_KEY = 'growmore_crm_audit_logs_v1';
@@ -251,26 +259,143 @@ export function saveStoredIntegrationStates(states: Record<string, boolean>): vo
   safeWriteJson(INTEGRATIONS_STORAGE_KEY, states);
 }
 
-export function getStoredLostReasons(): string[] {
-  const saved = safeReadJson<string[] | null>(LOST_REASONS_STORAGE_KEY, null);
-  if (Array.isArray(saved) && saved.length > 0) {
-    return saved.filter(item => typeof item === 'string' && item.trim().length > 0);
-  }
-  return [...DEFAULT_LOST_REASONS];
+export function deduplicateLostReasons(raw: unknown): string[] {
+  return deduplicateOptionLabels(raw);
 }
 
-export function saveStoredLostReasons(reasons: string[]): void {
-  safeWriteJson(LOST_REASONS_STORAGE_KEY, reasons);
+export function renameLostReasonInLeadsCollection<T extends Record<string, any>>(
+  leads: T[],
+  oldName: string,
+  newName: string
+): { updatedLeads: T[]; changedLeads: T[] } {
+  return renameStringFieldsInLeadsCollection(leads, ['lostReason'], oldName, newName);
+}
+
+export function sanitizeCustomFieldsList(raw: unknown): CustomFieldConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: CustomFieldConfig[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const label = String((item as any).label || '').replace(/\s+/g, ' ').trim();
+    const key = String((item as any).key || '').trim();
+    if (!label || !key) continue;
+    const id = String((item as any).id || `cf_${key}`).trim();
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    const entityRaw = (item as any).entity;
+    const entity: 'Lead' | 'Booking' | 'Project' =
+      entityRaw === 'Booking' || entityRaw === 'Project' ? entityRaw : 'Lead';
+    const typeRaw = (item as any).type;
+    const type: 'text' | 'number' | 'select' | 'date' =
+      typeRaw === 'number' || typeRaw === 'select' || typeRaw === 'date' ? typeRaw : 'text';
+    const options = Array.isArray((item as any).options)
+      ? deduplicateOptionLabels((item as any).options)
+      : undefined;
+    valid.push({
+      id,
+      label,
+      key,
+      entity,
+      type,
+      ...(options && options.length > 0 ? { options } : {}),
+      required: Boolean((item as any).required),
+      active: (item as any).active !== false,
+    });
+  }
+  return valid;
+}
+
+const lostReasonsStore = createSyncedSettingsStore<string[]>({
+  storageKey: LOST_REASONS_STORAGE_KEY,
+  eventName: LOST_REASONS_UPDATED_EVENT,
+  apiEndpoint: '/api/lost-reasons',
+  cloudDocId: 'lost_reasons',
+  sseEventType: 'LOST_REASONS_UPDATED',
+  responseField: 'reasons',
+  getDefaultValue: () => [...DEFAULT_LOST_REASONS],
+  sanitize: (raw) => deduplicateLostReasons(raw),
+  isValidNonEmpty: (val) => Array.isArray(val) && val.length > 0,
+});
+
+const customFieldsStore = createSyncedSettingsStore<CustomFieldConfig[]>({
+  storageKey: CUSTOM_FIELDS_STORAGE_KEY,
+  eventName: CUSTOM_FIELDS_UPDATED_EVENT,
+  apiEndpoint: '/api/custom-fields',
+  cloudDocId: 'custom_fields',
+  sseEventType: 'CUSTOM_FIELDS_UPDATED',
+  responseField: 'fields',
+  getDefaultValue: () => DEFAULT_CUSTOM_FIELDS.map(f => ({ ...f })),
+  sanitize: (raw) => sanitizeCustomFieldsList(raw),
+  isValidNonEmpty: (val) => Array.isArray(val),
+});
+
+export function getStoredLostReasons(): string[] {
+  return lostReasonsStore.get();
+}
+
+export function saveStoredLostReasons(
+  reasons: string[],
+  options?: { skipCloudSync?: boolean; renameMeta?: { oldName: string; newName: string } }
+): string[] {
+  const next = lostReasonsStore.saveLocal(reasons, { force: !options?.skipCloudSync });
+  if (!options?.skipCloudSync) {
+    void persistLostReasonsToCloudAndServer(next, options?.renameMeta);
+  }
+  return next;
+}
+
+export async function persistLostReasonsToCloudAndServer(
+  reasons: string[],
+  renameMeta?: { oldName: string; newName: string }
+): Promise<string[]> {
+  return lostReasonsStore.persist(
+    reasons,
+    renameMeta && renameMeta.oldName && renameMeta.newName && renameMeta.oldName !== renameMeta.newName
+      ? { renameFrom: renameMeta.oldName, renameTo: renameMeta.newName }
+      : undefined
+  );
+}
+
+export function subscribeToLostReasons(callback: (reasons: string[]) => void): () => void {
+  return lostReasonsStore.subscribe(callback);
+}
+
+export function subscribeCloudLostReasons(): () => void {
+  return lostReasonsStore.subscribeCloud();
+}
+
+export function resetLostReasonsCacheForTests(): void {
+  lostReasonsStore.resetMemoryCacheForTests();
 }
 
 export function getStoredCustomFields(): CustomFieldConfig[] {
-  const saved = safeReadJson<CustomFieldConfig[] | null>(CUSTOM_FIELDS_STORAGE_KEY, null);
-  if (Array.isArray(saved)) return saved;
-  return DEFAULT_CUSTOM_FIELDS;
+  return customFieldsStore.get();
 }
 
-export function saveStoredCustomFields(fields: CustomFieldConfig[]): void {
-  safeWriteJson(CUSTOM_FIELDS_STORAGE_KEY, fields);
+export function saveStoredCustomFields(
+  fields: CustomFieldConfig[],
+  options?: { skipCloudSync?: boolean }
+): CustomFieldConfig[] {
+  const next = customFieldsStore.saveLocal(fields, { force: !options?.skipCloudSync });
+  if (!options?.skipCloudSync) {
+    void customFieldsStore.persist(next);
+  }
+  return next;
+}
+
+export async function persistCustomFieldsToCloudAndServer(
+  fields: CustomFieldConfig[]
+): Promise<CustomFieldConfig[]> {
+  return customFieldsStore.persist(fields);
+}
+
+export function subscribeToCustomFields(callback: (fields: CustomFieldConfig[]) => void): () => void {
+  return customFieldsStore.subscribe(callback);
+}
+
+export function subscribeCloudCustomFields(): () => void {
+  return customFieldsStore.subscribeCloud();
 }
 
 export function getStoredMessageTemplates(): MessageTemplateConfig[] {

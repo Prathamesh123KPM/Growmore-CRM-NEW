@@ -1,7 +1,9 @@
-import { doc, onSnapshot, setDoc } from '../firebase';
-import { db } from '../firebase';
-import { isSupabaseQuotaBlocked, supabase } from '../supabase';
 import type { Lead } from '../types';
+import { createSyncedSettingsStore } from './settingsConfigSync';
+import {
+  deduplicateOptionLabels,
+  renameStringFieldsInLeadsCollection,
+} from '../utils/settingsRenameUtils';
 
 export const LEAD_SOURCES_STORAGE_KEY = 'growmore_custom_lead_sources_v1';
 export const LEAD_SOURCES_UPDATED_EVENT = 'growmore_lead_sources_updated';
@@ -106,17 +108,15 @@ export function applyCanonicalLeadSourceFields<T extends Record<string, any>>(
 }
 
 export function deduplicateLeadSources(list: string[]): string[] {
-  const result: string[] = [];
-  const seen = new Set<string>();
-  for (const item of list || []) {
-    const cleaned = sanitizeLeadSourceName(item);
-    if (!cleaned) continue;
-    const key = cleaned.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(cleaned);
-  }
-  return result;
+  return deduplicateOptionLabels(list);
+}
+
+export function renameLeadSourceInLeadsCollection<T extends Record<string, any>>(
+  leads: T[],
+  oldName: string,
+  newName: string
+): { updatedLeads: T[]; changedLeads: T[] } {
+  return renameStringFieldsInLeadsCollection(leads, ['source', 'leadSource'], oldName, newName);
 }
 
 export function matchesLeadSourceFilter(leadOrSource: Lead | any, filterSource?: string): boolean {
@@ -197,21 +197,20 @@ export function matchesLeadSourceFilter(leadOrSource: Lead | any, filterSource?:
   );
 }
 
+const leadSourcesSyncStore = createSyncedSettingsStore<string[]>({
+  storageKey: LEAD_SOURCES_STORAGE_KEY,
+  eventName: LEAD_SOURCES_UPDATED_EVENT,
+  apiEndpoint: '/api/lead-sources',
+  cloudDocId: 'lead_sources',
+  sseEventType: 'LEAD_SOURCES_UPDATED',
+  responseField: 'sources',
+  getDefaultValue: () => [...DEFAULT_LEAD_SOURCES],
+  sanitize: (raw) => deduplicateLeadSources(Array.isArray(raw) ? raw : []),
+  isValidNonEmpty: (val) => Array.isArray(val) && val.length > 0,
+});
+
 export function getStoredLeadSources(): string[] {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return [...DEFAULT_LEAD_SOURCES];
-  }
-  try {
-    const saved = window.localStorage.getItem(LEAD_SOURCES_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const cleaned = deduplicateLeadSources(parsed);
-        if (cleaned.length > 0) return cleaned;
-      }
-    }
-  } catch {}
-  return [...DEFAULT_LEAD_SOURCES];
+  return leadSourcesSyncStore.get();
 }
 
 export function getAllLeadSourceOptions(
@@ -229,57 +228,34 @@ export function getAllLeadSourceOptions(
   return deduplicateLeadSources([...configured, ...leadSources]);
 }
 
-async function syncLeadSourcesToCloudAndServer(sources: string[]): Promise<void> {
-  if (shouldSkipCloudSettingsSync()) return;
-  const iso = new Date().toISOString();
+export async function persistLeadSourcesToCloudAndServer(
+  rawSources: string[],
+  renameMeta?: { oldName: string; newName: string }
+): Promise<string[]> {
+  return leadSourcesSyncStore.persist(
+    rawSources,
+    renameMeta && renameMeta.oldName && renameMeta.newName && renameMeta.oldName !== renameMeta.newName
+      ? { renameFrom: renameMeta.oldName, renameTo: renameMeta.newName }
+      : undefined
+  );
+}
 
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    fetch('/api/lead-sources', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sources, updatedAt: iso }),
-    }).catch(() => {});
-  }
+export async function fetchLeadSourcesFromServer(): Promise<string[]> {
+  return leadSourcesSyncStore.fetchFromServer();
+}
 
-  try {
-    await setDoc(doc(db, 'crm_settings', 'lead_sources'), {
-      sources,
-      updated_at: iso,
-    });
-  } catch {}
-
-  if (!isSupabaseQuotaBlocked()) {
-    try {
-      await supabase.from('crm_settings').upsert({
-        id: 'lead_sources',
-        data: { sources },
-        updated_at: iso,
-      });
-    } catch {}
-  }
+export function resetLeadSourcesCacheForTests(): void {
+  leadSourcesSyncStore.resetMemoryCacheForTests();
 }
 
 export function saveStoredLeadSources(
   rawSources: string[],
-  options?: { skipCloudSync?: boolean }
+  options?: { skipCloudSync?: boolean; renameMeta?: { oldName: string; newName: string } }
 ): string[] {
-  const cleaned = deduplicateLeadSources(rawSources);
-  const next = cleaned.length > 0 ? cleaned : [...DEFAULT_LEAD_SOURCES];
-
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      window.localStorage.setItem(LEAD_SOURCES_STORAGE_KEY, JSON.stringify(next));
-      window.dispatchEvent(new CustomEvent(LEAD_SOURCES_UPDATED_EVENT, { detail: next }));
-      window.dispatchEvent(new Event('storage'));
-    } catch (err) {
-      console.error('Failed to save lead sources:', err);
-    }
-  }
-
+  const next = leadSourcesSyncStore.saveLocal(rawSources, { force: !options?.skipCloudSync });
   if (!options?.skipCloudSync) {
-    void syncLeadSourcesToCloudAndServer(next);
+    void persistLeadSourcesToCloudAndServer(next, options?.renameMeta);
   }
-
   return next;
 }
 
@@ -319,7 +295,11 @@ export function renameLeadSourceOption(
   }
   const updated = [...base];
   updated[index] = cleaned;
-  const saved = saveStoredLeadSources(updated);
+  const renamed = Boolean(oldName && oldName !== cleaned);
+  const saved = saveStoredLeadSources(
+    updated,
+    renamed ? { renameMeta: { oldName, newName: cleaned } } : undefined
+  );
   return { ok: true, sources: saved, oldName, newName: cleaned };
 }
 
@@ -340,74 +320,9 @@ export function deleteLeadSourceOption(
 }
 
 export function subscribeToLeadSources(callback: (sources: string[]) => void): () => void {
-  if (typeof window === 'undefined') return () => {};
-
-  const emitCurrent = () => callback(getStoredLeadSources());
-  const onCustom = (e: Event) => {
-    const detail = (e as CustomEvent).detail;
-    if (Array.isArray(detail)) {
-      callback(deduplicateLeadSources(detail));
-    } else {
-      emitCurrent();
-    }
-  };
-  const onStorage = (e: StorageEvent) => {
-    if (!e.key || e.key === LEAD_SOURCES_STORAGE_KEY) {
-      emitCurrent();
-    }
-  };
-
-  window.addEventListener(LEAD_SOURCES_UPDATED_EVENT, onCustom);
-  window.addEventListener('storage', onStorage);
-
-  return () => {
-    window.removeEventListener(LEAD_SOURCES_UPDATED_EVENT, onCustom);
-    window.removeEventListener('storage', onStorage);
-  };
+  return leadSourcesSyncStore.subscribe(callback);
 }
 
 export function subscribeCloudLeadSources(): () => void {
-  if (shouldSkipCloudSettingsSync()) return () => {};
-  let active = true;
-  let unsubFirestore: (() => void) | undefined;
-
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    fetch('/api/lead-sources')
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (!active || !Array.isArray(data?.sources) || data.sources.length === 0) return;
-        const merged = deduplicateLeadSources([...data.sources, ...getStoredLeadSources()]);
-        saveStoredLeadSources(merged, { skipCloudSync: true });
-      })
-      .catch(() => {});
-  }
-
-  try {
-    unsubFirestore = onSnapshot(
-      doc(db, 'crm_settings', 'lead_sources'),
-      snap => {
-        const list = snap.data()?.sources;
-        if (active && Array.isArray(list) && list.length > 0) {
-          saveStoredLeadSources(list, { skipCloudSync: true });
-        }
-      },
-      () => {}
-    );
-  } catch {}
-
-  if (!isSupabaseQuotaBlocked()) {
-    Promise.resolve(supabase.from('crm_settings').select('data').eq('id', 'lead_sources').maybeSingle())
-      .then(({ data }) => {
-        const list = data?.data?.sources;
-        if (active && Array.isArray(list) && list.length > 0) {
-          saveStoredLeadSources(list, { skipCloudSync: true });
-        }
-      })
-      .catch(() => {});
-  }
-
-  return () => {
-    active = false;
-    unsubFirestore?.();
-  };
+  return leadSourcesSyncStore.subscribeCloud();
 }

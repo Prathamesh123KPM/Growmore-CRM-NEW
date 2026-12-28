@@ -21,6 +21,7 @@ import {
 import { Badge } from '../../components/shared/Badge';
 import { RAW_STAFF_LIST, createInitialsAvatar, useLiveStaff } from '../../data';
 import { getStoredMasterProjects, getUserScopedProjects, getActiveCRMStaff } from '../../projectsData';
+import { getAllLeadSourceOptions, getStoredLeadSources, subscribeToLeadSources } from '../../services/leadSourcesService';
 import { isLeadWhatsAppContacted, openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { isLostLead } from '../../utils/lostLeadUtils';
 import { isLeadBookedOrTerminalForFollowUp } from '../../utils/followUpNotificationUtils';
@@ -3426,6 +3427,16 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
   const [datePreset, setDatePreset] = useState('Monthly Till Date');
 
   const [pipelineStages, setPipelineStages] = useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
+  const [configuredSources, setConfiguredSources] = useState<string[]>(() => getStoredLeadSources());
+
+  React.useEffect(() => {
+    return subscribeToLeadSources(setConfiguredSources);
+  }, []);
+
+  const analyticsSourceOptions = useMemo(
+    () => getAllLeadSourceOptions(userLeads, configuredSources),
+    [userLeads, configuredSources]
+  );
 
   React.useEffect(() => {
     return subscribeToPipelineStages((stages) => {
@@ -3914,24 +3925,8 @@ export function LeadToBookingSummaryPage({ currentUser, leads = [], allStaff = [
                   }}
                   className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50/60 hover:bg-slate-50 focus:outline-none focus:border-[#6b52d1] cursor-pointer appearance-none transition-all"
                 >
-                  <option value="All Sources">All Sources (16 Channels)</option>
-                  {[
-                    'Meta Ads',
-                    'Facebook Leads',
-                    'Instagram Ads',
-                    'Google Search',
-                    'Google Ads',
-                    'Walk-in',
-                    'Referral',
-                    'Telecalling',
-                    'Website',
-                    'WhatsApp Broadcast',
-                    'Channel Partner',
-                    'Newspaper',
-                    'Cold Call',
-                    'Housing.com',
-                    'Magicbricks'
-                  ].map((src, idx) => (
+                  <option value="All Sources">All Sources ({analyticsSourceOptions.length} Channels)</option>
+                  {analyticsSourceOptions.map((src, idx) => (
                     <option key={idx} value={src}>{src}</option>
                   ))}
                 </select>
@@ -4615,7 +4610,10 @@ export function MarketingDashboardPage() {
   const cloudLeads = useCloudLeads();
   const metaCount = cloudLeads.filter(l => (l.source || '').includes('Meta') || (l.source || '').includes('Sandeep Sharma')).length;
   const housingCount = cloudLeads.filter(l => (l.source || '').includes('Housing')).length;
-  const organicCount = cloudLeads.filter(l => (l.source || '').includes('Walk') || (l.source || '').includes('Referral')).length;
+  const organicCount = cloudLeads.filter(l => {
+    const src = (l.source || '').toLowerCase();
+    return src.includes('walk') || src.includes('referral') || src.includes('reference') || src.includes('refrance');
+  }).length;
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200 font-sans">

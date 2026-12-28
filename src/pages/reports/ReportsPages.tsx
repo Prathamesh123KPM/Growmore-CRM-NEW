@@ -55,6 +55,8 @@ import { isDateExceeded, isLeadToday, isLeadYesterday, isLeadMatchingReportDateF
 export { isLeadMatchingReportDateFilter };
 import { canAccessRevenueReports, isSuperAdminOrDirector, isActualBranchHeadUser } from '../../auth/permissionService';
 import { getStoredPipelineStages, subscribeToPipelineStages, PipelineStageConfig } from '../../services/pipelineStagesService';
+import { getStoredUnqualifiedReasons, subscribeToUnqualifiedReasons } from '../../services/unqualifiedReasonsService';
+import { getStoredLostReasons, persistLostReasonsToCloudAndServer, subscribeToLostReasons } from '../../services/settingsStorageService';
 import { PRIMARY_LEADS_KEY, saveLeadsToIdb } from '../../utils/crmStorage';
 import { syncLeadToFirebase } from '../../firebaseSync';
 import {
@@ -92,13 +94,16 @@ export function normalizeReportSource(source?: string): string {
   const s = (source || '').trim();
   const lower = s.toLowerCase();
   if (!s) return 'Organic / Direct';
+  const configured = getStoredLeadSources();
+  const exactConfigured = configured.find(c => c.toLowerCase() === lower);
+  if (exactConfigured) return exactConfigured;
   if (lower.includes('facebook') || lower.includes('meta') || lower === 'fb' || lower.includes('instagram')) return 'Meta Ads';
   if (lower.includes('google')) return 'Google Ads';
   if (lower.includes('99acres')) return '99acres';
   if (lower.includes('magicbricks')) return 'MagicBricks';
   if (lower.includes('housing')) return 'Housing.com';
   if (lower.includes('walk-in') || lower.includes('walkin')) return 'Walk-in';
-  if (lower.includes('referral') || lower.includes('reference')) return 'Referral';
+  if (lower === 'referral' || lower === 'customer referral' || lower === 'referrals') return 'Referral';
   return s;
 }
 
@@ -1801,6 +1806,11 @@ export function LeadStageAnalysisReportPage({ currentUser, leads: propLeads }: {
 
   // Lead Details Modal state
   const [selectedStaffForLeadsModal, setSelectedStaffForLeadsModal] = React.useState<{ name: string; stage: string; leads: Lead[] } | null>(null);
+  const [configuredUnqualifiedReasons, setConfiguredUnqualifiedReasons] = React.useState<string[]>(() => getStoredUnqualifiedReasons());
+
+  React.useEffect(() => {
+    return subscribeToUnqualifiedReasons(setConfiguredUnqualifiedReasons);
+  }, []);
 
   // Dynamic Pipeline Stages from Settings > Pipeline Stages
   const [pipelineStages, setPipelineStages] = React.useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
@@ -2639,6 +2649,11 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
 
   // Lead Details Modal state
   const [selectedStaffForLeadsModal, setSelectedStaffForLeadsModal] = React.useState<{ name: string; stage: string; leads: Lead[] } | null>(null);
+  const [configuredUnqualifiedReasons, setConfiguredUnqualifiedReasons] = React.useState<string[]>(() => getStoredUnqualifiedReasons());
+
+  React.useEffect(() => {
+    return subscribeToUnqualifiedReasons(setConfiguredUnqualifiedReasons);
+  }, []);
 
   const realLeads = React.useMemo(() => {
     const base = propLeads && propLeads.length > 0 ? propLeads : getRealCrmLeads();
@@ -2668,18 +2683,15 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
     'Not answering / responding': { color: 'bg-[#eab308]', text: 'text-yellow-600', hex: '#eab308' },
   };
 
-  const REASON_LEGENDS_LIST = [
-    'Booked with competitor',
-    'Invalid customer contact number',
-    'Not interested',
-    'Budget does not match',
-    'Is a Channel Partner',
-    'Requirement for lower floors',
-    'Duplicate Customer',
-    'Location mismatch',
-    'False enquiry',
-    'Not answering / responding'
-  ];
+  const REASON_LEGENDS_LIST = React.useMemo(() => {
+    const merged = [...configuredUnqualifiedReasons];
+    Object.keys(UNQUALIFIED_REASON_MAP).forEach(k => {
+      if (!merged.some(r => r.toLowerCase() === k.toLowerCase())) {
+        merged.push(k);
+      }
+    });
+    return merged;
+  }, [configuredUnqualifiedReasons]);
 
   // Dynamic staff unqualified reasons computed directly from real CRM leads filtered strictly by date
   const rawStaffUnqualifiedData = React.useMemo(() => {
@@ -2698,17 +2710,22 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
 
       const reasonsMap: Record<string, number> = {};
       staffUnqLeads.forEach(l => {
-        const r = (l as any).unqualifiedReason || l.notes || 'Not interested';
-        let matchedReason = 'Not interested';
+        const r = String((l as any).unqualifiedReason || l.notes || 'Not interested').trim();
         const rLow = r.toLowerCase();
-        if (rLow.includes('budget')) matchedReason = 'Budget does not match';
-        else if (rLow.includes('location')) matchedReason = 'Location mismatch';
-        else if (rLow.includes('false') || rLow.includes('fake') || rLow.includes('junk')) matchedReason = 'False enquiry';
-        else if (rLow.includes('answering') || rLow.includes('ringing') || rLow.includes('respond')) matchedReason = 'Not answering / responding';
-        else if (rLow.includes('competitor')) matchedReason = 'Booked with competitor';
-        else if (rLow.includes('partner') || rLow.includes('cp')) matchedReason = 'Is a Channel Partner';
-        else if (rLow.includes('duplicate')) matchedReason = 'Duplicate Customer';
-        else if (rLow.includes('invalid') || rLow.includes('wrong')) matchedReason = 'Invalid customer contact number';
+        const exactConfigured = configuredUnqualifiedReasons.find(cfg => cfg.toLowerCase() === rLow);
+        let matchedReason = exactConfigured || r || 'Not interested';
+        if (!exactConfigured && !r) {
+          matchedReason = 'Not interested';
+        } else if (!exactConfigured) {
+          if (rLow.includes('budget')) matchedReason = 'Budget does not match';
+          else if (rLow.includes('location')) matchedReason = 'Location mismatch';
+          else if (rLow.includes('false') || rLow.includes('fake') || rLow.includes('junk')) matchedReason = 'False enquiry';
+          else if (rLow.includes('answering') || rLow.includes('ringing') || rLow.includes('respond')) matchedReason = 'Not answering / responding';
+          else if (rLow.includes('competitor')) matchedReason = 'Booked with competitor';
+          else if (rLow.includes('partner') || rLow.includes('cp')) matchedReason = 'Is a Channel Partner';
+          else if (rLow.includes('duplicate')) matchedReason = 'Duplicate Customer';
+          else if (rLow.includes('invalid') || rLow.includes('wrong')) matchedReason = 'Invalid customer contact number';
+        }
 
         reasonsMap[matchedReason] = (reasonsMap[matchedReason] || 0) + 1;
       });
@@ -2720,7 +2737,7 @@ export function LeadUnqualifiedReportPage({ currentUser, leads: propLeads }: { c
         reasons: Object.entries(reasonsMap).map(([label, count]) => ({ label: `${label}|sales`, count }))
       };
     });
-  }, [realLeads, filteredStaffByBranch, selectedProjectFilter, dateFilterOption, customStartDate, customEndDate]);
+  }, [realLeads, filteredStaffByBranch, selectedProjectFilter, dateFilterOption, customStartDate, customEndDate, configuredUnqualifiedReasons]);
 
   // Filter staff list based on active branch and staff criteria
   const filteredStaffList = React.useMemo(() => {
@@ -3185,6 +3202,11 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
   const [viewScope, setViewScope] = React.useState<'Sales' | 'Branch'>('Sales');
   // Lead Details Modal state
   const [selectedStaffForLeadsModal, setSelectedStaffForLeadsModal] = React.useState<{ name: string; stage: string; leads: Lead[] } | null>(null);
+  const [configuredUnqualifiedReasons, setConfiguredUnqualifiedReasons] = React.useState<string[]>(() => getStoredUnqualifiedReasons());
+
+  React.useEffect(() => {
+    return subscribeToUnqualifiedReasons(setConfiguredUnqualifiedReasons);
+  }, []);
 
   // Manage Lost Reasons Modal & State
   const [isManageReasonsModalOpen, setIsManageReasonsModalOpen] = React.useState(false);
@@ -3192,22 +3214,47 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
   const [newReasonColor, setNewReasonColor] = React.useState('#8b5cf6');
   const [toastMsg, setToastMsg] = React.useState('');
 
-  const [lostReasonsList, setLostReasonsList] = React.useState<Array<{ key: string; label: string; color: string }>>(() => {
+  const buildLostReasonObjects = React.useCallback((names: string[]) => {
+    let colorMap: Record<string, string> = {};
     try {
       const saved = localStorage.getItem('growmore_crm_lost_reasons_v2');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item: any) => {
+            if (item?.key && item?.color) {
+              colorMap[String(item.key).toLowerCase()] = item.color;
+            }
+          });
+        }
       }
-    } catch (e) { }
-    return DEFAULT_LOST_REASONS;
-  });
+    } catch {}
+    return names.map((name, idx) => ({
+      key: name,
+      label: name,
+      color:
+        colorMap[name.toLowerCase()] ||
+        DEFAULT_LOST_REASONS.find(d => d.key.toLowerCase() === name.toLowerCase())?.color ||
+        LOST_REASON_PRESET_COLORS[idx % LOST_REASON_PRESET_COLORS.length],
+    }));
+  }, []);
+
+  const [lostReasonsList, setLostReasonsList] = React.useState<Array<{ key: string; label: string; color: string }>>(() =>
+    buildLostReasonObjects(getStoredLostReasons())
+  );
+
+  React.useEffect(() => {
+    return subscribeToLostReasons((updatedNames) => {
+      setLostReasonsList(buildLostReasonObjects(updatedNames));
+    });
+  }, [buildLostReasonObjects]);
 
   const saveLostReasons = (newList: Array<{ key: string; label: string; color: string }>) => {
     setLostReasonsList(newList);
     try {
       localStorage.setItem('growmore_crm_lost_reasons_v2', JSON.stringify(newList));
-    } catch (e) { }
+    } catch {}
+    persistLostReasonsToCloudAndServer(newList.map(r => r.label)).catch(() => {});
   };
 
   const showToast = (msg: string) => {
@@ -3283,14 +3330,17 @@ export function LeadLostReasonsReportPage({ currentUser, leads: propLeads }: { c
 
       const breakdown: Record<string, number> = {};
       staffLostLeads.forEach(l => {
-        const r = (l as any).lostReason || l.notes || 'Not interested';
-        let matchedReason = 'Not interested';
+        const r = String((l as any).lostReason || l.notes || 'Not interested').trim();
         const rLow = r.toLowerCase();
-        if (rLow.includes('budget') || rLow.includes('price')) matchedReason = 'Budget issue';
-        else if (rLow.includes('competitor')) matchedReason = 'Booked with competitor';
-        else if (rLow.includes('loan') || rLow.includes('cibil') || rLow.includes('finance')) matchedReason = 'Loan issue';
-        else if (rLow.includes('location')) matchedReason = 'Location mismatch';
-        else if (rLow.includes('drop') || rLow.includes('postpone')) matchedReason = 'Plan postponed';
+        const exactConfigured = lostReasonsList.find(cat => cat.key.toLowerCase() === rLow || cat.label.toLowerCase() === rLow);
+        let matchedReason = exactConfigured?.key || r || 'Not interested';
+        if (!exactConfigured && r) {
+          if (rLow.includes('budget') || rLow.includes('price')) matchedReason = 'Budget issue';
+          else if (rLow.includes('competitor')) matchedReason = 'Booked with competitor';
+          else if (rLow.includes('loan') || rLow.includes('cibil') || rLow.includes('finance')) matchedReason = 'Loan issue';
+          else if (rLow.includes('location')) matchedReason = 'Location mismatch';
+          else if (rLow.includes('drop') || rLow.includes('postpone')) matchedReason = 'Plan postponed';
+        }
 
         breakdown[matchedReason] = (breakdown[matchedReason] || 0) + 1;
       });
@@ -7500,19 +7550,12 @@ export function SiteVisitByCampaignReportPage({ leads: propLeads, currentUser }:
     return getCrmProjectsList(activeUser, selectedBranchFilter);
   }, [activeUser, selectedBranchFilter]);
 
+  const [configuredSvReportSources, setConfiguredSvReportSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSvReportSources), []);
+
   const availableSources = React.useMemo(() => {
-    const set = new Set<string>();
-    realLeads.forEach(l => {
-      const src = l.source || l.leadSource || l.campaign;
-      if (src) {
-        const sNorm = src.toLowerCase().trim();
-        if (sNorm === 'facebook leads' || sNorm === 'fb leads') set.add('Facebook');
-        else set.add(src);
-      }
-    });
-    ['99acres', 'Meta Ads', 'Facebook', 'Google Ads', 'Direct / Walk-in', 'Housing.com', 'Magicbricks', 'Website / Organic', 'Referrals', 'Telecalling', 'WhatsApp Broadcast'].forEach(s => set.add(s));
-    return Array.from(set).filter(Boolean).sort();
-  }, [realLeads]);
+    return getAllLeadSourceOptions(realLeads, configuredSvReportSources).sort();
+  }, [realLeads, configuredSvReportSources]);
 
   const getLeadVisitDate = React.useCallback((l: Lead) => {
     const cleanId = (l.id || '').replace('#', '').trim();
@@ -8442,6 +8485,7 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
 
   const [cloudSyncedLeads, setCloudSyncedLeads] = React.useState<Lead[]>(() => getRealCrmLeads());
   const [acceptedLedger, setAcceptedLedger] = React.useState(() => getStoredAcceptedBookingsLedger());
+  const [configuredBookingSources, setConfiguredBookingSources] = React.useState<string[]>(() => getStoredLeadSources());
 
   React.useEffect(() => {
     const unsubCloud = subscribeToCloudLeads(state => {
@@ -8450,9 +8494,11 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
       }
     });
     const unsubLedger = subscribeToAcceptedBookingsLedger(setAcceptedLedger);
+    const unsubSources = subscribeToLeadSources(setConfiguredBookingSources);
     return () => {
       unsubCloud();
       unsubLedger();
+      unsubSources();
     };
   }, []);
 
@@ -9084,12 +9130,9 @@ export function BookingReportPage({ currentUser, leads: propLeads }: { currentUs
               className="w-full bg-slate-50 border border-slate-300 text-slate-900 rounded-xl p-2.5 font-bold focus:border-indigo-500 focus:bg-white focus:outline-none cursor-pointer shadow-2xs"
             >
               <option value="All" className="text-slate-900 bg-white font-bold">All Sources</option>
-              <option value="Meta Ads" className="text-slate-900 bg-white font-bold">Meta Ads (Facebook/Insta)</option>
-              <option value="Google Ads" className="text-slate-900 bg-white font-bold">Google Ads</option>
-              <option value="Housing.com" className="text-slate-900 bg-white font-bold">Housing.com</option>
-              <option value="Walk-in" className="text-slate-900 bg-white font-bold">Walk-in</option>
-              <option value="Channel Partner" className="text-slate-900 bg-white font-bold">Channel Partner</option>
-              <option value="Customer Referral" className="text-slate-900 bg-white font-bold">Customer Referral</option>
+              {getAllLeadSourceOptions(realLeads, configuredBookingSources).sort((a, b) => a.localeCompare(b)).map(src => (
+                <option key={src} value={src} className="text-slate-900 bg-white font-bold">{src}</option>
+              ))}
             </select>
           </div>
 

@@ -13,6 +13,12 @@ import { formatPhoneDisplay, isPhoneMaskedForLead, handleProtectedCallClick, han
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import { getRealCrmLeads } from '../leads/LeadsPages';
 import { classifyFollowupStatus, getFollowupBuckets, isOverdueFollowup, resolveMissedLeadState, completePriorPendingFollowUps } from '../../services/crmMetricsService';
+import {
+  getAllLeadSourceOptions,
+  getStoredLeadSources,
+  matchesLeadSourceFilter,
+  subscribeToLeadSources,
+} from '../../services/leadSourcesService';
 import { getStoredPipelineStages, resolveConfiguredStageName } from '../../services/pipelineStagesService';
 import { formatDate, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { buildBookingSubmissionMetadata } from '../../utils/bookingDatesUtils';
@@ -1744,9 +1750,16 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
     return list.length > 0 ? list : ['Meta Ads', 'Mahadev Complex Updated', 'FairTownship', 'Prithvi Aanad', 'Jeevika Heights', 'Viswanath Casa City'];
   }, [allVisitsList]);
 
+  const [configuredSources, setConfiguredSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
+
   const allSourcesList = React.useMemo(() => {
-    return ['WhatsApp API / Wp api', 'Meta Ads', 'Facebook Leads', 'Instagram Ads', 'Google Ads', 'Walk-in', 'Channel Partner', 'Referral', 'Telecalling'];
-  }, []);
+    const combined = getAllLeadSourceOptions(
+      allVisitsList.map(v => ({ source: v.source })),
+      configuredSources
+    );
+    return combined;
+  }, [allVisitsList, configuredSources]);
 
   // Filtering & Sorting Logic
   const filteredVisits = React.useMemo(() => {
@@ -1803,7 +1816,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
       result = result.filter(v => (v.campaign || '').toLowerCase().includes(campaignFilter.toLowerCase()));
     }
 
-    // 4.2. Source Filter (WP API / Meta Ads / etc.)
+    // 4.2. Source Filter (WP API / Meta Ads / Configured Lead Sources)
     if (sourceFilter !== 'All') {
       const sf = sourceFilter.toLowerCase();
       result = result.filter(v => {
@@ -1811,7 +1824,7 @@ export function SiteVisitsPage({ currentUser, leads, onUpdateLead }: { currentUs
         if (sf.includes('wp') || sf.includes('whatsapp')) {
           return src.includes('wp') || src.includes('whatsapp');
         }
-        return src.includes(sf) || sf.includes(src);
+        return matchesLeadSourceFilter({ source: v.source, campaign: v.campaign }, sourceFilter) || src.includes(sf) || sf.includes(src);
       });
     }
 
@@ -3751,13 +3764,13 @@ export function FollowupsPage({ currentUser, leads, onUpdateLead, onOpenLead }: 
     return list.sort();
   }, [allFollowupsList]);
 
-  // Unique Sources for filter (including WP API, Facebook, Instagram, Google Ads, Portal, Direct, etc.)
+  const [configuredFollowupSources, setConfiguredFollowupSources] = React.useState<string[]>(() => getStoredLeadSources());
+  React.useEffect(() => subscribeToLeadSources(setConfiguredFollowupSources), []);
+
+  // Unique Sources for filter synchronized with Settings > Lead Sources + live leads
   const allSources = React.useMemo(() => {
-    const fromList = allFollowupsList.map((f: any) => f.source).filter(Boolean);
-    const standard = ['WhatsApp API (WP API)', 'Facebook Ads', 'Instagram Ads', 'Google Ads', 'MagicBricks', '99Acres', 'Housing.com', 'Website', 'Referral', 'Walk-in', 'Direct Call'];
-    const merged = Array.from(new Set([...fromList, ...standard])) as string[];
-    return merged.sort();
-  }, [allFollowupsList]);
+    return getAllLeadSourceOptions(allFollowupsList, configuredFollowupSources).sort();
+  }, [allFollowupsList, configuredFollowupSources]);
 
   // Filtering & Sorting Logic
   const filteredFollowups = React.useMemo(() => {

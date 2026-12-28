@@ -18,6 +18,7 @@ import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { useLiveStaff } from '../../data';
 import { getStoredMasterProjects } from '../../projectsData';
 import { getStoredActiveCampaigns } from '../../services/metaApiService';
+import { getAllLeadSourceOptions, getStoredLeadSources, subscribeToLeadSources } from '../../services/leadSourcesService';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
 import {
@@ -2533,6 +2534,8 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
   const [customEndDate, setCustomEndDate] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
   const [savedBookings, setSavedBookings] = useState<BookingItem[]>([]);
+  const [configuredSources, setConfiguredSources] = useState<string[]>(() => getStoredLeadSources());
+  useEffect(() => subscribeToLeadSources(setConfiguredSources), []);
   const [isSavingAddBooking, setIsSavingAddBooking] = useState(false);
   const [cleanupToast, setCleanupToast] = useState<string | null>(null);
   const [selectedBookingForView, setSelectedBookingForView] = useState<{ booking: BookingItem; lead?: Lead } | null>(null);
@@ -2790,10 +2793,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       ? liveStaff.filter(s => s.status !== 'Inactive' && getUserBookingBranch(s, liveStaff).toLowerCase() === userAssignedBranch.toLowerCase())
       : (currentUser ? [currentUser] : []);
     const employeesSet = new Set<string>(scopedStaffList.map(s => s.name).filter(Boolean));
-    const sourcesSet = new Set<string>([
-      '99acres', 'Facebook', 'Meta Ads', 'Instagram', 'Google Ads', 'Housing.com', 'MagicBricks',
-      'Walk-in', 'Referral', 'Website', 'Telecalling', 'Channel Partner', 'WhatsApp Broadcast', 'Bulk Upload', 'Direct Booking'
-    ]);
+    const sourcesSet = new Set<string>(getAllLeadSourceOptions(scopedBookingLeads, configuredSources));
     const campaignsSet = new Set<string>(getStoredActiveCampaigns().map(c => c.name).filter(Boolean));
     const typesSet = new Set<string>(['1 RK', '1 BHK', '2 BHK', '3 BHK', 'Bungalow', 'Row House', 'Commercial']);
 
@@ -2824,7 +2824,7 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
       campaigns: Array.from(campaignsSet).sort((a, b) => a.localeCompare(b)),
       types: Array.from(typesSet)
     };
-  }, [bookings, scopedBookingLeads]);
+  }, [bookings, scopedBookingLeads, configuredSources]);
 
   const hasActiveExtraFilters =
     filter !== 'All Bookings' ||

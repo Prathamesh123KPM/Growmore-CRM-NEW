@@ -1,74 +1,56 @@
-import { supabase, createRealtimeChannel, isSupabaseQuotaBlocked } from '../supabase';
-import { db, doc, setDoc, onSnapshot } from '../firebase';
-import { DEFAULT_PIPELINE_STAGES, PIPELINE_STAGES_STORAGE_KEY } from './pipelineStagesService';
+import {
+  DEFAULT_PIPELINE_STAGES,
+  PIPELINE_STAGES_STORAGE_KEY,
+  PipelineStageConfig,
+  sanitizePipelineStagesList,
+} from './pipelineStagesService';
+import { createSyncedSettingsStore } from './settingsConfigSync';
 
-/** Bridge the existing settings UI to one shared configuration document in Firestore & Supabase. */
+const pipelineStagesSyncStore = createSyncedSettingsStore<PipelineStageConfig[]>({
+  storageKey: PIPELINE_STAGES_STORAGE_KEY,
+  eventName: 'pipeline_stages_updated',
+  apiEndpoint: '/api/pipeline-stages',
+  cloudDocId: 'pipeline_stages',
+  sseEventType: 'PIPELINE_STAGES_UPDATED',
+  responseField: 'stages',
+  getDefaultValue: () => DEFAULT_PIPELINE_STAGES.map(s => ({ ...s })),
+  sanitize: (raw) => sanitizePipelineStagesList(raw),
+  isValidNonEmpty: (val) => Array.isArray(val) && val.length > 0,
+});
+
+export async function persistPipelineStagesToCloudAndServer(
+  stages: PipelineStageConfig[],
+  renameMeta?: { oldName: string; newName: string }
+): Promise<PipelineStageConfig[]> {
+  return pipelineStagesSyncStore.persist(
+    stages,
+    renameMeta && renameMeta.oldName && renameMeta.newName && renameMeta.oldName !== renameMeta.newName
+      ? { renameFrom: renameMeta.oldName, renameTo: renameMeta.newName }
+      : undefined
+  );
+}
+
+/** Bridge the settings UI to one shared authoritative server + cloud configuration store. */
 export function subscribeCloudPipelineStages() {
-  const applyStages = (stages: any[]) => {
-    localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, JSON.stringify(stages));
-    const event = Object.assign(new CustomEvent('pipeline_stages_updated', { detail: stages }), { cloudOrigin: true });
-    window.dispatchEvent(event);
+  const onStageUpdated = (event: Event) => {
+    if ((event as any).cloudOrigin) return;
+    const detail = (event as CustomEvent).detail;
+    const stages = Array.isArray(detail) ? detail : detail?.stages;
+    const renameMeta = !Array.isArray(detail) ? detail?.renameMeta : undefined;
+    if (!Array.isArray(stages) || stages.length === 0) return;
+    void persistPipelineStagesToCloudAndServer(stages, renameMeta);
   };
 
-  const save = async (event: Event) => {
-    const custom = event as CustomEvent;
-    if ((event as any).cloudOrigin || !Array.isArray(custom.detail)) return;
-    try {
-      await setDoc(doc(db, 'crm_settings', 'pipeline_stages'), { stages: custom.detail, updated_at: new Date().toISOString() });
-    } catch {}
-    if (isSupabaseQuotaBlocked()) return;
-    try {
-      const { error } = await supabase
-        .from('crm_settings')
-        .upsert({ id: 'pipeline_stages', data: { stages: custom.detail }, updated_at: new Date().toISOString() });
-      if (error) console.warn('Supabase pipeline stages sync notice:', error.message);
-    } catch {}
-  };
-
-  window.addEventListener('pipeline_stages_updated', save);
-
-  let unsubFirestore: (() => void) | null = null;
-  try {
-    unsubFirestore = onSnapshot(doc(db, 'crm_settings', 'pipeline_stages'), (snap) => {
-      const data = snap.data();
-      if (data?.stages && Array.isArray(data.stages)) {
-        applyStages(data.stages);
-      }
-    }, () => {});
-  } catch {}
-
-  let channel: any = null;
-  if (!isSupabaseQuotaBlocked()) {
-    // Initial fetch
-    supabase
-      .from('crm_settings')
-      .select('data')
-      .eq('id', 'pipeline_stages')
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!error && data?.data?.stages && Array.isArray(data.data.stages)) {
-          applyStages(data.data.stages);
-        }
-      });
-
-    // Realtime subscription
-    channel = createRealtimeChannel('pipeline_stages')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'crm_settings', filter: 'id=eq.pipeline_stages' },
-        (payload) => {
-          const newData = payload.new as any;
-          const stages = newData?.data?.stages && Array.isArray(newData.data.stages)
-            ? newData.data.stages : DEFAULT_PIPELINE_STAGES;
-          applyStages(stages);
-        }
-      )
-      .subscribe();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pipeline_stages_updated', onStageUpdated);
   }
 
+  const stopCloud = pipelineStagesSyncStore.subscribeCloud();
+
   return () => {
-    unsubFirestore?.();
-    if (channel) supabase.removeChannel(channel);
-    window.removeEventListener('pipeline_stages_updated', save);
+    stopCloud();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pipeline_stages_updated', onStageUpdated);
+    }
   };
 }

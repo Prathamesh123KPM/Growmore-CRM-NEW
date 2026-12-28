@@ -1,4 +1,5 @@
 import { Lead } from '../types';
+import { renameStringFieldsInLeadsCollection } from '../utils/settingsRenameUtils';
 
 export interface PipelineStageConfig {
   id: string;
@@ -167,19 +168,68 @@ export function getStoredPipelineStages(): PipelineStageConfig[] {
 }
 
 /**
- * Saves updated pipeline stages to Settings.
- * Automatically reindexes positions and triggers cross-component updates.
+ * Propagates an edited pipeline stage name/capitalization across leads (`status` & `stage`).
  */
-export function saveStoredPipelineStages(stages: PipelineStageConfig[]): void {
+export function renamePipelineStageInLeadsCollection<T extends Record<string, any>>(
+  leads: T[],
+  oldName: string,
+  newName: string
+): { updatedLeads: T[]; changedLeads: T[] } {
+  return renameStringFieldsInLeadsCollection(leads, ['status', 'stage'], oldName, newName);
+}
+
+/**
+ * Sanitizes a raw pipeline stage array while preserving exact stage names & capitalization.
+ */
+export function sanitizePipelineStagesList(raw: unknown): PipelineStageConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: PipelineStageConfig[] = [];
+  const seenNames = new Set<string>();
+  raw.forEach((st: any) => {
+    if (!st || typeof st !== 'object') return;
+    const name = String(st.name || '').replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    const lower = name.toLowerCase();
+    if (seenNames.has(lower)) return;
+    seenNames.add(lower);
+    cleaned.push({
+      id: String(st.id || `ps_${cleaned.length + 1}`),
+      name,
+      color: typeof st.color === 'string' && st.color.trim() ? st.color.trim() : '#6366f1',
+      position: typeof st.position === 'number' ? st.position : cleaned.length + 1,
+      rotting: typeof st.rotting === 'number' ? st.rotting : Number(st.rotting) || 0,
+      ...(st.rottingDays !== undefined ? { rottingDays: Number(st.rottingDays) || 0 } : {}),
+    });
+  });
+  return cleaned
+    .sort((a, b) => (a.position || 0) - (b.position || 0))
+    .map((st, idx) => ({ ...st, position: idx + 1 }));
+}
+
+/**
+ * Saves updated pipeline stages to Settings.
+ * Automatically reindexes positions and triggers cross-component & server/cloud updates.
+ */
+export function saveStoredPipelineStages(
+  stages: PipelineStageConfig[],
+  options?: { renameMeta?: { oldName: string; newName: string }; cloudOrigin?: boolean }
+): void {
   if (typeof window === 'undefined') return;
   const reindexed = stages.map((st, idx) => ({
     ...st,
+    name: String(st.name || '').replace(/\s+/g, ' ').trim(),
     position: idx + 1
-  }));
+  })).filter(st => Boolean(st.name));
   try {
     const jsonStr = JSON.stringify(reindexed);
     localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, jsonStr);
-    window.dispatchEvent(new CustomEvent('pipeline_stages_updated', { detail: reindexed }));
+    const ev = Object.assign(
+      new CustomEvent('pipeline_stages_updated', {
+        detail: options?.renameMeta ? { stages: reindexed, renameMeta: options.renameMeta } : reindexed,
+      }),
+      options?.cloudOrigin ? { cloudOrigin: true } : {}
+    );
+    window.dispatchEvent(ev);
     window.dispatchEvent(new Event('storage'));
   } catch (err) {
     console.error('Failed to save pipeline stages:', err);
@@ -195,9 +245,11 @@ export function subscribeToPipelineStages(callback: (stages: PipelineStageConfig
   }
 
   const handleCustomEvent = (e: Event) => {
-    const custom = e as CustomEvent<PipelineStageConfig[]>;
-    if (custom.detail && Array.isArray(custom.detail)) {
+    const custom = e as CustomEvent<any>;
+    if (Array.isArray(custom.detail)) {
       callback(custom.detail);
+    } else if (custom.detail && Array.isArray(custom.detail.stages)) {
+      callback(custom.detail.stages);
     } else {
       callback(getStoredPipelineStages());
     }
