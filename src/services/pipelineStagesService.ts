@@ -47,13 +47,12 @@ export const DEFAULT_PIPELINE_STAGES: PipelineStageConfig[] = [
   { id: 'ps2', name: 'Attempted', color: '#eab308', position: 2, rotting: 2 },
   { id: 'ps3', name: 'Details Sent', color: '#06b6d4', position: 3, rotting: 5 },
   { id: 'ps4', name: 'Interested', color: '#0f766e', position: 4, rotting: 7 },
-  { id: 'ps_followup', name: 'Follow-up', color: '#1e3a8a', position: 5, rotting: 3 },
-  { id: 'ps_opportunity', name: 'Opportunity', color: '#a855f7', position: 6, rotting: 5 },
-  { id: 'ps5', name: 'Visit Scheduled', color: '#78350f', position: 7, rotting: 3 },
-  { id: 'ps6', name: 'Visit done', color: '#f97316', position: 8, rotting: 5 },
-  { id: 'ps_bookings', name: 'Booking', color: '#84cc16', position: 9, rotting: 0 },
-  { id: 'ps9', name: 'Deal Closed', color: '#22c55e', position: 10, rotting: 0 },
-  { id: 'ps10', name: 'Not Interested', color: '#ef4444', position: 11, rotting: 0 },
+  { id: 'ps_opportunity', name: 'Opportunity', color: '#a855f7', position: 5, rotting: 5 },
+  { id: 'ps5', name: 'Visit Scheduled', color: '#78350f', position: 6, rotting: 3 },
+  { id: 'ps6', name: 'Visit done', color: '#f97316', position: 7, rotting: 5 },
+  { id: 'ps_bookings', name: 'Booking', color: '#84cc16', position: 8, rotting: 0 },
+  { id: 'ps9', name: 'Deal Closed', color: '#22c55e', position: 9, rotting: 0 },
+  { id: 'ps10', name: 'Not Interested', color: '#ef4444', position: 10, rotting: 0 },
 ];
 
 /**
@@ -73,33 +72,17 @@ export function getStoredPipelineStages(): PipelineStageConfig[] {
           .filter(p => p && typeof p.name === 'string' && p.name.trim() !== '')
           .sort((a, b) => (a.position || 0) - (b.position || 0));
 
-        // Auto-heal legacy 9-stage default lists to include "Follow-up" while preserving custom stage lists
-        const hasFollowUp = stages.some(p => p.name.toLowerCase().includes('follow'));
-        const isLegacyDefaultNine =
-          stages.length === 9 &&
-          stages.some(p => p.name.toLowerCase() === 'interested') &&
-          stages.some(p => p.name.toLowerCase() === 'visit scheduled');
-        if (!hasFollowUp && isLegacyDefaultNine) {
-          const interestedIdx = stages.findIndex(p => p.name.toLowerCase() === 'interested');
-          const insertIdx = interestedIdx >= 0 ? interestedIdx + 1 : Math.min(4, stages.length);
-          stages.splice(insertIdx, 0, {
-            id: 'ps_followup',
-            name: 'Follow-up',
-            color: '#0284c7',
-            position: insertIdx + 1,
-            rotting: 3
-          });
-          stages = stages.map((st, i) => ({ ...st, position: i + 1 }));
-          try {
-            localStorage.setItem(PIPELINE_STAGES_STORAGE_KEY, JSON.stringify(stages));
-          } catch {}
-        }
-
-        // Auto-rename legacy "Bookings" -> "Booking", "Post Visit" -> "Visit done", and remove "Documentation"
+        // Auto-rename legacy "Bookings" -> "Booking", "Post Visit" -> "Visit done", and remove deprecated stages ("Documentation", "Follow-up")
         let stageListChanged = false;
         const filteredStages = stages
           .filter(st => {
-            if (st.name.trim().toLowerCase() === 'documentation') {
+            const lowerTrimmed = st.name.trim().toLowerCase();
+            if (
+              lowerTrimmed === 'documentation' ||
+              lowerTrimmed === 'follow-up' ||
+              lowerTrimmed === 'follow up' ||
+              lowerTrimmed === 'followup'
+            ) {
               stageListChanged = true;
               return false;
             }
@@ -190,6 +173,7 @@ export function sanitizePipelineStagesList(raw: unknown): PipelineStageConfig[] 
     const name = String(st.name || '').replace(/\s+/g, ' ').trim();
     if (!name) return;
     const lower = name.toLowerCase();
+    if (lower === 'follow-up' || lower === 'follow up' || lower === 'followup' || lower === 'documentation') return;
     if (seenNames.has(lower)) return;
     seenNames.add(lower);
     cleaned.push({
@@ -419,6 +403,7 @@ export function migrateLeadStage(
 
     // Semantic aliases when configuredStages uses custom stage names (e.g., "Site Visit done", "Booking Done", "Details Send", "Deal Cancel")
     const semanticGroups: Record<string, string[]> = {
+      'Follow-up': ['prospect', 'interested', 'opportunity', 'attempted', 'details send', 'details sent'],
       'Details Sent': ['details send', 'details sent', 'whatsapp', 'brochure sent'],
       'Interested': ['interested', 'opportunity', 'prospect', 'qualified'],
       'Visit Scheduled': ['visit scheduled', 'site visit scheduled', 'site visit'],

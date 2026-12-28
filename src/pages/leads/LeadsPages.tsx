@@ -1930,7 +1930,16 @@ export function DuplicateLeadsPage({
     }
 
     const isVisit = mode === 'visit';
-    const nextStage = resolveConfiguredStageName(isVisit ? 'Visit Scheduled' : 'Follow-up', pipelineStages);
+    const hasFollowUpStage = pipelineStages.some(s => s.name.toLowerCase().includes('follow'));
+    const fallbackStage =
+      lead.status && !String(lead.status).toLowerCase().includes('follow')
+        ? lead.status
+        : (pipelineStages.find(s => ['prospect', 'interested', 'opportunity'].includes(s.name.trim().toLowerCase()))?.name || pipelineStages[0]?.name || 'New Lead');
+    const nextStage = isVisit
+      ? resolveConfiguredStageName('Visit Scheduled', pipelineStages)
+      : hasFollowUpStage
+        ? resolveConfiguredStageName('Follow-up', pipelineStages)
+        : fallbackStage;
     const execName = currentUser?.name || lead.assignedTo || 'Executive';
 
     const newEntry: any = {

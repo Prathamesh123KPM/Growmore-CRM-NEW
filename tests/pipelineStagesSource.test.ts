@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_PIPELINE_STAGES,
   getStoredPipelineStages,
   saveStoredPipelineStages,
+  sanitizePipelineStagesList,
   subscribeToPipelineStages,
   migrateLeadStage,
   migrateLead,
@@ -17,6 +21,10 @@ import {
   PipelineStageConfig
 } from '../src/services/pipelineStagesService';
 import { Lead } from '../src/types';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
 
 // Setup Mock localStorage & window for Node test runner
 const mockStore: Record<string, string> = {};
@@ -62,21 +70,32 @@ const listeners: Record<string, Function[]> = {};
   }
 };
 
-test('Pipeline Stages Service: returns default canonical stages when storage is empty', () => {
+test('Pipeline Stages Service: returns default canonical stages without Follow-up when storage is empty', () => {
   mockLocalStorage.clear();
   const stages = getStoredPipelineStages();
-  assert.equal(stages.length, 11);
+  assert.equal(stages.length, 10);
   assert.equal(stages[0].name, 'New Lead');
   assert.equal(stages[1].name, 'Attempted');
   assert.equal(stages[2].name, 'Details Sent');
   assert.equal(stages[3].name, 'Interested');
-  assert.equal(stages[4].name, 'Follow-up');
-  assert.equal(stages[5].name, 'Opportunity');
-  assert.equal(stages[6].name, 'Visit Scheduled');
-  assert.equal(stages[7].name, 'Visit done');
-  assert.equal(stages[8].name, 'Booking');
-  assert.equal(stages[9].name, 'Deal Closed');
-  assert.equal(stages[10].name, 'Not Interested');
+  assert.equal(stages[4].name, 'Opportunity');
+  assert.equal(stages[5].name, 'Visit Scheduled');
+  assert.equal(stages[6].name, 'Visit done');
+  assert.equal(stages[7].name, 'Booking');
+  assert.equal(stages[8].name, 'Deal Closed');
+  assert.equal(stages[9].name, 'Not Interested');
+  assert.equal(stages.some(s => s.name.toLowerCase().includes('follow')), false);
+});
+
+test('Pipeline Stages Service: strips legacy Follow-up stage from stored lists', () => {
+  mockLocalStorage.clear();
+  mockLocalStorage.setItem('boss_crm_pipeline_stages_v2', JSON.stringify([
+    { id: 'ps1', name: 'New Lead', color: '#6366f1', position: 1 },
+    { id: 'ps_followup', name: 'Follow-up', color: '#1e3a8a', position: 2 },
+    { id: 'ps2', name: 'Prospect', color: '#f59e0b', position: 3 }
+  ]));
+  const stages = getStoredPipelineStages();
+  assert.deepEqual(stages.map(s => s.name), ['New Lead', 'Prospect']);
 });
 
 test('Pipeline Stages Service: saveStoredPipelineStages updates positions and triggers subscriber', () => {
@@ -252,4 +271,17 @@ test('Pipeline Stages Service: next unused color, deduplication, and saved badge
   assert.ok(badgeStyle.backgroundColor.startsWith('rgb('));
   assert.ok(badgeStyle.borderColor.startsWith('rgb('));
   assert.ok(badgeStyle.color.startsWith('rgb('));
+});
+
+test('Pipeline Stages Service & LeadsView: sanitizePipelineStagesList and LeadsView stage dropdowns exclude Follow-up', () => {
+  const sanitized = sanitizePipelineStagesList([
+    { id: '1', name: 'New Lead', color: '#6366f1', position: 1 },
+    { id: '2', name: 'Follow-up', color: '#1e3a8a', position: 2 },
+    { id: '3', name: 'Follow up', color: '#1e3a8a', position: 3 },
+    { id: '4', name: 'Prospect', color: '#f59e0b', position: 4 },
+  ]);
+  assert.deepEqual(sanitized.map(s => s.name), ['New Lead', 'Prospect']);
+
+  const leadsViewSrc = fs.readFileSync(path.join(ROOT, 'src/components/LeadsView.tsx'), 'utf8');
+  assert.equal(leadsViewSrc.includes('<option value="Follow-up"'), false);
 });

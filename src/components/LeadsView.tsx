@@ -1919,7 +1919,6 @@ export default function LeadsView({
     { id: 'Attempted', label: 'Mark as Attempted' },
     { id: 'Details Sent', label: 'Mark as Details Sent' },
     { id: 'Interested', label: 'Mark as Interested' },
-    { id: 'Follow-up', label: 'Schedule Follow-up' },
     { id: 'Visit Scheduled', label: 'Mark as Visit Scheduled' },
     { id: 'Visit done', label: 'Mark as Visit done' },
     { id: 'Booking' as LeadStatus, label: 'Mark as Booking' },
@@ -1946,11 +1945,15 @@ export default function LeadsView({
     const exact = stages.find(s => s.name.trim().toLowerCase() === rawLower);
     if (exact) return exact.name;
 
-    // 2. Follow-up aliases
+    // 2. Follow-up aliases (resolved to configured stage when Follow-up stage is not present)
     if (rawLower === 'follow-up' || rawLower === 'follow up' || rawLower === 'followup' || rawLower === 'followup scheduled' || rawLower === 'call scheduled' || rawLower.includes('follow')) {
       const fup = stages.find(s => s.name.toLowerCase().includes('follow'));
       if (fup) return fup.name;
-      return 'Follow-up';
+      return (
+        stages.find(s => ['prospect', 'interested', 'opportunity'].includes(s.name.trim().toLowerCase()))?.name ||
+        stages[0]?.name ||
+        'New Lead'
+      );
     }
 
     // 3. Revisit aliases (check before Visit done so Revisit maps cleanly)
@@ -4808,9 +4811,16 @@ export default function LeadsView({
       ? `🏢 Site Visit Scheduled (${siteVisitConfirmation}) for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`
       : `${typeIcons[followUpType] || followUpType} ${wasAlreadyFollowUpLead ? 'follow-up rescheduled' : 'follow-up scheduled'} for ${scheduledDateTimeStr} (${followUpTimezone}) by ${currentUser.name}.${followUpNotes ? ` Notes / Agenda: "${followUpNotes}"` : ''}`;
 
+    const hasFollowUpStage = pipelineStages.some(s => s.name.toLowerCase().includes('follow'));
+    const fallbackActiveStage =
+      followUpLead.status && !String(followUpLead.status).toLowerCase().includes('follow')
+        ? followUpLead.status
+        : (pipelineStages.find(s => ['prospect', 'interested', 'opportunity'].includes(s.name.trim().toLowerCase()))?.name || pipelineStages[0]?.name || 'New Lead');
     const resolvedStatus = (followUpType === 'Site Visit'
       ? resolveConfiguredStageName('Visit Scheduled', pipelineStages)
-      : resolveConfiguredStageName('Follow-up', pipelineStages)) as LeadStatus;
+      : hasFollowUpStage
+        ? resolveConfiguredStageName('Follow-up', pipelineStages)
+        : fallbackActiveStage) as LeadStatus;
 
     const updatedLead: Lead = {
       ...followUpLead,
@@ -6957,11 +6967,6 @@ export default function LeadsView({
                               {st.name}
                             </option>
                           ))}
-                          {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                            <option value="Follow-up" className="text-slate-900 bg-white font-bold">
-                              Follow-up
-                            </option>
-                          )}
                           {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
                             <option value="Revisit" className="text-slate-900 bg-white font-bold">
                               Revisit
@@ -6969,7 +6974,6 @@ export default function LeadsView({
                           )}
                           {curStageVal &&
                             !pipelineStages.some(st => st.name.trim().toLowerCase() === curStageVal.trim().toLowerCase()) &&
-                            !(curStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
                             !(curStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
                             <option value={curStageVal} className="text-slate-900 bg-white font-bold">
                               {curStageVal}
@@ -11325,11 +11329,6 @@ export default function LeadsView({
                                           {st.name}
                                         </option>
                                       ))}
-                                      {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                                        <option value="Follow-up" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
-                                          Follow-up
-                                        </option>
-                                      )}
                                       {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
                                         <option value="Revisit" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
                                           Revisit
@@ -11337,7 +11336,6 @@ export default function LeadsView({
                                       )}
                                       {rowStageVal &&
                                         !pipelineStages.some(st => st.name.trim().toLowerCase() === rowStageVal.trim().toLowerCase()) &&
-                                        !(rowStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
                                         !(rowStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
                                         <option value={rowStageVal} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold">
                                           {rowStageVal}
@@ -13430,11 +13428,6 @@ export default function LeadsView({
                             {st.name}
                           </option>
                         ))}
-                        {!pipelineStages.some(st => st.name.toLowerCase().includes('follow')) && (
-                          <option value="Follow-up">
-                            Follow-up
-                          </option>
-                        )}
                         {!pipelineStages.some(st => st.name.toLowerCase().includes('revisit')) && (
                           <option value="Revisit">
                             Revisit
@@ -13442,7 +13435,6 @@ export default function LeadsView({
                         )}
                         {editStageVal &&
                           !pipelineStages.some(st => st.name.trim().toLowerCase() === editStageVal.trim().toLowerCase()) &&
-                          !(editStageVal === 'Follow-up' && !pipelineStages.some(st => st.name.toLowerCase().includes('follow'))) &&
                           !(editStageVal === 'Revisit' && !pipelineStages.some(st => st.name.toLowerCase().includes('revisit'))) && (
                           <option value={editStageVal}>
                             {editStageVal}
