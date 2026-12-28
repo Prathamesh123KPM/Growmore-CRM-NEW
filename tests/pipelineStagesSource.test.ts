@@ -18,6 +18,10 @@ import {
   assignUniqueStageColors,
   normalizeHexColor,
   PIPELINE_STAGE_COLOR_PALETTE,
+  partitionLeadStagesForSelection,
+  hasLeadReachedSiteVisitStage,
+  isPostSiteVisitOutcomeStage,
+  canAssignPostSiteVisitStage,
   PipelineStageConfig
 } from '../src/services/pipelineStagesService';
 import { Lead } from '../src/types';
@@ -284,4 +288,81 @@ test('Pipeline Stages Service & LeadsView: sanitizePipelineStagesList and LeadsV
 
   const leadsViewSrc = fs.readFileSync(path.join(ROOT, 'src/components/LeadsView.tsx'), 'utf8');
   assert.equal(leadsViewSrc.includes('<option value="Follow-up"'), false);
+});
+
+test('Post-Site-Visit outcomes are separated from default stages and gated behind Site Visit stage', () => {
+  const configured: PipelineStageConfig[] = [
+    { id: '1', name: 'New Lead', color: '#6366f1', position: 1 },
+    { id: '2', name: 'Prospect', color: '#f59e0b', position: 2 },
+    { id: '3', name: 'Details Send', color: '#06b6d4', position: 3 },
+    { id: '4', name: 'Opportunity', color: '#475569', position: 4 },
+    { id: '5', name: 'Unqualified', color: '#ec4899', position: 5 },
+    { id: '6', name: 'Site Visit done', color: '#84cc16', position: 6 },
+    { id: '7', name: 'Revisit Done', color: '#14b8a6', position: 7 },
+    { id: '8', name: 'Lost', color: '#ef4444', position: 8 },
+    { id: '9', name: 'Booking Done', color: '#a855f7', position: 9 },
+    { id: '10', name: 'Deal Cancel', color: '#6366f1', position: 10 },
+  ];
+
+  const { mainStages, postVisitOutcomeStages } = partitionLeadStagesForSelection(configured);
+  assert.deepEqual(
+    mainStages.map(s => s.name),
+    ['New Lead', 'Prospect', 'Details Send', 'Opportunity', 'Site Visit done']
+  );
+  assert.deepEqual(
+    postVisitOutcomeStages.map(s => s.name),
+    ['Revisit Done', 'Booking Done', 'Lost', 'Unqualified', 'Deal Cancel']
+  );
+
+  for (const hiddenName of ['Lost', 'Unqualified', 'Booking Done', 'Deal Cancelled', 'Deal Cancel', 'Revisit Done']) {
+    assert.equal(isPostSiteVisitOutcomeStage(hiddenName), true);
+  }
+  assert.equal(isPostSiteVisitOutcomeStage('Site Visit done'), false);
+  assert.equal(isPostSiteVisitOutcomeStage('Opportunity'), false);
+
+  // Leads before Site Visit stage cannot access or transition to post-visit outcomes
+  const preVisitLead: Partial<Lead> = { id: 'l1', status: 'Prospect', stage: 'Prospect', siteVisitDone: false, visitHistory: [] };
+  assert.equal(hasLeadReachedSiteVisitStage(preVisitLead), false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Lost').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Unqualified').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Booking Done').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Deal Cancel').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Revisit Done').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Opportunity').allowed, true);
+
+  // Only cancelled visits do not count as reaching Site Visit
+  const cancelledVisitOnly: Partial<Lead> = {
+    id: 'l2',
+    status: 'Prospect',
+    visitHistory: [{ date: '2026-12-28', status: 'Cancelled' }],
+  };
+  assert.equal(hasLeadReachedSiteVisitStage(cancelledVisitOnly), false);
+
+  // Leads that reached Site Visit (Visit Scheduled / Site Visit done / visitHistory / siteVisitDone) unlock outcome dropdown
+  assert.equal(hasLeadReachedSiteVisitStage({ id: 'l3', status: 'Visit Scheduled' }), true);
+  assert.equal(hasLeadReachedSiteVisitStage({ id: 'l4', status: 'Site Visit done' as any, siteVisitDone: true }), true);
+  assert.equal(
+    hasLeadReachedSiteVisitStage({
+      id: 'l5',
+      status: 'Opportunity',
+      visitHistory: [{ date: '2026-12-28', status: 'Conducted' }],
+    }),
+    true
+  );
+  const visitedLead: Partial<Lead> = { id: 'l4', status: 'Site Visit done' as any, siteVisitDone: true };
+  for (const outcome of ['Lost', 'Unqualified', 'Booking Done', 'Deal Cancel', 'Revisit Done']) {
+    assert.equal(canAssignPostSiteVisitStage(visitedLead, outcome).allowed, true);
+  }
+
+  // Verify LeadsView & LeadsPages wire the split dropdown & Site Visit gate
+  const leadsViewSrc = fs.readFileSync(path.join(ROOT, 'src/components/LeadsView.tsx'), 'utf8');
+  assert.ok(leadsViewSrc.includes('partitionLeadStagesForSelection'));
+  assert.ok(leadsViewSrc.includes('hasLeadReachedSiteVisitStage'));
+  assert.ok(leadsViewSrc.includes('canAssignPostSiteVisitStage'));
+  assert.ok(leadsViewSrc.includes('Post-Visit Outcome'));
+
+  const leadsPagesSrc = fs.readFileSync(path.join(ROOT, 'src/pages/leads/LeadsPages.tsx'), 'utf8');
+  assert.ok(leadsPagesSrc.includes('partitionLeadStagesForSelection'));
+  assert.ok(leadsPagesSrc.includes('hasLeadReachedSiteVisitStage'));
+  assert.ok(leadsPagesSrc.includes('canAssignPostSiteVisitStage'));
 });

@@ -31,7 +31,7 @@ import { isDateExceeded } from '../../utils/dateUtils';
 import { formatDate, formatDateOnly, formatTimeOnly, formatNumber, formatINR, formatINRCompact, formatLeadId, getLeadAdminTooltip } from '../../utils/formatUtils';
 import { sanitizeLeadInsertTimestamps } from '../../utils/metaTimestampUtils';
 import { resolveFollowupNavigationTarget } from '../../utils/followupAccessUtils';
-import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageBadgeStyle, getNextAvailableStageColor, PipelineStageConfig } from '../../services/pipelineStagesService';
+import { getStoredPipelineStages, saveStoredPipelineStages, subscribeToPipelineStages, migrateLeadStage, resolveConfiguredStageName, getStageBadgeStyle, getNextAvailableStageColor, partitionLeadStagesForSelection, hasLeadReachedSiteVisitStage, isPostSiteVisitOutcomeStage, canAssignPostSiteVisitStage, PipelineStageConfig } from '../../services/pipelineStagesService';
 import {
   normalizePhone10,
   formatPhoneWithPlus91,
@@ -1413,6 +1413,10 @@ export function DuplicateLeadsPage({
   const [mergeSuccessToast, setMergeSuccessToast] = React.useState<string>('');
   const [dismissedRecordIds, setDismissedRecordIds] = React.useState<string[]>([]);
   const [pipelineStages, setPipelineStages] = React.useState<PipelineStageConfig[]>(() => getStoredPipelineStages());
+  const { mainStages: mainPipelineStages, postVisitOutcomeStages } = React.useMemo(
+    () => partitionLeadStagesForSelection(pipelineStages),
+    [pipelineStages]
+  );
   const [quickScheduleTarget, setQuickScheduleTarget] = React.useState<{ lead: Lead; mode: 'followup' | 'visit' } | null>(null);
   const [quickScheduleDate, setQuickScheduleDate] = React.useState<string>(() => new Date().toISOString().split('T')[0]);
   const [quickScheduleTime, setQuickScheduleTime] = React.useState<string>('11:00');
@@ -1821,6 +1825,11 @@ export function DuplicateLeadsPage({
     );
     if (!terminalPerm.allowed) {
       alert(terminalPerm.reason || 'This lead stage is locked.');
+      return;
+    }
+    const postVisitGate = canAssignPostSiteVisitStage(lead, nextStage);
+    if (!postVisitGate.allowed) {
+      alert(postVisitGate.reason || 'Outcome stages are accessible only after the lead reaches the Site Visit stage.');
       return;
     }
     const nowStr = formatDate(new Date());
@@ -2579,42 +2588,92 @@ export function DuplicateLeadsPage({
 
                           <td className="py-3 px-3 align-top whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             {(() => {
+                              const isCurOutcome = isPostSiteVisitOutcomeStage(currentStage);
+                              const reachedSiteVisit = hasLeadReachedSiteVisitStage(lead);
+                              const activeOutcome = postVisitOutcomeStages.find(
+                                st => st.name.trim().toLowerCase() === currentStage.trim().toLowerCase()
+                              );
                               const stageStyle = getStageBadgeStyle(currentStage, pipelineStages);
+                              const outcomeStyle = activeOutcome ? getStageBadgeStyle(activeOutcome.name, pipelineStages) : null;
                               return (
-                                <div className="relative inline-flex items-center">
-                                  <span
-                                    className="w-2 h-2 rounded-full absolute left-2 pointer-events-none"
-                                    style={{ backgroundColor: stageStyle.hex }}
-                                  />
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="relative inline-flex items-center">
+                                    <span
+                                      className="w-2 h-2 rounded-full absolute left-2 pointer-events-none"
+                                      style={{ backgroundColor: isCurOutcome ? '#94a3b8' : stageStyle.hex }}
+                                    />
+                                    <select
+                                      value={isCurOutcome ? '' : currentStage}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        if (!val) return;
+                                        if (val === '__custom_stage__') {
+                                          setCustomStageTargetLead(lead);
+                                          setCustomStageNameInput('');
+                                        } else {
+                                          handleReengagedStageChange(lead, val);
+                                        }
+                                      }}
+                                      style={
+                                        isCurOutcome
+                                          ? { backgroundColor: '#f8fafc', borderColor: '#cbd5e1', color: '#475569' }
+                                          : {
+                                              backgroundColor: stageStyle.backgroundColor,
+                                              borderColor: stageStyle.borderColor,
+                                              color: stageStyle.color
+                                            }
+                                      }
+                                      className="border font-bold rounded-xl pl-5 pr-2 py-1.5 text-xs focus:outline-none cursor-pointer max-w-[140px]"
+                                      title="Update stage to move lead out of Re-engaged Leads"
+                                    >
+                                      {isCurOutcome && (
+                                        <option value="" disabled className="bg-white text-slate-500">Main Stage...</option>
+                                      )}
+                                      {!isCurOutcome && !mainPipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                                        <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
+                                      )}
+                                      {mainPipelineStages.map(st => (
+                                        <option key={st.id} value={st.name} className="bg-white text-slate-900">
+                                          {st.name}
+                                        </option>
+                                      ))}
+                                      <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
+                                    </select>
+                                  </div>
                                   <select
-                                    value={currentStage}
+                                    value={activeOutcome ? activeOutcome.name : ''}
+                                    disabled={!reachedSiteVisit}
+                                    title={reachedSiteVisit ? 'Select Post-Visit Outcome' : 'Unlocks after Site Visit stage'}
                                     onClick={(e) => e.stopPropagation()}
                                     onChange={(e) => {
                                       const val = e.target.value;
-                                      if (val === '__custom_stage__') {
-                                        setCustomStageTargetLead(lead);
-                                        setCustomStageNameInput('');
-                                      } else {
-                                        handleReengagedStageChange(lead, val);
-                                      }
+                                      if (!val) return;
+                                      handleReengagedStageChange(lead, val);
                                     }}
-                                    style={{
-                                      backgroundColor: stageStyle.backgroundColor,
-                                      borderColor: stageStyle.borderColor,
-                                      color: stageStyle.color
-                                    }}
-                                    className="border font-bold rounded-xl pl-5 pr-2 py-1.5 text-xs focus:outline-none cursor-pointer max-w-[145px]"
-                                    title="Update stage to move lead out of Re-engaged Leads"
+                                    style={
+                                      outcomeStyle
+                                        ? {
+                                            backgroundColor: outcomeStyle.backgroundColor,
+                                            borderColor: outcomeStyle.borderColor,
+                                            color: outcomeStyle.color
+                                          }
+                                        : undefined
+                                    }
+                                    className={`border font-bold rounded-xl px-2 py-1.5 text-[11px] focus:outline-none max-w-[130px] ${
+                                      reachedSiteVisit
+                                        ? 'cursor-pointer bg-slate-50 border-slate-200 text-slate-700'
+                                        : 'cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400 opacity-70'
+                                    }`}
                                   >
-                                    {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
-                                      <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
-                                    )}
-                                    {pipelineStages.map(st => (
-                                      <option key={st.id} value={st.name} className="bg-white text-slate-900">
+                                    <option value="" className="bg-white text-slate-600">
+                                      {reachedSiteVisit ? 'Outcomes...' : '🔒 After Visit'}
+                                    </option>
+                                    {postVisitOutcomeStages.map(st => (
+                                      <option key={st.id || st.name} value={st.name} className="bg-white text-slate-900">
                                         {st.name}
                                       </option>
                                     ))}
-                                    <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
                                   </select>
                                 </div>
                               );
@@ -2770,38 +2829,85 @@ export function DuplicateLeadsPage({
 
                     <div className="grid grid-cols-1 gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                       {(() => {
+                        const isCurOutcome = isPostSiteVisitOutcomeStage(currentStage);
+                        const reachedSiteVisit = hasLeadReachedSiteVisitStage(lead);
+                        const activeOutcome = postVisitOutcomeStages.find(
+                          st => st.name.trim().toLowerCase() === currentStage.trim().toLowerCase()
+                        );
                         const mobStageStyle = getStageBadgeStyle(currentStage, pipelineStages);
+                        const mobOutcomeStyle = activeOutcome ? getStageBadgeStyle(activeOutcome.name, pipelineStages) : null;
                         return (
-                          <div className="relative flex items-center">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full absolute left-3 pointer-events-none"
-                              style={{ backgroundColor: mobStageStyle.hex }}
-                            />
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="relative flex items-center">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full absolute left-3 pointer-events-none"
+                                style={{ backgroundColor: isCurOutcome ? '#94a3b8' : mobStageStyle.hex }}
+                              />
+                              <select
+                                value={isCurOutcome ? '' : currentStage}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (!val) return;
+                                  if (val === '__custom_stage__') {
+                                    setCustomStageTargetLead(lead);
+                                    setCustomStageNameInput('');
+                                  } else {
+                                    handleReengagedStageChange(lead, val);
+                                  }
+                                }}
+                                style={
+                                  isCurOutcome
+                                    ? { backgroundColor: '#f8fafc', borderColor: '#cbd5e1', color: '#475569' }
+                                    : {
+                                        backgroundColor: mobStageStyle.backgroundColor,
+                                        borderColor: mobStageStyle.borderColor,
+                                        color: mobStageStyle.color
+                                      }
+                                }
+                                className="w-full border font-bold rounded-xl pl-7 pr-2 py-2 text-xs"
+                              >
+                                {isCurOutcome && (
+                                  <option value="" disabled className="bg-white text-slate-500">Main Stage...</option>
+                                )}
+                                {!isCurOutcome && !mainPipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
+                                  <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
+                                )}
+                                {mainPipelineStages.map(st => (
+                                  <option key={st.id} value={st.name} className="bg-white text-slate-900">{st.name}</option>
+                                ))}
+                                <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
+                              </select>
+                            </div>
                             <select
-                              value={currentStage}
+                              value={activeOutcome ? activeOutcome.name : ''}
+                              disabled={!reachedSiteVisit}
+                              title={reachedSiteVisit ? 'Select Post-Visit Outcome' : 'Unlocks after Site Visit stage'}
                               onChange={(e) => {
                                 const val = e.target.value;
-                                if (val === '__custom_stage__') {
-                                  setCustomStageTargetLead(lead);
-                                  setCustomStageNameInput('');
-                                } else {
-                                  handleReengagedStageChange(lead, val);
-                                }
+                                if (!val) return;
+                                handleReengagedStageChange(lead, val);
                               }}
-                              style={{
-                                backgroundColor: mobStageStyle.backgroundColor,
-                                borderColor: mobStageStyle.borderColor,
-                                color: mobStageStyle.color
-                              }}
-                              className="w-full border font-bold rounded-xl pl-7 pr-3 py-2 text-xs"
+                              style={
+                                mobOutcomeStyle
+                                  ? {
+                                      backgroundColor: mobOutcomeStyle.backgroundColor,
+                                      borderColor: mobOutcomeStyle.borderColor,
+                                      color: mobOutcomeStyle.color
+                                    }
+                                  : undefined
+                              }
+                              className={`w-full border font-bold rounded-xl px-2.5 py-2 text-xs ${
+                                reachedSiteVisit
+                                  ? 'cursor-pointer bg-slate-50 border-slate-200 text-slate-700'
+                                  : 'cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400 opacity-70'
+                              }`}
                             >
-                              {!pipelineStages.some(s => s.name.toLowerCase() === currentStage.toLowerCase()) && (
-                                <option value={currentStage} className="bg-white text-slate-900">{currentStage}</option>
-                              )}
-                              {pipelineStages.map(st => (
-                                <option key={st.id} value={st.name} className="bg-white text-slate-900">{st.name}</option>
+                              <option value="" className="bg-white text-slate-600">
+                                {reachedSiteVisit ? 'Outcomes...' : '🔒 After Visit'}
+                              </option>
+                              {postVisitOutcomeStages.map(st => (
+                                <option key={st.id || st.name} value={st.name} className="bg-white text-slate-900">{st.name}</option>
                               ))}
-                              <option value="__custom_stage__" className="bg-white text-slate-900">+ Add Custom Stage...</option>
                             </select>
                           </div>
                         );

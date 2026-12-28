@@ -634,3 +634,186 @@ export function getStageBadgeStyle(
     color: `rgb(${tr}, ${tg}, ${tb})`,
   };
 }
+
+interface PostVisitOutcomeDef {
+  id: string;
+  canonicalName: string;
+  fallbackColor: string;
+  aliases: string[];
+}
+
+const POST_VISIT_OUTCOME_DEFS: PostVisitOutcomeDef[] = [
+  {
+    id: 'outcome_revisit_done',
+    canonicalName: 'Revisit Done',
+    fallbackColor: '#14b8a6',
+    aliases: ['revisit done', 'revisit', 'revisit based', 're-visit'],
+  },
+  {
+    id: 'outcome_booking_done',
+    canonicalName: 'Booking Done',
+    fallbackColor: '#a855f7',
+    aliases: ['booking done', 'bookings done', 'booking', 'bookings', 'booked'],
+  },
+  {
+    id: 'outcome_lost',
+    canonicalName: 'Lost',
+    fallbackColor: '#ef4444',
+    aliases: ['lost'],
+  },
+  {
+    id: 'outcome_unqualified',
+    canonicalName: 'Unqualified',
+    fallbackColor: '#ec4899',
+    aliases: ['unqualified'],
+  },
+  {
+    id: 'outcome_deal_cancelled',
+    canonicalName: 'Deal Cancelled',
+    fallbackColor: '#881337',
+    aliases: ['deal cancelled', 'deal cancel', 'booking cancelled', 'booking cancel'],
+  },
+];
+
+const SITE_VISIT_REACHED_STAGE_NAMES = new Set([
+  'visit scheduled',
+  'visit schedule',
+  'site visit scheduled',
+  'site visit schedule',
+  'site visit',
+  'visit done',
+  'site visit done',
+  'visit completed',
+  'site visit completed',
+  'sv done',
+  'post visit',
+  'conducted',
+  'missed visit',
+  'missed site visit',
+  'did not visit',
+  'deal closed',
+  'won',
+  'booking pending approval',
+  'pending approval',
+]);
+
+/**
+ * Returns true if the stage belongs to the secondary post-Site-Visit outcomes
+ * (`Lost`, `Unqualified`, `Booking Done`, `Deal Cancelled` / `Deal Cancel`, `Revisit Done`).
+ */
+export function isPostSiteVisitOutcomeStage(stageName: string | null | undefined): boolean {
+  const lower = String(stageName || '').trim().toLowerCase();
+  if (!lower) return false;
+  return POST_VISIT_OUTCOME_DEFS.some(def => def.aliases.includes(lower));
+}
+
+/**
+ * Returns true only after a lead has reached (scheduled/conducted) the Site Visit stage
+ * or is already in a post-Site-Visit / outcome stage.
+ */
+export function hasLeadReachedSiteVisitStage(lead: Partial<Lead> | null | undefined): boolean {
+  if (!lead) return false;
+  if (lead.siteVisitDone) return true;
+  if (lead.siteVisitScheduledAt && String(lead.siteVisitScheduledAt).trim() !== '') {
+    return true;
+  }
+
+  const stageLower = String(lead.stage || '').trim().toLowerCase();
+  const statusLower = String(lead.status || '').trim().toLowerCase();
+  if (
+    SITE_VISIT_REACHED_STAGE_NAMES.has(stageLower) ||
+    SITE_VISIT_REACHED_STAGE_NAMES.has(statusLower) ||
+    isPostSiteVisitOutcomeStage(lead.stage) ||
+    isPostSiteVisitOutcomeStage(lead.status)
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(lead.visitHistory)) {
+    const hasNonCancelledVisit = lead.visitHistory.some((v: any) => {
+      if (!v) return false;
+      const vSt = String(v.status || '').trim().toLowerCase();
+      if (vSt === 'cancelled' || vSt === 'canceled') return false;
+      return Boolean(v.date || v.scheduledTime || vSt);
+    });
+    if (hasNonCancelledVisit) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Splits configured pipeline stages into:
+ * 1. `mainStages`: default stages shown in the primary lead stage dropdown
+ * 2. `postVisitOutcomeStages`: secondary outcomes (`Revisit Done`, `Booking Done`, `Lost`, `Unqualified`, `Deal Cancelled`)
+ */
+export function partitionLeadStagesForSelection(
+  pipelineStages: PipelineStageConfig[] = getStoredPipelineStages()
+): {
+  mainStages: PipelineStageConfig[];
+  postVisitOutcomeStages: PipelineStageConfig[];
+} {
+  const safeStages = Array.isArray(pipelineStages) ? pipelineStages : [];
+  const mainStages = safeStages.filter(st => !isPostSiteVisitOutcomeStage(st?.name));
+
+  const postVisitOutcomeStages: PipelineStageConfig[] = [];
+  const seenLowerNames = new Set<string>();
+
+  for (const def of POST_VISIT_OUTCOME_DEFS) {
+    const configuredMatch = safeStages.find(st =>
+      def.aliases.includes(String(st?.name || '').trim().toLowerCase())
+    );
+    const chosen: PipelineStageConfig = configuredMatch
+      ? configuredMatch
+      : {
+          id: def.id,
+          name: def.canonicalName,
+          color: def.fallbackColor,
+          position: 100 + postVisitOutcomeStages.length + 1,
+          rotting: 0,
+        };
+    const key = chosen.name.trim().toLowerCase();
+    if (!seenLowerNames.has(key)) {
+      seenLowerNames.add(key);
+      postVisitOutcomeStages.push(chosen);
+    }
+  }
+
+  // Preserve any additional custom outcome-classified stages configured in Settings
+  for (const st of safeStages) {
+    if (!st || !isPostSiteVisitOutcomeStage(st.name)) continue;
+    const key = st.name.trim().toLowerCase();
+    if (!seenLowerNames.has(key)) {
+      seenLowerNames.add(key);
+      postVisitOutcomeStages.push(st);
+    }
+  }
+
+  return { mainStages, postVisitOutcomeStages };
+}
+
+/**
+ * Guards stage transitions to post-Site-Visit outcomes unless the lead has reached Site Visit.
+ */
+export function canAssignPostSiteVisitStage(
+  lead: Partial<Lead> | null | undefined,
+  targetStage: string | null | undefined
+): { allowed: boolean; reason?: string } {
+  const target = String(targetStage || '').trim();
+  if (!target || !isPostSiteVisitOutcomeStage(target)) {
+    return { allowed: true };
+  }
+  const curStatus = String(lead?.status || '').trim().toLowerCase();
+  const curStage = String(lead?.stage || '').trim().toLowerCase();
+  const targetLower = target.toLowerCase();
+  if (curStatus === targetLower || curStage === targetLower) {
+    return { allowed: true };
+  }
+  if (!hasLeadReachedSiteVisitStage(lead)) {
+    return {
+      allowed: false,
+      reason: 'Lost, Unqualified, Booking Done, Deal Cancelled, and Revisit Done stages are accessible only after the lead reaches the Site Visit stage.',
+    };
+  }
+  return { allowed: true };
+}
