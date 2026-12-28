@@ -1139,7 +1139,7 @@ export function DashboardPage({
 
     // 1. Scan sourceLeads for future site visits & followups
     sourceLeads.forEach(l => {
-      if (!l || isBookedLead(l) || !isLeadAllowedInSchedule(l)) return;
+      if (!l || isBookedLead(l) || isLeadBookedOrTerminalForFollowUp(l) || !isLeadAllowedInSchedule(l)) return;
       const lStLower = String(l.status || '').toLowerCase().trim();
       if (['lost', 'unqualified', 'not interested', 'deal closed', 'won', 'booked', 'booking done', 'bookings done', 'deal cancel', 'deal cancelled', 'cancelled', 'did not respond'].includes(lStLower)) return;
 

@@ -23,6 +23,7 @@ import {
   resolveMissedLeadState,
 } from '../src/services/crmMetricsService';
 import { computeDashboardScheduleSummary } from '../src/utils/dashboardScheduleSummaryUtils';
+import { getCombinedSiteVisits } from '../src/services/siteVisitsService';
 import { getCombinedFollowups } from '../src/pages/conversations/ConversationsPages';
 import type { Lead, LeadStatus, Staff } from '../src/types';
 
@@ -374,5 +375,180 @@ test('Re-engagement, phone deduplication, and routing escalations never revert U
     const escResult = processSequentialLeadEscalations([terminalLead], [rule]);
     assert.equal(escResult.hasChanges, false);
     assert.equal(escResult.updatedLeads[0].status, stage);
+  }
+});
+
+test('Moving any lead to Lost or Unqualified clears all scheduled follow-ups & site visits from Today counts and pending lists across employees while retaining CRM history', () => {
+  const nowIst = new Date('2026-12-28T17:30:00+05:30');
+  const todayStr = '2026-12-28';
+
+  for (const terminalStage of ['Lost', 'Unqualified'] as const) {
+    const activeLeadWithBothTasks = makeBaseLead({
+      id: `ld_term_cleanup_${terminalStage.toLowerCase()}`,
+      name: `Lead ${terminalStage}`,
+      phone: '+91 98201 88899',
+      branch: 'Boisar',
+      assignedTo: 'Nitu Rajbhar',
+      assignedStaffId: 'emp_exec_boisar',
+      status: 'Visit Scheduled',
+      stage: 'Visit Scheduled',
+      nextFollowUpDate: `${todayStr} 18:00`,
+      siteVisitScheduledAt: `${todayStr} 16:30`,
+      followUpNotificationStatus: 'Pending',
+      siteVisitNotificationStatus: 'Pending',
+      notes: 'Original client requirement note',
+      changeLogs: [
+        {
+          id: 'log_prior',
+          timestamp: '2026-12-27 11:00 AM',
+          user: 'Nitu Rajbhar',
+          role: 'Sales Executive',
+          action: 'Site Visit Scheduled',
+          details: 'Scheduled visit for Dec 28.',
+        },
+      ],
+      followUpHistory: [
+        {
+          id: 'fup_old_done',
+          date: '2026-12-26',
+          scheduledTime: '11:00 AM',
+          notes: 'Initial intro call',
+          status: 'Conducted',
+          completed: true,
+        },
+        {
+          id: 'fup_today_pending',
+          date: todayStr,
+          nextFollowUpDate: `${todayStr} 18:00`,
+          scheduledTime: '06:00 PM',
+          notes: 'Confirm site visit slot',
+          status: 'Pending',
+          assignedTo: 'Nitu Rajbhar',
+        },
+      ],
+      visitHistory: [
+        {
+          date: todayStr,
+          scheduledTime: '04:30 PM',
+          status: 'Scheduled',
+          propertyName: 'Growmore Heights',
+        },
+      ],
+      lastFollowUp: {
+        date: todayStr,
+        nextFollowUpDate: `${todayStr} 18:00`,
+        notes: 'Confirm site visit slot',
+        status: 'Pending',
+      },
+    });
+
+    // Before moving to Lost / Unqualified: shows up in Today counts & pending task lists
+    const beforeSummary = computeDashboardScheduleSummary([activeLeadWithBothTasks], {
+      currentUser: ADMIN_USER,
+      isAdmin: true,
+      dateFilter: 'Today',
+      now: nowIst,
+    });
+    assert.equal(beforeSummary.followUpCount, 1);
+    assert.equal(beforeSummary.siteVisitScheduleCount, 1);
+    assert.equal(getTodayFollowupsMetric([activeLeadWithBothTasks], { userRole: 'Admin', now: nowIst }).count, 1);
+    assert.equal(
+      getCombinedFollowups({}, [activeLeadWithBothTasks]).filter(f => f.status === 'Pending').length,
+      1
+    );
+    assert.equal(
+      getCombinedSiteVisits({}, [activeLeadWithBothTasks], nowIst).filter(v => ['Pending', 'Scheduled'].includes(v.status)).length,
+      1
+    );
+
+    // Transition to Lost / Unqualified via terminal cleanup + resolveMissedLeadState
+    const cleanedLead = resolveMissedLeadState(
+      {
+        ...activeLeadWithBothTasks,
+        ...buildTerminalLeadStageCleanupPatch(activeLeadWithBothTasks, terminalStage),
+      },
+      terminalStage
+    );
+
+    // 1. All active schedule timestamps & notification flags cleared
+    assert.equal(cleanedLead.status, terminalStage);
+    assert.equal(cleanedLead.nextFollowUpDate, undefined);
+    assert.equal(cleanedLead.siteVisitScheduledAt, undefined);
+    assert.equal(cleanedLead.followUpNotificationStatus, 'Stopped');
+    assert.equal(cleanedLead.siteVisitNotificationStatus, 'Stopped');
+
+    // 2. Removed completely from Today counts, pending task lists, notifications, & even stale device overrides
+    const afterSummaryAdmin = computeDashboardScheduleSummary([cleanedLead], {
+      currentUser: ADMIN_USER,
+      isAdmin: true,
+      dateFilter: 'Today',
+      now: nowIst,
+    });
+    const afterSummaryBranchHead = computeDashboardScheduleSummary([cleanedLead], {
+      currentUser: BOISAR_HEAD,
+      isAdmin: false,
+      branch: 'Boisar',
+      dateFilter: 'Today',
+      now: nowIst,
+    });
+    const afterSummaryExec = computeDashboardScheduleSummary([cleanedLead], {
+      currentUser: BOISAR_EXEC,
+      isAdmin: false,
+      dateFilter: 'Today',
+      now: nowIst,
+    });
+    assert.equal(afterSummaryAdmin.followUpCount, 0);
+    assert.equal(afterSummaryAdmin.siteVisitScheduleCount, 0);
+    assert.equal(afterSummaryBranchHead.followUpCount, 0);
+    assert.equal(afterSummaryBranchHead.siteVisitScheduleCount, 0);
+    assert.equal(afterSummaryExec.followUpCount, 0);
+    assert.equal(afterSummaryExec.siteVisitScheduleCount, 0);
+
+    assert.equal(getTodayFollowupsMetric([cleanedLead], { userRole: 'Admin', now: nowIst }).count, 0);
+    assert.equal(getMissedFollowupsMetric([cleanedLead], { userRole: 'Admin', now: nowIst }).count, 0);
+    assert.equal(getUpcomingFollowupsMetric([cleanedLead], { userRole: 'Admin', now: nowIst }).count, 0);
+    assert.equal(hasFutureActivity(cleanedLead), false);
+    assert.equal(isLeadEligibleForFollowUpNotification(cleanedLead, `${todayStr} 18:00`), false);
+    assert.equal(
+      isLeadEligibleForFollowUpNotification(cleanedLead, `${todayStr} 16:30`, { followUpType: 'Site Visit' }),
+      false
+    );
+
+    const staleFollowupOverrides = {
+      [cleanedLead.id]: {
+        leadId: cleanedLead.id,
+        rawLeadId: cleanedLead.id,
+        leadName: cleanedLead.name,
+        phone: cleanedLead.phone,
+        status: 'Pending',
+        dueOn: todayStr,
+      },
+    };
+    const staleSiteVisitOverrides: Record<string, any> = {
+      [String(cleanedLead.id)]: {
+        leadId: cleanedLead.id,
+        realLeadId: cleanedLead.id,
+        leadName: cleanedLead.name,
+        phone: cleanedLead.phone,
+        status: 'Pending' as const,
+        scheduledOn: todayStr,
+      },
+    };
+    assert.equal(getCombinedFollowups(staleFollowupOverrides, [cleanedLead]).length, 0);
+    assert.equal(
+      getCombinedSiteVisits(staleSiteVisitOverrides, [cleanedLead], nowIst).filter(
+        v => ['Pending', 'Scheduled', 'Missed'].includes(v.status)
+      ).length,
+      0
+    );
+
+    // 3. Lead CRM history is fully retained (notes, changeLogs, previous conducted follow-up, and cancelled task history entries)
+    assert.equal(cleanedLead.notes, 'Original client requirement note');
+    assert.equal(cleanedLead.changeLogs.length, 1);
+    assert.equal(cleanedLead.followUpHistory.length, 2);
+    assert.equal(cleanedLead.followUpHistory[0].status, 'Conducted');
+    assert.equal(cleanedLead.followUpHistory[1].status, 'Cancelled');
+    assert.equal(cleanedLead.visitHistory.length, 1);
+    assert.equal(cleanedLead.visitHistory[0].status, 'Cancelled');
   }
 });

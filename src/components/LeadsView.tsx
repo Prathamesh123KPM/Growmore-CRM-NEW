@@ -2283,6 +2283,12 @@ export default function LeadsView({
     }
 
     const resolvedLead: Lead = resolveMissedLeadState(updatedLead, targetStatus);
+    if (isEnteringTerminal) {
+      delete resolvedLead.nextFollowUpDate;
+      delete (resolvedLead as any).scheduledDate;
+      delete (resolvedLead as any).followUpDate;
+      delete resolvedLead.siteVisitScheduledAt;
+    }
 
     onUpdateLead(resolvedLead);
     if (selectedLead && (selectedLead.id === leadToUpdate.id || (selectedLead as any).displayId === leadToUpdate.id)) {
@@ -2349,25 +2355,49 @@ export default function LeadsView({
           localStorage.setItem('boss_crm_bookings_v2', JSON.stringify(filtered));
         }
       } catch (err) {}
+
+      if (isEnteringTerminal) {
+        try {
+          const savedVisits = localStorage.getItem('growmore_site_visit_records_v1');
+          if (savedVisits) {
+            const visitsMap = JSON.parse(savedVisits);
+            const cleanId = (leadToUpdate.id || '').replace('#', '').trim();
+            const terminalVisitSt = newStatusLower === 'lost' ? 'Lost' : (newStatusLower === 'unqualified' || newStatusLower === 'not interested' ? 'Unqualified' : 'Cancelled');
+            const patch = { status: terminalVisitSt, resolved: true, isMissed: false, cancelledAt: nowStr };
+            if (visitsMap[cleanId]) visitsMap[cleanId] = { ...visitsMap[cleanId], ...patch };
+            if (visitsMap[leadToUpdate.id]) visitsMap[leadToUpdate.id] = { ...visitsMap[leadToUpdate.id], ...patch };
+            if (leadToUpdate.phone) {
+              const p = String(leadToUpdate.phone).replace(/\D/g, '').slice(-10);
+              if (p && visitsMap[p]) visitsMap[p] = { ...visitsMap[p], ...patch };
+            }
+            localStorage.setItem('growmore_site_visit_records_v1', JSON.stringify(visitsMap));
+          }
+        } catch (err) {}
+      }
     }
 
     try {
       const savedFollowups = localStorage.getItem('growmore_followup_records_v1');
       const followupsMap = savedFollowups ? JSON.parse(savedFollowups) : {};
       const cleanId = (leadToUpdate.id || '').replace('#', '').trim();
-      const fupStatus = newStatus === 'Ringing' ? 'Did Not Respond' : 'Conducted';
+      const fupStatus = isEnteringTerminal
+        ? (newStatusLower === 'lost' ? 'Lost' : (newStatusLower === 'unqualified' ? 'Unqualified' : (isBooked ? 'Booked' : 'Cancelled')))
+        : (newStatus === 'Ringing' ? 'Did Not Respond' : 'Conducted');
       followupsMap[cleanId] = {
         lastCallOutcome: `Stage changed to ${newStatus}`,
         lastCallDate: nowStr,
         conductedBy: currentUser.name,
         followupStatus: fupStatus,
-        status: 'Completed',
+        status: isEnteringTerminal && !isBooked ? 'Cancelled' : 'Completed',
         resolved: true,
+        cancelled: isEnteringTerminal && !isBooked,
         isMissed: false,
         stage: newStatus
       };
       if (leadToUpdate.phone) {
+        const p = String(leadToUpdate.phone).replace(/\D/g, '').slice(-10);
         followupsMap[leadToUpdate.phone] = followupsMap[cleanId];
+        if (p) followupsMap[p] = followupsMap[cleanId];
       }
       localStorage.setItem('growmore_followup_records_v1', JSON.stringify(followupsMap));
       window.dispatchEvent(new Event('storage'));
@@ -5048,6 +5078,9 @@ export default function LeadsView({
       ...buildTerminalLeadStageCleanupPatch(updatedLeadBase, targetStatus),
     };
     delete updatedLead.nextFollowUpDate;
+    delete (updatedLead as any).scheduledDate;
+    delete (updatedLead as any).followUpDate;
+    delete updatedLead.siteVisitScheduledAt;
     stopScheduledFollowUpReminders({
       leadId: unqualifiedTargetLead.id,
       displayId: (unqualifiedTargetLead as any).displayId,
@@ -5072,6 +5105,10 @@ export default function LeadsView({
     } catch (e) {}
 
     const resolvedLead: Lead = resolveMissedLeadState(updatedLead, targetStatus);
+    delete resolvedLead.nextFollowUpDate;
+    delete (resolvedLead as any).scheduledDate;
+    delete (resolvedLead as any).followUpDate;
+    delete resolvedLead.siteVisitScheduledAt;
     onUpdateLead(resolvedLead);
     if (activeDetailLead && activeDetailLead.id === unqualifiedTargetLead.id) {
       setActiveDetailLead(resolvedLead);
@@ -5084,6 +5121,29 @@ export default function LeadsView({
     }
 
     try {
+      const savedVisits = localStorage.getItem('growmore_site_visit_records_v1');
+      if (savedVisits) {
+        const visitsMap = JSON.parse(savedVisits);
+        const cleanId = (unqualifiedTargetLead.id || '').replace('#', '').trim();
+        const terminalVisitStatus = String(targetStatus).toLowerCase().trim() === 'lost' ? 'Lost' : 'Unqualified';
+        const visitPatch = {
+          status: terminalVisitStatus,
+          resolved: true,
+          isMissed: false,
+          cancelledAt: nowStr,
+          notes: `${terminalVisitStatus}: ${finalReason}`,
+        };
+        if (visitsMap[cleanId]) visitsMap[cleanId] = { ...visitsMap[cleanId], ...visitPatch };
+        if (visitsMap[unqualifiedTargetLead.id]) visitsMap[unqualifiedTargetLead.id] = { ...visitsMap[unqualifiedTargetLead.id], ...visitPatch };
+        if (unqualifiedTargetLead.phone) {
+          const p = String(unqualifiedTargetLead.phone).replace(/\D/g, '').slice(-10);
+          if (p && visitsMap[p]) visitsMap[p] = { ...visitsMap[p], ...visitPatch };
+        }
+        localStorage.setItem('growmore_site_visit_records_v1', JSON.stringify(visitsMap));
+      }
+    } catch (e) {}
+
+    try {
       const savedFollowups = localStorage.getItem('growmore_followup_records_v1');
       const followupsMap = savedFollowups ? JSON.parse(savedFollowups) : {};
       const cleanId = (unqualifiedTargetLead.id || '').replace('#', '').trim();
@@ -5092,15 +5152,21 @@ export default function LeadsView({
         ...existingFup,
         leadId: unqualifiedTargetLead.id,
         leadName: unqualifiedTargetLead.name,
-        status: 'Completed',
+        status: 'Cancelled',
         followupStatus: targetStatus === 'Lost' ? 'Lost' : 'Unqualified',
         resolved: true,
+        cancelled: true,
         isMissed: false,
+        cancelledAt: nowStr,
         stage: targetStatus,
         notes: `Unqualified / Lost: ${finalReason}`
       };
       followupsMap[cleanId] = updatedFup;
       followupsMap[unqualifiedTargetLead.id] = updatedFup;
+      if (unqualifiedTargetLead.phone) {
+        const p = String(unqualifiedTargetLead.phone).replace(/\D/g, '').slice(-10);
+        if (p) followupsMap[p] = updatedFup;
+      }
       localStorage.setItem('growmore_followup_records_v1', JSON.stringify(followupsMap));
       window.dispatchEvent(new Event('storage'));
       window.dispatchEvent(new CustomEvent('leads_updated'));

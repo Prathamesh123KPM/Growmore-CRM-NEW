@@ -173,13 +173,14 @@ export function getCombinedSiteVisits(
           const staffId = merged.assignedStaffId || merged.siteVisitConductedBy;
 
           const st = String(merged.status || merged.stage || '').toLowerCase().trim();
+          const isTerminalNonBookedLead = isLeadBookedOrTerminalForFollowUp(merged) && !isBookedLead(merged);
           const hasSiteVisitHistory = (merged.visitHistory && merged.visitHistory.length > 0) ||
             (merged.followUpHistory && merged.followUpHistory.some((f: any) => f.type === 'Site Visit' || (f.notes || '').toLowerCase().includes('site visit')));
 
-          const scheduledVisitDate = getScheduledSiteVisitDate(merged);
+          const scheduledVisitDate = isTerminalNonBookedLead ? null : getScheduledSiteVisitDate(merged);
           const isMissedVisit = isLeadMissedSiteVisit(merged, now);
 
-          const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || !!merged.siteVisitScheduledAt;
+          const isVisitDone = merged.siteVisitDone || st === 'visit done' || st === 'site visit' || st === 'post visit' || st === 'sv done' || st === 'visit scheduled' || isMissedVisit || hasSiteVisitHistory || (!isTerminalNonBookedLead && !!merged.siteVisitScheduledAt);
 
           if (isVisitDone && !isBookedLead(merged)) {
             const leadName = merged.name || merged.leadName || '';
@@ -202,7 +203,13 @@ export function getCombinedSiteVisits(
                 (latestVisitStatus === 'cancelled' || latestVisitStatus === 'canceled' || st === 'visit cancelled' || st === 'site visit cancelled');
 
               let visitStatus: SiteVisitRecord['status'] = 'Pending';
-              if (isExplicitlyConducted) {
+              if (st === 'lost') {
+                visitStatus = 'Lost';
+              } else if (st === 'unqualified' || st === 'not interested' || st === 'dead / no response') {
+                visitStatus = 'Unqualified';
+              } else if (isTerminalNonBookedLead) {
+                visitStatus = 'Cancelled';
+              } else if (isExplicitlyConducted) {
                 visitStatus = 'Conducted';
               } else if (isExplicitlyCancelled) {
                 visitStatus = 'Cancelled';
@@ -212,10 +219,6 @@ export function getCombinedSiteVisits(
                 visitStatus = 'Did Not Visit';
               } else if (st === 'booked') {
                 visitStatus = 'Booked';
-              } else if (st === 'lost') {
-                visitStatus = 'Lost';
-              } else if (st === 'unqualified') {
-                visitStatus = 'Unqualified';
               } else {
                 visitStatus = 'Pending';
               }
@@ -290,20 +293,65 @@ export function getCombinedSiteVisits(
   } catch (e) { }
 
   const allCrmLeads = (customLeads !== undefined) ? customLeads : getStoredCrmLeadsFallback();
-  // Build a fast lookup set of booked lead identifiers for O(1) checks instead of O(N*M)
+  // Build fast lookup sets of booked & Lost/Unqualified lead identifiers
   const bookedLeadKeys = new Set<string>();
+  const terminalStatusByKey = new Map<string, 'Lost' | 'Unqualified' | 'Cancelled'>();
+  const addLeadKey = (key: any, terminalLabel?: 'Lost' | 'Unqualified' | 'Cancelled') => {
+    const clean = String(key || '').replace('#', '').trim().toLowerCase();
+    if (!clean) return;
+    if (terminalLabel) {
+      terminalStatusByKey.set(clean, terminalLabel);
+    } else {
+      bookedLeadKeys.add(clean);
+    }
+  };
   allCrmLeads.forEach((l: any) => {
     if (isBookedLead(l)) {
-      if (l.id) bookedLeadKeys.add(String(l.id).replace('#', '').trim().toLowerCase());
-      if (l.displayId) bookedLeadKeys.add(String(l.displayId).replace('#', '').trim().toLowerCase());
-      if (l.name) bookedLeadKeys.add(String(l.name).trim().toLowerCase());
+      addLeadKey(l.id);
+      addLeadKey(l.displayId);
+      addLeadKey(l.name);
+      return;
+    }
+    if (isLeadBookedOrTerminalForFollowUp(l)) {
+      const stLower = String(l.status || l.stage || '').toLowerCase().trim();
+      const label: 'Lost' | 'Unqualified' | 'Cancelled' =
+        stLower === 'lost'
+          ? 'Lost'
+          : stLower === 'unqualified' || stLower === 'not interested' || stLower === 'dead / no response'
+            ? 'Unqualified'
+            : 'Cancelled';
+      addLeadKey(l.id, label);
+      addLeadKey(l.displayId, label);
+      addLeadKey(l.name, label);
+      const phone10 = String(l.phone || '').replace(/\D/g, '').slice(-10);
+      if (phone10) terminalStatusByKey.set(phone10, label);
     }
   });
 
-  return combined.filter(v => {
-    if (v.status === 'Booked') return false;
-    const cleanId = (v.leadId || '').replace('#', '').trim().toLowerCase();
-    const cleanName = (v.leadName || '').trim().toLowerCase();
-    return !bookedLeadKeys.has(cleanId) && !bookedLeadKeys.has(cleanName);
-  });
+  return combined
+    .filter(v => {
+      if (v.status === 'Booked') return false;
+      const cleanId = (v.leadId || '').replace('#', '').trim().toLowerCase();
+      const realId = ((v as any).realLeadId || '').replace('#', '').trim().toLowerCase();
+      const cleanName = (v.leadName || '').trim().toLowerCase();
+      return !bookedLeadKeys.has(cleanId) && !bookedLeadKeys.has(realId) && !bookedLeadKeys.has(cleanName);
+    })
+    .map(v => {
+      const cleanId = (v.leadId || '').replace('#', '').trim().toLowerCase();
+      const realId = ((v as any).realLeadId || '').replace('#', '').trim().toLowerCase();
+      const cleanName = (v.leadName || '').trim().toLowerCase();
+      const phone10 = String(v.phone || '').replace(/\D/g, '').slice(-10);
+      const terminalLabel =
+        terminalStatusByKey.get(realId) ||
+        terminalStatusByKey.get(cleanId) ||
+        (phone10 ? terminalStatusByKey.get(phone10) : undefined) ||
+        terminalStatusByKey.get(cleanName);
+      if (terminalLabel) {
+        const vStatusLower = String(v.status || '').toLowerCase().trim();
+        if (['pending', 'scheduled', 'missed', 'upcoming', ''].includes(vStatusLower)) {
+          return { ...v, status: terminalLabel };
+        }
+      }
+      return v;
+    });
 }

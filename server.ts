@@ -2673,13 +2673,20 @@ app.post('/api/leads/batch-update', (req, res) => {
     batchLeads.forEach(incoming => {
       if (!incoming || !incoming.id) return;
       const existing = leadMap.get(incoming.id);
-      const merged: any = existing ? { ...existing, ...incoming } : { ...incoming };
+      let merged: any = existing ? { ...existing, ...incoming } : { ...incoming };
       if (('nextFollowUpDate' in incoming && !incoming.nextFollowUpDate) || (String(incoming.followUpNotificationStatus || '').toLowerCase().trim() === 'stopped' && !incoming.nextFollowUpDate)) {
         delete merged.nextFollowUpDate;
         delete merged.scheduledDate;
         delete merged.followUpDate;
       }
       if (('siteVisitScheduledAt' in incoming && !incoming.siteVisitScheduledAt) || ((incoming.siteVisitDone === true || String(incoming.siteVisitNotificationStatus || '').toLowerCase().trim() === 'stopped') && !incoming.siteVisitScheduledAt)) {
+        delete merged.siteVisitScheduledAt;
+      }
+      if (isLeadBookedOrTerminalForFollowUp(merged)) {
+        merged = { ...merged, ...buildTerminalLeadStageCleanupPatch(merged, merged.status) };
+        delete merged.nextFollowUpDate;
+        delete merged.scheduledDate;
+        delete merged.followUpDate;
         delete merged.siteVisitScheduledAt;
       }
       leadMap.set(incoming.id, merged);

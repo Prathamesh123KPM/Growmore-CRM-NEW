@@ -176,6 +176,12 @@ export function buildServerSyncLeadPayload(lead: Lead): Record<string, any> {
   if (!('nextFollowUpDate' in payload) || !payload.nextFollowUpDate) {
     payload.nextFollowUpDate = null;
   }
+  if (!('scheduledDate' in payload) || !(payload as any).scheduledDate) {
+    (payload as any).scheduledDate = null;
+  }
+  if (!('followUpDate' in payload) || !(payload as any).followUpDate) {
+    (payload as any).followUpDate = null;
+  }
   if (!('siteVisitScheduledAt' in payload) || !payload.siteVisitScheduledAt) {
     payload.siteVisitScheduledAt = null;
   }

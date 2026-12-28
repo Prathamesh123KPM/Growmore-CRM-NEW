@@ -184,16 +184,39 @@ export function isLockedTerminalLeadStage(leadOrStatus: any): boolean {
 
 /**
  * Cleans up all active/pending follow-up schedules, visit schedules, and reminders
- * whenever a lead is in Unqualified, Lost, or Booking stages.
+ * whenever a lead is in Unqualified, Lost, or Booking stages, while preserving history.
  */
 export function buildTerminalLeadStageCleanupPatch(lead: any, targetStatus?: string) {
   const nowStr = formatDate(new Date());
   const nowIso = new Date().toISOString();
   const finalStatus = targetStatus || lead?.status;
+  const finalLower = String(finalStatus || '').toLowerCase().trim();
+  const isLostOrUnqualifiedOrCancelled =
+    finalLower === 'lost' ||
+    finalLower === 'unqualified' ||
+    finalLower === 'not interested' ||
+    finalLower === 'dead / no response' ||
+    finalLower === 'deal cancel' ||
+    finalLower === 'deal cancelled' ||
+    finalLower === 'booking cancel' ||
+    finalLower === 'booking cancelled' ||
+    finalLower === 'cancelled';
 
   const updatedFollowUpHistory = (Array.isArray(lead?.followUpHistory) ? lead.followUpHistory : []).map((item: any) => {
     if (!item) return item;
     if (isFollowUpItemCompletedOrStopped(item)) return item;
+    if (isLostOrUnqualifiedOrCancelled) {
+      return {
+        ...item,
+        status: 'Cancelled',
+        completed: true,
+        resolved: true,
+        cancelled: true,
+        isMissed: false,
+        notificationStatus: 'Stopped',
+        cancelledAt: item.cancelledAt || nowStr,
+      };
+    }
     return {
       ...item,
       status: 'Completed',
@@ -209,22 +232,42 @@ export function buildTerminalLeadStageCleanupPatch(lead: any, targetStatus?: str
     if (!v) return v;
     const vSt = String(v.status || '').toLowerCase().trim();
     if (vSt === 'scheduled' || vSt === 'pending' || vSt === 'missed' || vSt === '') {
-      return { ...v, status: 'Completed', resolved: true };
+      return isLostOrUnqualifiedOrCancelled
+        ? { ...v, status: 'Cancelled', resolved: true, cancelledAt: v.cancelledAt || nowStr }
+        : { ...v, status: 'Completed', resolved: true };
     }
     return v;
   });
 
   const updatedLastFollowUp = lead?.lastFollowUp
-    ? {
-        ...lead.lastFollowUp,
-        status: 'Completed',
-        completed: true,
-        resolved: true,
-        isMissed: false,
-        notificationStatus: 'Stopped',
-        completedAt: lead.lastFollowUp.completedAt || nowStr,
-        nextFollowUpDate: undefined,
-      }
+    ? isFollowUpItemCompletedOrStopped(lead.lastFollowUp)
+      ? {
+          ...lead.lastFollowUp,
+          notificationStatus: 'Stopped',
+          nextFollowUpDate: undefined,
+        }
+      : isLostOrUnqualifiedOrCancelled
+        ? {
+            ...lead.lastFollowUp,
+            status: 'Cancelled',
+            completed: true,
+            resolved: true,
+            cancelled: true,
+            isMissed: false,
+            notificationStatus: 'Stopped',
+            cancelledAt: lead.lastFollowUp.cancelledAt || nowStr,
+            nextFollowUpDate: undefined,
+          }
+        : {
+            ...lead.lastFollowUp,
+            status: 'Completed',
+            completed: true,
+            resolved: true,
+            isMissed: false,
+            notificationStatus: 'Stopped',
+            completedAt: lead.lastFollowUp.completedAt || nowStr,
+            nextFollowUpDate: undefined,
+          }
     : undefined;
 
   return {

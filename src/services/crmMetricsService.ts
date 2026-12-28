@@ -142,20 +142,55 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
 
   if (!isTargetMissed) {
     const nowStr = formatDate(new Date());
+    const finalStatusLower = String(finalStatus || '').toLowerCase().trim();
+    const isLostOrUnqualifiedOrCancelled =
+      finalStatusLower === 'lost' ||
+      finalStatusLower === 'unqualified' ||
+      finalStatusLower === 'not interested' ||
+      finalStatusLower === 'dead / no response' ||
+      finalStatusLower === 'deal cancel' ||
+      finalStatusLower === 'deal cancelled' ||
+      finalStatusLower === 'booking cancel' ||
+      finalStatusLower === 'booking cancelled' ||
+      finalStatusLower === 'cancelled';
+    const terminalDisplayStatus =
+      finalStatusLower === 'lost'
+        ? 'Lost'
+        : finalStatusLower === 'unqualified'
+          ? 'Unqualified'
+          : 'Cancelled';
+
     let updatedHistory = Array.isArray(lead.followUpHistory) ? [...lead.followUpHistory] : [];
     
-    // Mark prior pending/missed followups in history as resolved/completed (and all pending items when lead enters a terminal stage)
+    // Mark prior pending/missed followups in history as resolved (Cancelled when moving to Lost/Unqualified, preserving history)
     updatedHistory = updatedHistory.map((item: any) => {
-      const fSt = String(item.status || '').toLowerCase();
+      if (!item) return item;
+      const fSt = String(item.status || '').toLowerCase().trim();
+      if (item.completed || item.resolved || item.cancelled || ['conducted', 'completed', 'done', 'cancelled', 'canceled'].includes(fSt)) {
+        return isTerminalStage ? { ...item, notificationStatus: 'Stopped' } : item;
+      }
       const dt = item.nextFollowUpDate || item.date || item.dueOn || item.rawDate;
       const isPastOrMissed = fSt === 'missed' || fSt === 'overdue' || ((fSt === 'pending' || fSt === 'scheduled') && dt && isDueBeforeNowIST(dt));
-      const isPendingOnTerminal = isTerminalStage && !item.resolved && !item.completed && !item.cancelled && (fSt === 'pending' || fSt === 'scheduled' || fSt === 'upcoming' || fSt === 'rescheduled' || fSt === '');
+      const isPendingOnTerminal = isTerminalStage && (fSt === 'pending' || fSt === 'scheduled' || fSt === 'followup scheduled' || fSt === 'upcoming' || fSt === 'rescheduled' || fSt === '');
       if ((isPastOrMissed && !item.resolved) || isPendingOnTerminal) {
+        if (isLostOrUnqualifiedOrCancelled) {
+          return {
+            ...item,
+            status: 'Cancelled',
+            completed: true,
+            resolved: true,
+            cancelled: true,
+            isMissed: false,
+            notificationStatus: 'Stopped',
+            cancelledAt: item.cancelledAt || nowStr,
+          };
+        }
         return {
           ...item,
           status: 'Completed',
           completed: true,
           resolved: true,
+          isMissed: false,
           notificationStatus: 'Stopped',
           completedAt: item.completedAt || nowStr
         };
@@ -172,16 +207,37 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
     // Resolve lastFollowUp if terminal stage or missed / overdue
     let resolvedLastFollowUp = lead.lastFollowUp;
     if (resolvedLastFollowUp) {
-      const lfSt = String(resolvedLastFollowUp.status || '').toLowerCase();
+      const lfSt = String(resolvedLastFollowUp.status || '').toLowerCase().trim();
+      const alreadyDone = resolvedLastFollowUp.completed || resolvedLastFollowUp.resolved || resolvedLastFollowUp.cancelled || ['conducted', 'completed', 'done', 'cancelled', 'canceled'].includes(lfSt);
       if (isTerminalStage || lfSt === 'missed' || lfSt === 'overdue' || (resolvedLastFollowUp.nextFollowUpDate && isDueBeforeNowIST(resolvedLastFollowUp.nextFollowUpDate))) {
-        resolvedLastFollowUp = {
-          ...resolvedLastFollowUp,
-          status: 'Completed',
-          completed: true,
-          resolved: true,
-          notificationStatus: 'Stopped',
-          nextFollowUpDate: undefined,
-        };
+        resolvedLastFollowUp = alreadyDone
+          ? {
+              ...resolvedLastFollowUp,
+              notificationStatus: 'Stopped',
+              nextFollowUpDate: undefined,
+            }
+          : isLostOrUnqualifiedOrCancelled
+            ? {
+                ...resolvedLastFollowUp,
+                status: 'Cancelled',
+                completed: true,
+                resolved: true,
+                cancelled: true,
+                isMissed: false,
+                notificationStatus: 'Stopped',
+                cancelledAt: resolvedLastFollowUp.cancelledAt || nowStr,
+                nextFollowUpDate: undefined,
+              }
+            : {
+                ...resolvedLastFollowUp,
+                status: 'Completed',
+                completed: true,
+                resolved: true,
+                isMissed: false,
+                notificationStatus: 'Stopped',
+                completedAt: resolvedLastFollowUp.completedAt || nowStr,
+                nextFollowUpDate: undefined,
+              };
       }
     }
 
@@ -195,11 +251,18 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
       });
     }
 
-    // Resolve site visit history if it had a past missed visit
+    // Resolve pending/scheduled/missed site visit history (Cancelled on Lost/Unqualified/Cancelled, keeping history intact)
     let updatedVisitHistory = Array.isArray(lead.visitHistory) ? [...lead.visitHistory] : undefined;
     if (updatedVisitHistory) {
       updatedVisitHistory = updatedVisitHistory.map((v: any) => {
-        const vSt = String(v.status || '').toLowerCase();
+        if (!v) return v;
+        const vSt = String(v.status || '').toLowerCase().trim();
+        const isPendingOrMissedVisit = vSt === 'missed' || vSt === 'scheduled' || vSt === 'pending' || vSt === '';
+        if (isTerminalStage && isPendingOrMissedVisit) {
+          return isLostOrUnqualifiedOrCancelled
+            ? { ...v, status: 'Cancelled', resolved: true, cancelledAt: v.cancelledAt || nowStr }
+            : { ...v, status: 'Completed', resolved: true };
+        }
         if ((vSt === 'missed' || vSt === 'scheduled') && (v.date ? (isDueBeforeNowIST(v.date) || isDateExceeded(v.date)) : true)) {
           return { ...v, status: 'Completed', resolved: true };
         }
@@ -209,7 +272,6 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
 
     // Also clear siteVisitScheduledAt if terminal stage or lead transitioned to another non-visit stage
     let resolvedSiteVisitScheduledAt = lead.siteVisitScheduledAt;
-    const finalStatusLower = String(finalStatus || '').toLowerCase().trim();
     if (resolvedSiteVisitScheduledAt && (isTerminalStage || (finalStatusLower !== 'visit scheduled' && finalStatusLower !== 'site visit' && finalStatusLower !== 'site visit scheduled'))) {
       resolvedSiteVisitScheduledAt = undefined;
     }
@@ -220,14 +282,24 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
         const saved = localStorage.getItem('growmore_followup_records_v1');
         const map = saved ? JSON.parse(saved) : {};
         const cleanId = (lead.id || '').replace('#', '').trim();
-        const updateData = {
-          status: 'Completed',
-          followupStatus: 'Conducted',
-          resolved: true,
-          isMissed: false,
-          completedAt: nowStr,
-          stage: finalStatus
-        };
+        const updateData = isLostOrUnqualifiedOrCancelled
+          ? {
+              status: 'Cancelled',
+              followupStatus: terminalDisplayStatus,
+              resolved: true,
+              cancelled: true,
+              isMissed: false,
+              cancelledAt: nowStr,
+              stage: finalStatus
+            }
+          : {
+              status: 'Completed',
+              followupStatus: 'Conducted',
+              resolved: true,
+              isMissed: false,
+              completedAt: nowStr,
+              stage: finalStatus
+            };
         if (cleanId) map[cleanId] = { ...(map[cleanId] || {}), ...updateData };
         if (lead.id) map[lead.id] = { ...(map[lead.id] || {}), ...updateData };
         if (lead.phone) {
@@ -241,12 +313,19 @@ export function resolveMissedLeadState(lead: any, targetStatus?: string): any {
         const savedVisits = localStorage.getItem('growmore_site_visit_records_v1');
         const visitMap = savedVisits ? JSON.parse(savedVisits) : {};
         const cleanId = (lead.id || '').replace('#', '').trim();
-        const updateVisitData = {
-          status: 'Completed',
-          resolved: true,
-          isMissed: false,
-          completedAt: nowStr
-        };
+        const updateVisitData = isLostOrUnqualifiedOrCancelled
+          ? {
+              status: terminalDisplayStatus,
+              resolved: true,
+              isMissed: false,
+              cancelledAt: nowStr
+            }
+          : {
+              status: 'Completed',
+              resolved: true,
+              isMissed: false,
+              completedAt: nowStr
+            };
         if (cleanId) visitMap[cleanId] = { ...(visitMap[cleanId] || {}), ...updateVisitData };
         if (lead.id) visitMap[lead.id] = { ...(visitMap[lead.id] || {}), ...updateVisitData };
         if (lead.phone) {
