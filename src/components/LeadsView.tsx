@@ -7805,10 +7805,20 @@ export default function LeadsView({
                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                   <button
                     type="button"
-                    onClick={() => handleOpenFollowUpModal(activeDetailLead, 'Site Visit')}
-                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl border border-white/20 transition-all cursor-pointer"
+                    onClick={() =>
+                      handleOpenSiteVisitDoneModal(
+                        activeDetailLead,
+                        currentUser.id,
+                        assignedSiteVisitInfo.project || activeDetailLead.projectInterested,
+                        undefined,
+                        resolveConfiguredStageName('Site Visit done', pipelineStages)
+                      )
+                    }
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-md transition-all flex items-center gap-1.5 border border-emerald-400/40 cursor-pointer"
+                    title="Mark this scheduled site visit as Site Visit Done"
                   >
-                    Reschedule
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Site Visit Done</span>
                   </button>
                   <button
                     type="button"
