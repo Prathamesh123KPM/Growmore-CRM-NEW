@@ -640,6 +640,7 @@ interface PostVisitOutcomeDef {
   canonicalName: string;
   fallbackColor: string;
   aliases: string[];
+  postVisitOnly: boolean;
 }
 
 const POST_VISIT_OUTCOME_DEFS: PostVisitOutcomeDef[] = [
@@ -648,30 +649,35 @@ const POST_VISIT_OUTCOME_DEFS: PostVisitOutcomeDef[] = [
     canonicalName: 'Revisit Done',
     fallbackColor: '#14b8a6',
     aliases: ['revisit done', 'revisit', 'revisit based', 're-visit'],
+    postVisitOnly: true,
   },
   {
     id: 'outcome_booking_done',
     canonicalName: 'Booking Done',
     fallbackColor: '#a855f7',
     aliases: ['booking done', 'bookings done', 'booking', 'bookings', 'booked'],
+    postVisitOnly: true,
   },
   {
     id: 'outcome_lost',
     canonicalName: 'Lost',
     fallbackColor: '#ef4444',
     aliases: ['lost'],
+    postVisitOnly: true,
   },
   {
     id: 'outcome_unqualified',
     canonicalName: 'Unqualified',
     fallbackColor: '#ec4899',
     aliases: ['unqualified'],
+    postVisitOnly: false,
   },
   {
     id: 'outcome_deal_cancelled',
     canonicalName: 'Deal Cancelled',
     fallbackColor: '#881337',
     aliases: ['deal cancelled', 'deal cancel', 'booking cancelled', 'booking cancel'],
+    postVisitOnly: true,
   },
 ];
 
@@ -698,13 +704,14 @@ const SITE_VISIT_REACHED_STAGE_NAMES = new Set([
 ]);
 
 /**
- * Returns true if the stage belongs to the secondary post-Site-Visit outcomes
- * (`Lost`, `Unqualified`, `Booking Done`, `Deal Cancelled` / `Deal Cancel`, `Revisit Done`).
+ * Returns true if the stage belongs strictly to the gated post-Site-Visit outcomes
+ * (`Lost`, `Booking Done`, `Deal Cancelled` / `Deal Cancel`, `Revisit Done`).
+ * Note: `Unqualified` is available both in the first/main Stage dropdown and in Post-Visit Outcomes.
  */
 export function isPostSiteVisitOutcomeStage(stageName: string | null | undefined): boolean {
   const lower = String(stageName || '').trim().toLowerCase();
   if (!lower) return false;
-  return POST_VISIT_OUTCOME_DEFS.some(def => def.aliases.includes(lower));
+  return POST_VISIT_OUTCOME_DEFS.some(def => def.postVisitOnly && def.aliases.includes(lower));
 }
 
 /**
@@ -755,6 +762,20 @@ export function partitionLeadStagesForSelection(
 } {
   const safeStages = Array.isArray(pipelineStages) ? pipelineStages : [];
   const mainStages = safeStages.filter(st => !isPostSiteVisitOutcomeStage(st?.name));
+
+  // Ensure Unqualified is always available in the first/main Stage dropdown
+  const hasUnqualifiedInMain = mainStages.some(
+    st => String(st?.name || '').trim().toLowerCase() === 'unqualified'
+  );
+  if (!hasUnqualifiedInMain) {
+    mainStages.push({
+      id: 'outcome_unqualified',
+      name: 'Unqualified',
+      color: '#ec4899',
+      position: mainStages.length + 1,
+      rotting: 0,
+    });
+  }
 
   const postVisitOutcomeStages: PipelineStageConfig[] = [];
   const seenLowerNames = new Set<string>();
@@ -812,7 +833,7 @@ export function canAssignPostSiteVisitStage(
   if (!hasLeadReachedSiteVisitStage(lead)) {
     return {
       allowed: false,
-      reason: 'Lost, Unqualified, Booking Done, Deal Cancelled, and Revisit Done stages are accessible only after the lead reaches the Site Visit stage.',
+      reason: 'Lost, Booking Done, Deal Cancelled, and Revisit Done stages are accessible only after the lead reaches the Site Visit stage.',
     };
   }
   return { allowed: true };

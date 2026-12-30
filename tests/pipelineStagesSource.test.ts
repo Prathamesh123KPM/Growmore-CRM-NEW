@@ -307,24 +307,25 @@ test('Post-Site-Visit outcomes are separated from default stages and gated behin
   const { mainStages, postVisitOutcomeStages } = partitionLeadStagesForSelection(configured);
   assert.deepEqual(
     mainStages.map(s => s.name),
-    ['New Lead', 'Prospect', 'Details Send', 'Opportunity', 'Site Visit done']
+    ['New Lead', 'Prospect', 'Details Send', 'Opportunity', 'Unqualified', 'Site Visit done']
   );
   assert.deepEqual(
     postVisitOutcomeStages.map(s => s.name),
     ['Revisit Done', 'Booking Done', 'Lost', 'Unqualified', 'Deal Cancel']
   );
 
-  for (const hiddenName of ['Lost', 'Unqualified', 'Booking Done', 'Deal Cancelled', 'Deal Cancel', 'Revisit Done']) {
+  for (const hiddenName of ['Lost', 'Booking Done', 'Deal Cancelled', 'Deal Cancel', 'Revisit Done']) {
     assert.equal(isPostSiteVisitOutcomeStage(hiddenName), true);
   }
+  assert.equal(isPostSiteVisitOutcomeStage('Unqualified'), false);
   assert.equal(isPostSiteVisitOutcomeStage('Site Visit done'), false);
   assert.equal(isPostSiteVisitOutcomeStage('Opportunity'), false);
 
-  // Leads before Site Visit stage cannot access or transition to post-visit outcomes
+  // Leads before Site Visit stage can use Unqualified in main stage, while other post-visit outcomes stay gated
   const preVisitLead: Partial<Lead> = { id: 'l1', status: 'Prospect', stage: 'Prospect', siteVisitDone: false, visitHistory: [] };
   assert.equal(hasLeadReachedSiteVisitStage(preVisitLead), false);
   assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Lost').allowed, false);
-  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Unqualified').allowed, false);
+  assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Unqualified').allowed, true);
   assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Booking Done').allowed, false);
   assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Deal Cancel').allowed, false);
   assert.equal(canAssignPostSiteVisitStage(preVisitLead, 'Revisit Done').allowed, false);
