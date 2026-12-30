@@ -714,6 +714,35 @@ function ensureLeadStorage() {
   }
 }
 
+function sanitizeLeadStorageRecord(raw: any): { lead: any; modified: boolean } {
+  if (!raw || typeof raw !== 'object') return { lead: raw, modified: false };
+  let modified = false;
+  const lead = { ...raw };
+
+  // Strip redundant Supabase `lead.data` nested wrapper (which duplicates full lead + changeLogs)
+  if (lead.data && typeof lead.data === 'object' && !Array.isArray(lead.data)) {
+    for (const [k, v] of Object.entries(lead.data)) {
+      if (k === 'data') continue;
+      if (lead[k] === undefined && v !== undefined) {
+        lead[k] = v;
+      } else if ((k === 'changeLogs' || k === 'activityHistory' || k === 'followUpHistory' || k === 'visitHistory') && Array.isArray(v) && (!Array.isArray(lead[k]) || lead[k].length < v.length)) {
+        lead[k] = v;
+      }
+    }
+    delete lead.data;
+    modified = true;
+  }
+
+  for (const [k, v] of Object.entries(lead)) {
+    if (v && typeof v === 'object' && ((v as any)._methodName || Object.keys(v).includes('_methodName'))) {
+      delete lead[k];
+      modified = true;
+    }
+  }
+
+  return { lead, modified };
+}
+
 function readLeadsFromFile(): any[] {
   try {
     ensureLeadStorage();
@@ -722,26 +751,22 @@ function readLeadsFromFile(): any[] {
       const raw = fs.readFileSync(LEADS_DATA_FILE, 'utf8');
       const leads = JSON.parse(raw);
       if (Array.isArray(leads)) {
-        let hasSentinels = false;
+        let needsCompactRewrite = false;
         const filteredLeads: any[] = [];
         for (const l of leads) {
           if (!l || typeof l !== 'object') continue;
           if ((l.id && deletedIds.has(String(l.id))) || (l.displayId && deletedIds.has(String(l.displayId)))) {
-            hasSentinels = true;
+            needsCompactRewrite = true;
             continue;
           }
-          for (const [k, v] of Object.entries(l)) {
-            if (v && typeof v === 'object' && ((v as any)._methodName || Object.keys(v).includes('_methodName'))) {
-              delete l[k];
-              hasSentinels = true;
-            }
-          }
-          filteredLeads.push(l);
+          const sanitized = sanitizeLeadStorageRecord(l);
+          if (sanitized.modified) needsCompactRewrite = true;
+          filteredLeads.push(sanitized.lead);
         }
-        if (hasSentinels) {
+        if (needsCompactRewrite) {
           try {
-            fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(filteredLeads, null, 2), 'utf8');
-            console.log('[Storage Server] Purged Firestore sentinels or tombstoned leads from leads.json.');
+            fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(filteredLeads), 'utf8');
+            console.log('[Storage Server] Compacted leads.json and stripped redundant nested data blobs.');
           } catch {}
         }
         return filteredLeads;
@@ -757,7 +782,8 @@ function writeLeadsToFile(leads: any[]) {
   leadDataRevision++;
   try {
     ensureLeadStorage();
-    fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(leads, null, 2), 'utf8');
+    const cleaned = (Array.isArray(leads) ? leads : []).map(l => sanitizeLeadStorageRecord(l).lead);
+    fs.writeFileSync(LEADS_DATA_FILE, JSON.stringify(cleaned), 'utf8');
   } catch (err) {
     console.error('Error writing leads.json:', err);
   }

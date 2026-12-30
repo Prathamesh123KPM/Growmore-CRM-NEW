@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=dist/server.mjs",
+    "dev": "tsx watch --ignore data --ignore backups --ignore dist --ignore public --ignore assets --ignore '*.log' --ignore 'dist.zip' server.ts",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs",
     "start": "NODE_ENV=production node dist/server.mjs",
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",

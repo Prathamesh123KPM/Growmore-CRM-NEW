@@ -22,5 +22,18 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "build",
+    "data",
+    "backups",
+    "public",
+    "assets",
+    "scripts",
+    "docs",
+    "work",
+    "dist.zip"
+  ]
 }
