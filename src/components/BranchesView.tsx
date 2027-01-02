@@ -445,18 +445,33 @@ export default function BranchesView({
 
   // Filtered branches (Only Admin sees all; staff strictly see their own branch)
   const displayedBranches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return branches.filter(b => {
       if (!isAdminSandeep) {
         return b.name.toLowerCase() === userAssignedBranch.toLowerCase();
       }
       const matchesTab = activeTabBranch === 'All' || b.name.toLowerCase() === activeTabBranch.toLowerCase();
-      const matchesSearch = !searchQuery.trim() ||
-        b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.headName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.address.toLowerCase().includes(searchQuery.toLowerCase());
+      if (!q) return matchesTab;
+      const bLower = b.name.toLowerCase();
+      const hasMatchingStaff = allStaff.some(s => {
+        const loc = (s.location || '').toLowerCase();
+        const desig = (s.designation || '').toLowerCase();
+        const inBranch = loc === bLower || loc.includes(bLower) || desig.includes(bLower);
+        if (!inBranch) return false;
+        return (
+          (s.name || '').toLowerCase().includes(q) ||
+          (s.role || '').toLowerCase().includes(q) ||
+          desig.includes(q)
+        );
+      });
+      const matchesSearch =
+        b.name.toLowerCase().includes(q) ||
+        b.headName.toLowerCase().includes(q) ||
+        b.address.toLowerCase().includes(q) ||
+        hasMatchingStaff;
       return matchesTab && matchesSearch;
     });
-  }, [branches, activeTabBranch, searchQuery, isAdminSandeep, userAssignedBranch]);
+  }, [branches, activeTabBranch, searchQuery, isAdminSandeep, userAssignedBranch, allStaff]);
 
   // Active branch selection context
   const effectiveActiveBranch = useMemo(() => {
@@ -845,11 +860,11 @@ export default function BranchesView({
             })}
           </div>
 
-          <div className="relative w-full md:w-56">
+          <div className="relative w-full md:w-64">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search branch..."
+              placeholder="Search branch or employee..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#00AFD1] text-slate-800 font-medium"
@@ -885,6 +900,12 @@ export default function BranchesView({
           const salesPct = Math.round((metrics.salesAchieved / (scaledTargets.salesTarget || 1)) * 100);
           const revenuePct = Math.round((metrics.revenueCollected / (scaledTargets.revenueTarget || 1)) * 100);
 
+          const q = searchQuery.trim().toLowerCase();
+          const bNameLower = bName.toLowerCase();
+          const branchMatchesDirectly = !q ||
+            bNameLower.includes(q) ||
+            branch.headName.toLowerCase().includes(q) ||
+            branch.address.toLowerCase().includes(q);
           const branchStaff = allStaff.filter(s => {
             const nameLower = (s.name || '').toLowerCase();
             const roleLower = (s.role || '').toLowerCase();
@@ -898,9 +919,12 @@ export default function BranchesView({
             }
 
             // Direct location match
-            if (locLower === bLower || locLower.includes(bLower)) return true;
-            if (desigLower.includes(bLower)) return true;
-            return false;
+            const inBranch = locLower === bLower || locLower.includes(bLower) || desigLower.includes(bLower);
+            if (!inBranch) return false;
+            if (!branchMatchesDirectly && q) {
+              return nameLower.includes(q) || roleLower.includes(q) || desigLower.includes(q);
+            }
+            return true;
           });
 
           return (

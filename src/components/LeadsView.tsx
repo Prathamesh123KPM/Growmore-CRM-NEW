@@ -7967,17 +7967,22 @@ export default function LeadsView({
                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
                         Staff Member Who Conducted Site Visit
                       </span>
-                      <select
+                      <SearchableSelect
+                        label="Staff Member"
+                        icon={User}
                         value={selectedVisitConductorId || currentUser.id}
-                        onChange={(e) => setSelectedVisitConductorId(e.target.value)}
-                        className="w-full text-xs rounded-lg bg-white border border-slate-200 p-2.5 text-slate-800 font-bold focus:border-purple-500 focus:outline-none"
-                      >
-                        {allStaff.map(s => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.designation || s.role})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setSelectedVisitConductorId}
+                        showAllOption={false}
+                        placeholder="Select staff member..."
+                        searchPlaceholder="Search employee name or designation..."
+                        className="w-full"
+                        buttonClassName="w-full text-xs rounded-lg bg-white border border-slate-200 p-2.5 text-slate-800 font-bold"
+                        options={allStaff.map(s => ({
+                          id: s.id,
+                          label: s.name,
+                          sub: `${s.designation || s.role}${s.location ? ` • ${s.location}` : ''}`
+                        }))}
+                      />
                     </div>
 
                     <div>
@@ -9974,35 +9979,42 @@ export default function LeadsView({
               </span>
 
               <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-                <select
-                  value={bulkTargetStaffId}
-                  onChange={(e) => setBulkTargetStaffId(e.target.value)}
-                  className="text-xs bg-slate-800 border border-slate-700 text-white font-bold rounded-xl p-2 focus:outline-none w-56 cursor-pointer"
-                >
-                  <option value="">Select Executive / Branch Head...</option>
-                  {(() => {
-                    const selectedFollowUpLeads = selectedLeadIds
-                      .map(id => leads.find(l => l.id === id))
-                      .filter(Boolean) as Lead[];
-                    const commonProj = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.projectInterested || '') === (selectedFollowUpLeads[0].projectInterested || ''))
-                      ? selectedFollowUpLeads[0].projectInterested
-                      : '';
-                    const commonBranch = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.branch || '') === (selectedFollowUpLeads[0].branch || ''))
-                      ? selectedFollowUpLeads[0].branch
-                      : '';
-                    return getConsistentAssigneeOptions({
-                      currentUser,
-                      allStaff,
-                      projectName: commonProj,
-                      leadBranch: commonBranch,
-                      maxNames: 3,
-                    }).map(opt => (
-                      <option key={opt.id} value={opt.id}>
-                        👤 {opt.label} ({opt.sub})
-                      </option>
-                    ));
-                  })()}
-                </select>
+                {(() => {
+                  const selectedFollowUpLeads = selectedLeadIds
+                    .map(id => leads.find(l => l.id === id))
+                    .filter(Boolean) as Lead[];
+                  const commonProj = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.projectInterested || '') === (selectedFollowUpLeads[0].projectInterested || ''))
+                    ? selectedFollowUpLeads[0].projectInterested
+                    : '';
+                  const commonBranch = selectedFollowUpLeads.length > 0 && selectedFollowUpLeads.every(l => (l.branch || '') === (selectedFollowUpLeads[0].branch || ''))
+                    ? selectedFollowUpLeads[0].branch
+                    : '';
+                  const assigneeOpts = getConsistentAssigneeOptions({
+                    currentUser,
+                    allStaff,
+                    projectName: commonProj,
+                    leadBranch: commonBranch,
+                    maxNames: 3,
+                  });
+                  return (
+                    <SearchableSelect
+                      label="Executive"
+                      icon={Users}
+                      value={bulkTargetStaffId}
+                      onChange={setBulkTargetStaffId}
+                      showAllOption={false}
+                      placeholder="Select Executive / Branch Head..."
+                      searchPlaceholder="Search employee name..."
+                      className="w-60"
+                      buttonClassName="w-full text-xs !bg-slate-800 !border-slate-700 !text-white font-bold rounded-xl p-2 hover:!bg-slate-700"
+                      options={assigneeOpts.map(opt => ({
+                        id: opt.id,
+                        label: opt.label,
+                        sub: opt.sub
+                      }))}
+                    />
+                  );
+                })()}
 
                 <button
                   type="button"
@@ -13132,18 +13144,22 @@ export default function LeadsView({
                 <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
                   Select New Executive / Staff Member <span className="text-rose-500">*</span>
                 </label>
-                <select
+                <SearchableSelect
+                  label="Staff Member"
+                  icon={User}
                   value={ringingTargetStaffId}
-                  onChange={(e) => setRingingTargetStaffId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-900 focus:outline-none focus:border-amber-500 cursor-pointer text-xs"
-                >
-                  <option value="">Select Staff Member to Receive Lead...</option>
-                  {allStaff.filter(s => !isAdminStaff(s)).map(s => (
-                    <option key={s.id} value={s.id}>
-                      👤 {s.name} ({s.location || s.role})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setRingingTargetStaffId}
+                  showAllOption={false}
+                  placeholder="Select Staff Member to Receive Lead..."
+                  searchPlaceholder="Search employee name or branch..."
+                  className="w-full"
+                  buttonClassName="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-900 text-xs"
+                  options={allStaff.filter(s => !isAdminStaff(s)).map(s => ({
+                    id: s.id,
+                    label: s.name,
+                    sub: `${s.location || s.role}`
+                  }))}
+                />
               </div>
 
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 text-[11px]">
@@ -13247,18 +13263,22 @@ export default function LeadsView({
                     <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                       👤 ASSIGNED EXECUTIVE / STAFF
                     </label>
-                    <select
+                    <SearchableSelect
+                      label="Staff"
+                      icon={Users}
                       value={staffFilter}
-                      onChange={(e) => setStaffFilter(e.target.value)}
-                      className="w-full bg-white border border-slate-300 text-slate-800 font-bold rounded-xl p-2.5 focus:border-[#6366f1] focus:outline-none cursor-pointer"
-                    >
-                      <option value="All">👤 All Staff ({userScopedStaff.length})</option>
-                      {userScopedStaff.map(s => (
-                        <option key={`drw_stf_${s.id}`} value={s.id}>
-                          👤 {s.name} ({s.location || s.role || 'Staff'})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setStaffFilter}
+                      allOptionLabel={`All Staff (${userScopedStaff.length})`}
+                      placeholder={`All Staff (${userScopedStaff.length})`}
+                      searchPlaceholder="Search employee name or branch..."
+                      className="w-full"
+                      buttonClassName="w-full bg-white border border-slate-300 text-slate-800 font-bold rounded-xl p-2.5"
+                      options={userScopedStaff.map(s => ({
+                        id: s.id,
+                        label: s.name,
+                        sub: `${s.location || s.role || 'Staff'}`
+                      }))}
+                    />
                   </div>
                 )}
 

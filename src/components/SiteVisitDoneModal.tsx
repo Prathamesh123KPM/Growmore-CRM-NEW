@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Building2, CheckCircle2, ShieldCheck, UserCheck, X, Lock, Sparkles, MapPin, Calendar, FileText, Search, Plus, Check, User } from 'lucide-react';
 import { Lead, Staff } from '../types';
 import { getStoredMasterProjects, getUserScopedProjects, addMasterProject } from '../projectsData';
+import { SearchableSelect } from './common/SearchableSelect';
 
 interface SiteVisitDoneModalProps {
   isOpen: boolean;
@@ -224,17 +225,22 @@ export default function SiteVisitDoneModal({
                 <label className="block text-[10px] font-black text-slate-700 uppercase tracking-widest mb-1 flex items-center gap-1">
                   <User className="w-3 h-3 text-indigo-600" /> CONDUCTED BY (STAFF) <span className="text-rose-500">*</span>
                 </label>
-                <select
+                <SearchableSelect
+                  label="Conductor Staff"
+                  icon={User}
                   value={selectedConductorId}
-                  onChange={(e) => setSelectedConductorId(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:border-purple-500 focus:outline-none cursor-pointer"
-                >
-                  {allStaff.map(s => (
-                    <option key={s.id} value={s.id}>
-                      👤 {s.name} ({s.location || s.role || 'Staff'})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedConductorId}
+                  showAllOption={false}
+                  placeholder="Select staff..."
+                  searchPlaceholder="Search employee name or branch..."
+                  className="w-full"
+                  buttonClassName="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-800 font-bold"
+                  options={allStaff.map(s => ({
+                    id: s.id,
+                    label: s.name,
+                    sub: `${s.location || s.role || 'Staff'}${s.designation ? ` • ${s.designation}` : ''}`
+                  }))}
+                />
               </div>
 
               <div>

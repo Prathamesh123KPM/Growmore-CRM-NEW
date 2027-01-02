@@ -1953,27 +1953,28 @@ export function DashboardPage({
 
               {/* Employee Selector Dropdown (See exact selected employee's data across entire dashboard) */}
               <div className="flex items-center gap-1.5 ml-1">
-                <Users className="w-3.5 h-3.5 text-[#6b52d1] shrink-0" />
-                <select
+                <SearchableSelect
                   id="dashboard-employee-filter"
-                  aria-label="Select Employee to view Dashboard Data"
+                  ariaLabel="Select Employee to view Dashboard Data"
+                  label="Employee"
+                  icon={Users}
                   value={selectedDashboardEmployeeId}
-                  onChange={(e) => setSelectedDashboardEmployeeId(e.target.value)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer focus:outline-none focus:border-[#6b52d1] max-w-[230px] ${
+                  onChange={setSelectedDashboardEmployeeId}
+                  allOptionLabel={`All Employees (${dashboardEmployeeOptions.length})`}
+                  placeholder={`All Employees (${dashboardEmployeeOptions.length})`}
+                  searchPlaceholder="Search employee name, branch, or role..."
+                  className="w-56 sm:w-64"
+                  buttonClassName={`w-full rounded-xl min-h-0 py-1.5 px-2.5 text-xs font-bold border transition-all ${
                     selectedDashboardEmployee
-                      ? 'bg-[#6b52d1] text-white border-[#6b52d1] shadow-md'
+                      ? '!bg-[#6b52d1] !text-white !border-[#6b52d1] shadow-md hover:!bg-[#5c44bd]'
                       : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
                   }`}
-                >
-                  <option value="All" className="bg-white text-slate-800 font-bold">
-                    All Employees ({dashboardEmployeeOptions.length})
-                  </option>
-                  {dashboardEmployeeOptions.map(emp => (
-                    <option key={emp.id} value={emp.id} className="bg-white text-slate-800 font-semibold">
-                      {emp.name} ({emp.branch} · {emp.role})
-                    </option>
-                  ))}
-                </select>
+                  options={dashboardEmployeeOptions.map(emp => ({
+                    id: emp.id,
+                    label: emp.name,
+                    sub: `${emp.branch} · ${emp.role}`
+                  }))}
+                />
                 {selectedDashboardEmployee && (
                   <button
                     type="button"
@@ -5287,19 +5288,23 @@ export function AccountsDashboardPage({
               <option value="Saphale">Saphale</option>
             </select>
 
-            <select
+            <SearchableSelect
+              ariaLabel="Filter Accountant Bookings by Employee"
+              label="Employee"
+              icon={Users}
               value={employeeFilter}
-              onChange={(e) => setEmployeeFilter(e.target.value)}
-              aria-label="Filter Accountant Bookings by Employee"
-              className="text-xs border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-none focus:border-emerald-500 max-w-[190px]"
-            >
-              <option value="All">All Employees ({employeeFilterOptions.length})</option>
-              {employeeFilterOptions.map(emp => (
-                <option key={emp.id} value={emp.name}>
-                  {emp.name} ({emp.bookingsCount}{emp.cancelledCount ? ` · ${emp.cancelledCount} Canc` : ''})
-                </option>
-              ))}
-            </select>
+              onChange={setEmployeeFilter}
+              allOptionLabel={`All Employees (${employeeFilterOptions.length})`}
+              placeholder={`All Employees (${employeeFilterOptions.length})`}
+              searchPlaceholder="Search employee name..."
+              className="w-52"
+              buttonClassName="w-full min-h-0 py-1.5 px-2.5 text-xs border border-slate-200 rounded-xl bg-white font-semibold text-slate-700"
+              options={employeeFilterOptions.map(emp => ({
+                id: emp.name,
+                label: emp.name,
+                sub: `${emp.bookingsCount} Bookings${emp.cancelledCount ? ` · ${emp.cancelledCount} Canc` : ''}`
+              }))}
+            />
 
             <select
               value={brokerageFilter}

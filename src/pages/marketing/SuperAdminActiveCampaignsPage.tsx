@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Lead, Staff } from '../../types';
 import { useLiveStaff } from '../../data';
+import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { goBackInCRM, getPreviousNavigationUrl, getViewDisplayName } from '../../utils/navigationHistory';
 import { syncCampaignAssignmentsToFirebase } from '../../firebaseSync';
 import { META_CAMPAIGNS_METRICS, ACCESSIBLE_AD_ACCOUNTS } from '../../metaAnalytics';
@@ -1149,31 +1150,28 @@ export function SuperAdminActiveCampaignsPage({
                     </td>
                     <td className="p-3.5 text-center">
                       <div className="flex flex-col gap-1 items-center">
-                        <select
-                          defaultValue={
+                        <SearchableSelect
+                          label="Executive"
+                          icon={Users}
+                          value={
                             camp.branch.toLowerCase().includes('boisar') ? 'emp_3' :
                             camp.branch.toLowerCase().includes('virar') ? 'emp_4' :
                             camp.branch.toLowerCase().includes('saphale') ? 'emp_6' : 'emp_5'
                           }
-                          onChange={(e) => handleAssignCampaignBranchHead(camp.name, e.target.value, 60)}
-                          className="px-2 py-1 rounded-xl border border-indigo-200 bg-white font-extrabold text-[11px] text-indigo-950 shadow-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer max-w-[210px]"
-                        >
-                          <optgroup label="Branch Heads">
-                            <option value="emp_3">Pooja Pandey — Boisar Head</option>
-                            <option value="emp_5">Shubham Pandey — Palghar Head</option>
-                            <option value="emp_4">Arvind Sharma — Virar Head</option>
-                            <option value="emp_6">Nandani Yadav — Saphale Head</option>
-                          </optgroup>
-                          <optgroup label="All Operational Staff (1-Hr Shift Transfer)">
-                            {liveStaff
-                              .filter(s => s.role !== 'Super Admin' && s.role !== 'Director' && !s.name.includes('Sandeep') && !s.name.includes('Hemlata') && !['emp_3', 'emp_4', 'emp_5', 'emp_6'].includes(s.id))
-                              .map(s => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} ({s.branch || s.location || s.role})
-                                </option>
-                              ))}
-                          </optgroup>
-                        </select>
+                          onChange={(val) => handleAssignCampaignBranchHead(camp.name, val, 60)}
+                          showAllOption={false}
+                          placeholder="Select executive..."
+                          searchPlaceholder="Search employee or branch..."
+                          className="w-52"
+                          buttonClassName="w-full min-h-0 px-2 py-1 rounded-xl border border-indigo-200 bg-white font-extrabold text-[11px] text-indigo-950 shadow-xs"
+                          options={liveStaff
+                            .filter(s => s.role !== 'Super Admin' && s.role !== 'Director' && !s.name.includes('Sandeep') && !s.name.includes('Hemlata'))
+                            .map(s => ({
+                              id: s.id,
+                              label: s.name,
+                              sub: `${s.designation || s.role} • ${s.branch || s.location || 'HQ'}`
+                            }))}
+                        />
                         <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
                           ⏱️ 1-Hour Shift Duration
                         </span>

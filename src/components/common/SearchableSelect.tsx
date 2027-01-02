@@ -10,9 +10,13 @@ export interface SearchableOption {
 }
 
 interface SearchableSelectProps {
+  id?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
   label?: string;
   icon?: any;
   placeholder?: string;
+  searchPlaceholder?: string;
   value?: string;
   onChange?: (val: string) => void;
   options: (string | SearchableOption)[];
@@ -29,9 +33,13 @@ interface SearchableSelectProps {
 }
 
 export function SearchableSelect({
+  id,
+  ariaLabel,
+  disabled = false,
   label = 'Item',
   icon: Icon,
   placeholder,
+  searchPlaceholder,
   value,
   onChange,
   options,
@@ -54,6 +62,7 @@ export function SearchableSelect({
     function handleClickOutside(event: MouseEvent) {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
         setIsOpen(false);
+        setQuery('');
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -138,18 +147,24 @@ export function SearchableSelect({
   };
 
   return (
-    <div ref={wrapperRef} onKeyDown={e => { if (e.key === 'Escape') { setIsOpen(false); wrapperRef.current?.querySelector('button')?.focus(); } }} className={`crm-searchable-select relative inline-block min-w-0 ${className}`}>
+    <div ref={wrapperRef} onKeyDown={e => { if (e.key === 'Escape') { setIsOpen(false); setQuery(''); wrapperRef.current?.querySelector('button')?.focus(); } }} className={`crm-searchable-select relative inline-block min-w-0 ${className}`}>
       <button
+        id={id}
         type="button"
+        disabled={disabled}
         aria-expanded={isOpen}
-        aria-label={label}
-        onKeyDown={e => { if (e.key === 'Escape') setIsOpen(false); }}
+        aria-label={ariaLabel || label}
+        onKeyDown={e => { if (e.key === 'Escape') { setIsOpen(false); setQuery(''); } }}
         onClick={() => {
+          if (disabled) return;
           const rect = wrapperRef.current?.getBoundingClientRect();
           if (rect) setAlignRight(window.innerWidth - rect.left < 336 && rect.right > 336);
-          setIsOpen(v => !v);
+          setIsOpen(v => {
+            if (v) setQuery('');
+            return !v;
+          });
         }}
-        className={`text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg min-h-10 px-3 py-2 text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00AFD1]/30 focus:border-[#00AFD1] cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-700 transition-colors shadow-2xs ${buttonClassName}`}
+        className={`text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg min-h-10 px-3 py-2 text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00AFD1]/30 focus:border-[#00AFD1] transition-colors shadow-2xs ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-100/80 dark:hover:bg-slate-700'} ${buttonClassName}`}
       >
         <span className="flex items-center gap-1.5 min-w-0 truncate">
           {Icon ? <Icon className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" /> : isMulti && <Users className="w-3.5 h-3.5 text-[#00AFD1] shrink-0" />}
@@ -172,7 +187,7 @@ export function SearchableSelect({
                 type="text"
                 autoFocus
                 aria-label={`Search ${label.toLowerCase()}`}
-                placeholder={`Search ${label.toLowerCase()}...`}
+                placeholder={searchPlaceholder || `Search ${label.toLowerCase()}...`}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-7 py-1.5 text-slate-800 font-semibold focus:outline-none focus:border-[#00AFD1] transition-all"

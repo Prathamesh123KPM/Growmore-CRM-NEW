@@ -9,6 +9,7 @@ import {
 import { Badge, getPriorityVariant, getTaskStatusVariant } from './shared/Badge';
 import { EmptyState } from './shared/EmptyState';
 import { Modal, Field, inputCls, selectCls, textareaCls } from './shared/Modal';
+import { SearchableSelect } from './common/SearchableSelect';
 import { formatDateOnly } from '../utils/formatUtils';
 import { useLiveStaff } from '../data';
 import { getActiveCRMStaff } from '../projectsData';
@@ -656,13 +657,22 @@ export default function TasksView() {
               <input type="date" className={inputCls} value={newTask.dueDate} onChange={e => setNewTask(p => ({ ...p, dueDate: e.target.value }))} />
             </Field>
             <Field label="Assign To">
-              <select className={selectCls} value={newTask.assignedToId} onChange={e => setNewTask(p => ({ ...p, assignedToId: e.target.value }))}>
-                {allowedAssignees.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.role})
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect
+                label="Employee"
+                icon={User}
+                value={newTask.assignedToId}
+                onChange={val => setNewTask(p => ({ ...p, assignedToId: val }))}
+                showAllOption={false}
+                placeholder="Select Employee..."
+                searchPlaceholder="Search employee name or role..."
+                className="w-full"
+                buttonClassName="w-full"
+                options={allowedAssignees.map(s => ({
+                  id: s.id,
+                  label: s.name,
+                  sub: `${s.role}${s.location ? ` • ${s.location}` : ''}`
+                }))}
+              />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">

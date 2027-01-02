@@ -5243,16 +5243,18 @@ export function LeadAssignmentPage({
               {/* Assigned Staff Filter */}
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 tracking-wider">Assigned Staff</label>
-                <select
+                <SearchableSelect
+                  label="Staff"
+                  icon={Users}
                   value={routeStaffFilter}
-                  onChange={e => setRouteStaffFilter(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold text-slate-800 text-[11px] focus:outline-none focus:border-[#00AFD1]"
-                >
-                  <option value="All">All Staff Members</option>
-                  {uniqueFilterStaff.map(st => (
-                    <option key={st} value={st}>👤 {st}</option>
-                  ))}
-                </select>
+                  onChange={setRouteStaffFilter}
+                  allOptionLabel="All Staff Members"
+                  placeholder="All Staff Members"
+                  searchPlaceholder="Search employee name..."
+                  className="w-full"
+                  buttonClassName="w-full min-h-0 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold text-slate-800 text-[11px]"
+                  options={uniqueFilterStaff.map(st => ({ id: st, label: st }))}
+                />
               </div>
 
               {/* Rule Status Filter */}

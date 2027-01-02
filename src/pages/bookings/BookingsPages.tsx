@@ -3615,16 +3615,24 @@ export function BookingsPage({ currentUser, leads = [], onUpdateLead }: { curren
                   <label className="block text-slate-700 font-bold mb-1">
                     Booked By Sales Executive <span className="text-slate-400 text-[10px] font-normal lowercase">(optional)</span>
                   </label>
-                  <select
-                    value={bookedBySales}
-                    onChange={(e) => setBookedBySales(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                  >
-                    <option value="">Select Sales Executive (Optional)...</option>
-                    {liveStaff.filter(s => s.status !== 'Inactive').map(s => (
-                      <option key={s.id} value={s.name}>{s.name}</option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    label="Sales Executive"
+                    icon={Users}
+                    value={bookedBySales || 'All'}
+                    onChange={(val) => setBookedBySales(val === 'All' ? '' : val)}
+                    allOptionLabel="None / Unspecified"
+                    placeholder="Select Sales Executive (Optional)..."
+                    searchPlaceholder="Search employee name or branch..."
+                    className="w-full"
+                    buttonClassName="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-bold text-slate-800"
+                    options={liveStaff
+                      .filter(s => s.status !== 'Inactive')
+                      .map(s => ({
+                        id: s.name,
+                        label: s.name,
+                        sub: `${s.designation || s.role}${s.location ? ` • ${s.location}` : ''}`
+                      }))}
+                  />
                 </div>
 
                 <div>

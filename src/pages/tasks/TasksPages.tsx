@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CheckSquare, Plus, Filter, Calendar, X, Check, Clock, User, Link2, Building2, AlertCircle, Trash2, CheckCircle2, ArrowLeft, Lock, Timer, ArrowRight, FileText, Copy, Sparkles, RotateCcw, Share2, Heart, Edit3, Search, ChevronDown, Archive } from 'lucide-react';
 import { getStoredStaffList, useLiveStaff } from '../../data';
+import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { Staff } from '../../types';
 import { getEmployeeLocation, getActiveCRMStaff } from '../../projectsData';
 import { formatDate, formatDateOnly } from '../../utils/formatUtils';
@@ -777,16 +778,22 @@ function SellDoTasksView({
             {isBranchHeadOrAdmin && (
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-bold text-slate-400">Filter Staff:</span>
-                <select
+                <SearchableSelect
+                  label="Team Member"
+                  icon={User}
                   value={staffFilter}
-                  onChange={(e) => setStaffFilter(e.target.value)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50 focus:outline-none focus:border-[#6b52d1] cursor-pointer"
-                >
-                  <option value="All">All Team Members ({allowedAssigneeStaff.length})</option>
-                  {allowedAssigneeStaff.map(s => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.role})</option>
-                  ))}
-                </select>
+                  onChange={setStaffFilter}
+                  allOptionLabel={`All Team Members (${allowedAssigneeStaff.length})`}
+                  placeholder={`All Team Members (${allowedAssigneeStaff.length})`}
+                  searchPlaceholder="Search employee name, role, or branch..."
+                  className="w-56"
+                  buttonClassName="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50"
+                  options={allowedAssigneeStaff.map(s => ({
+                    id: s.id,
+                    label: s.name,
+                    sub: `${s.designation || s.role} • ${s.location || 'Head Office'}`
+                  }))}
+                />
               </div>
             )}
           </div>

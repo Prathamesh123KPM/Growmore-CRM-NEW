@@ -4264,17 +4264,19 @@ function LeadDownloadSettingsTab({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/80 border border-slate-200 rounded-xl p-4">
         <div className="space-y-1">
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sales Executive</label>
-          <select
-            aria-label="Filter by Sales Executive"
+          <SearchableSelect
+            ariaLabel="Filter by Sales Executive"
+            label="Sales Executive"
+            icon={Users}
             value={config.selectedExecutive}
-            onChange={(e) => updateAndSaveConfig({ selectedExecutive: e.target.value }, 'Sales Executive filter saved.')}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
-          >
-            <option value="All">All Sales Executives</option>
-            {executiveOptions.map(opt => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
+            onChange={(val) => updateAndSaveConfig({ selectedExecutive: val }, 'Sales Executive filter saved.')}
+            options={executiveOptions.map(opt => ({ id: opt.value, label: opt.label }))}
+            allOptionLabel="All Sales Executives"
+            placeholder="All Sales Executives"
+            searchPlaceholder="Search sales executive..."
+            className="w-full"
+            buttonClassName="w-full justify-between bg-white"
+          />
         </div>
 
         <div className="space-y-1">

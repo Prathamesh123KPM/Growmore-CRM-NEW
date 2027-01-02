@@ -286,15 +286,16 @@ export function CallsPage({ currentUser, leads }: { currentUser?: Staff; leads?:
 
           {/* Executive Filter Dropdown */}
           {!isRegularStaff && executiveOptions.length > 2 && (
-            <select
-              value={selectedExecutive}
-              onChange={(e) => setSelectedExecutive(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
-            >
-              {executiveOptions.map(opt => (
-                <option key={opt} value={opt}>{opt === 'All' ? 'All Executives' : opt}</option>
-              ))}
-            </select>
+            <div className="w-48">
+              <SearchableSelect
+                label="Executive"
+                icon={User}
+                placeholder="All Executives"
+                value={selectedExecutive}
+                onChange={setSelectedExecutive}
+                options={executiveOptions.filter(o => o !== 'All')}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -5228,15 +5229,16 @@ export function WhatsappsPage({ currentUser, leads }: { currentUser?: Staff; lea
 
           {/* Executive Filter Dropdown */}
           {!isRegularStaff && executiveOptions.length > 2 && (
-            <select
-              value={selectedExecutive}
-              onChange={(e) => setSelectedExecutive(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-bold text-slate-700 focus:outline-none focus:border-emerald-500"
-            >
-              {executiveOptions.map(opt => (
-                <option key={opt} value={opt}>{opt === 'All' ? 'All Executives' : opt}</option>
-              ))}
-            </select>
+            <div className="w-48">
+              <SearchableSelect
+                label="Executive"
+                icon={User}
+                placeholder="All Executives"
+                value={selectedExecutive}
+                onChange={setSelectedExecutive}
+                options={executiveOptions.filter(o => o !== 'All')}
+              />
+            </div>
           )}
         </div>
       </div>

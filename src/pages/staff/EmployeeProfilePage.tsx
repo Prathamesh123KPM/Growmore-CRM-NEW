@@ -6,6 +6,7 @@ import {
   PhoneCall, MessageSquare, Briefcase, Building2, Sparkles, ChevronRight, Shield, Zap, Camera, Compass
 } from 'lucide-react';
 import { Badge } from '../../components/shared/Badge';
+import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { exportDataToCSV } from '../../utils/exportUtils';
 import { openWhatsAppSelection } from '../../utils/whatsappUtils';
 import { buildTelHref, getCallAnchorTouchProps, handleCallLinkClick } from '../../utils/callUtils';
@@ -246,17 +247,22 @@ export function EmployeeProfilePage({
           {selectableStaff.length > 1 && (
             <div className="flex items-center gap-2 w-full md:w-auto">
               <span className="text-xs text-slate-400 font-medium whitespace-nowrap">Switch Staff:</span>
-              <select
+              <SearchableSelect
+                label="Staff"
+                icon={User}
                 value={employee.id}
-                onChange={(e) => handleSwitchStaff(e.target.value)}
-                className="px-3.5 py-2 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-[#00AFD1] cursor-pointer w-full md:w-56"
-              >
-                {selectableStaff.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.designation})
-                  </option>
-                ))}
-              </select>
+                onChange={handleSwitchStaff}
+                showAllOption={false}
+                placeholder="Select employee..."
+                searchPlaceholder="Search employee name or role..."
+                className="w-full md:w-64"
+                buttonClassName="w-full px-3.5 py-2 rounded-xl !bg-slate-800/90 !border-slate-700 text-xs font-bold !text-white hover:!bg-slate-800"
+                options={selectableStaff.map(s => ({
+                  id: s.id,
+                  label: s.name,
+                  sub: `${s.designation || s.role}${s.location ? ` • ${s.location}` : ''}`
+                }))}
+              />
             </div>
           )}
         </div>

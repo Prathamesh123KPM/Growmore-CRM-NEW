@@ -21,6 +21,7 @@ import {
 import { isCancelledBookingRecord } from '../utils/accountantBookingUtils';
 import { doesLeadBookingMatchStaff } from '../utils/targetAuditUtils';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { SearchableSelect } from './common/SearchableSelect';
 import { 
   Users, 
   Plus, 
@@ -1449,22 +1450,25 @@ export default function StaffView({
                 <label className="block text-slate-600 font-bold mb-1">
                   1. Absent Employee (Transfer Leads From) *
                 </label>
-                <select
-                  required
+                <SearchableSelect
+                  label="Absent Employee"
+                  icon={Users}
                   value={transferFromStaffId}
-                  onChange={(e) => setTransferFromStaffId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl p-2.5 focus:border-amber-500 focus:outline-none font-bold cursor-pointer"
-                >
-                  <option value="">Select Absent Employee...</option>
-                  {allStaff.map(s => {
+                  onChange={setTransferFromStaffId}
+                  showAllOption={false}
+                  placeholder="Select Absent Employee..."
+                  searchPlaceholder="Search employee name, role, or branch..."
+                  className="w-full"
+                  buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl p-2.5 font-bold"
+                  options={allStaff.map(s => {
                     const count = leads.filter(l => (l.assignedStaffId === s.id) || (l.assignedTo && l.assignedTo.toLowerCase() === s.name.toLowerCase())).length;
-                    return (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.role} - {s.location || 'Branch'}) — {count} Leads Assigned
-                      </option>
-                    );
+                    return {
+                      id: s.id,
+                      label: s.name,
+                      sub: `${s.role} - ${s.location || 'Branch'} · ${count} Leads`
+                    };
                   })}
-                </select>
+                />
               </div>
 
               {/* Substitute Staff (To) */}
@@ -1472,21 +1476,24 @@ export default function StaffView({
                 <label className="block text-slate-600 font-bold mb-1">
                   2. Substitute Employee (Transfer Leads To) *
                 </label>
-                <select
-                  required
+                <SearchableSelect
+                  label="Substitute Employee"
+                  icon={Users}
                   value={transferToStaffId}
-                  onChange={(e) => setTransferToStaffId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl p-2.5 focus:border-emerald-500 focus:outline-none font-bold cursor-pointer"
-                >
-                  <option value="">Select Substitute Employee...</option>
-                  {allStaff
+                  onChange={setTransferToStaffId}
+                  showAllOption={false}
+                  placeholder="Select Substitute Employee..."
+                  searchPlaceholder="Search employee name, role, or branch..."
+                  className="w-full"
+                  buttonClassName="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl p-2.5 font-bold"
+                  options={allStaff
                     .filter(s => s.id !== transferFromStaffId)
-                    .map(s => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.role} - {s.location || 'Branch'})
-                      </option>
-                    ))}
-                </select>
+                    .map(s => ({
+                      id: s.id,
+                      label: s.name,
+                      sub: `${s.role} - ${s.location || 'Branch'}`
+                    }))}
+                />
               </div>
 
               {/* Transfer Reason */}

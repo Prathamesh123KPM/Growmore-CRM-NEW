@@ -1120,18 +1120,22 @@ export function UniversalReportFilterDrawer({
               <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                 👤 ASSIGNED EXECUTIVE / STAFF
               </label>
-              <select
+              <SearchableSelect
+                label="Executive"
+                icon={Users}
                 value={staffFilter}
-                onChange={(e) => setStaffFilter(e.target.value)}
-                className="w-full bg-white border border-slate-300 text-slate-800 font-bold rounded-xl p-2.5 focus:border-[#6366f1] focus:outline-none cursor-pointer text-xs"
-              >
-                <option value="All">All Executives ({staffOptions.length})</option>
-                {staffOptions.map(st => (
-                  <option key={`rep_st_${st.id}`} value={st.id || st.name}>
-                    {st.name} ({st.role || (st as any).designation || 'Staff'} • {st.location || 'HQ'})
-                  </option>
-                ))}
-              </select>
+                onChange={setStaffFilter}
+                allOptionLabel={`All Executives (${staffOptions.length})`}
+                placeholder={`All Executives (${staffOptions.length})`}
+                searchPlaceholder="Search employee name, role, or branch..."
+                className="w-full"
+                buttonClassName="w-full bg-white border border-slate-300 text-slate-800 font-bold rounded-xl p-2.5 text-xs"
+                options={staffOptions.map(st => ({
+                  id: st.id || st.name,
+                  label: st.name,
+                  sub: `${st.role || (st as any).designation || 'Staff'} • ${st.location || 'HQ'}`
+                }))}
+              />
             </div>
           )}
 
@@ -4061,6 +4065,7 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
   const initialBranch = getReportUserBranch(currentUser);
   const [selectedBranchFilter, setSelectedBranchFilter] = React.useState(initialBranch);
   const [selectedStaffFilter, setSelectedStaffFilter] = React.useState('All');
+  const [staffTableSearch, setStaffTableSearch] = React.useState('');
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = React.useState(false);
   const [revenueEmpTargetsMap, setRevenueEmpTargetsMap] = React.useState(() => getStoredEmployeeTargets());
 
@@ -4188,9 +4193,21 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
 
       {/* Staff Leaderboard Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Live Sales Staff Performance Rankings</h3>
-          <span className="text-[11px] font-semibold text-[#00AFD1]">Real CRM Data ({performanceData.length} Staff)</span>
+        <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-3">
+            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Live Sales Staff Performance Rankings</h3>
+            <span className="text-[11px] font-semibold text-[#00AFD1]">Real CRM Data ({performanceData.length} Staff)</span>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={staffTableSearch}
+              onChange={(e) => setStaffTableSearch(e.target.value)}
+              placeholder="Search employee name, role or branch..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#00AFD1] font-semibold text-slate-800"
+            />
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -4208,7 +4225,17 @@ export function SalesPerformanceReportPage({ currentUser }: { currentUser?: Staf
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-              {performanceData.map((st, idx) => (
+              {performanceData
+                .filter(st => {
+                  const q = staffTableSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    st.name.toLowerCase().includes(q) ||
+                    (st.branch || '').toLowerCase().includes(q) ||
+                    (st.role || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((st, idx) => (
                 <tr key={st.id} className="hover:bg-slate-50/80 transition-colors">
                   <td className="py-3 px-4 font-mono font-bold text-slate-500">#{idx + 1}</td>
                   <td className="py-3 px-4 font-bold text-slate-900">
@@ -4426,18 +4453,21 @@ export function EmployeeReportsPage({ currentUser }: { currentUser?: Staff } = {
         icon={<Users className="w-5 h-5 text-[#6b52d1]" />}
         actions={
           <div className="flex items-center gap-2">
-            <select
+            <SearchableSelect
+              label="Employee"
+              icon={Users}
               value={selectedStaff}
-              onChange={(e) => {
-                setSelectedStaff(e.target.value);
-                window.history.pushState({}, '', `?view=reports/employee&employee=${encodeURIComponent(e.target.value)}`);
+              onChange={(val) => {
+                setSelectedStaff(val);
+                window.history.pushState({}, '', `?view=reports/employee&employee=${encodeURIComponent(val)}`);
               }}
-              className="px-3 py-1.5 rounded-xl border border-purple-200 bg-purple-50 text-[#6b52d1] font-bold text-xs focus:outline-none cursor-pointer"
-            >
-              {allStaffOptions.map(name => (
-                <option key={name} value={name}>View {name}'s Report</option>
-              ))}
-            </select>
+              showAllOption={false}
+              placeholder="Select employee..."
+              searchPlaceholder="Search employee name..."
+              className="w-60"
+              buttonClassName="w-full min-h-0 px-3 py-1.5 rounded-xl border border-purple-200 bg-purple-50 text-[#6b52d1] font-bold text-xs"
+              options={allStaffOptions.map(name => ({ id: name, label: `${name}'s Report` }))}
+            />
 
             <button
               onClick={() => {
